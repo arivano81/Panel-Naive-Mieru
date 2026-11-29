@@ -55,8 +55,11 @@ http_pid=$!
 
 start_mita() {
   if $package_mode; then
+    if systemctl cat mita.service >/dev/null 2>&1; then systemctl reset-failed mita; fi
     dpkg -i "$work/mita_${1}_amd64.deb"
-    systemctl restart mita
+    systemctl reset-failed mita
+    systemctl start mita
+    [[ $(dpkg-query -W -f='${Version}' mita) == "$1" ]]
     mita=/usr/bin/mita
     mita_pid=$(systemctl show mita --property=MainPID --value)
   else

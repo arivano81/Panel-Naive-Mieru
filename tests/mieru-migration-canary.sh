@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+work=$(mktemp -d)
+mita_pid=""
+client_pid=""
+http_pid=""
+cleanup() {
+  local pid
+  for pid in "$mita_pid" "$client_pid" "$http_pid"; do
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+  done
+  wait || true
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+fetch() {
+  local package=$1 version=$2 sha=$3
+  local name="${package}_${version}_amd64.deb"
+  curl -fsSL --retry 3 --max-time 90 \
+    "https://github.com/enfein/mieru/releases/download/v${version}/$name" -o "$work/$name"
+  printf '%s  %s\n' "$sha" "$work/$name" | sha256sum -c -
+  dpkg-deb -x "$work/$name" "$work/$package-$version"
+}
+fetch mita 3.34.0 e2aa4ab67a518b161dbaa12bc6b7508348ef0222df240dd6476cc1e1e5dd96a0
+fetch mita 3.38.0 5170555aace38f76862541587b632d61848bba12f2e845b057977c9f9257e59a
+fetch mieru 3.34.0 dc66562d598cb56df053f6f1a797f9b525b6e96e460285b2f40a37fe1d3ff506
+
+export MITA_CONFIG_FILE="$work/server.conf.pb"
+export MITA_UDS_PATH="$work/mita.sock"
+export MIERU_CONFIG_JSON_FILE="$work/client.json"
+client="$work/mieru-3.34.0/usr/bin/mieru"
+printf '%s\n' '{"portBindings":[{"protocol":"TCP","portRange":"10000-10060"}],"users":[{"name":"StaffOne","password":"synthetic-test-password","allowLoopbackIP":true,"allowPrivateIP":true}],"mtu":1400,"loggingLevel":"INFO"}' >"$work/source.json"
+printf '%s\n' '{"profiles":[{"profileName":"legacy","user":{"name":"StaffOne","password":"synthetic-test-password"},"servers":[{"ipAddress":"127.0.0.1","portBindings":[{"port":10000,"protocol":"TCP"}]}]}],"activeProfile":"legacy","rpcPort":18964,"socks5Port":18080,"loggingLevel":"INFO"}' >"$MIERU_CONFIG_JSON_FILE"
+printf '%s\n' 'mieru-canary-ok' >"$work/result.txt"
+python3 -m http.server 19090 --bind 127.0.0.1 --directory "$work" >"$work/http.log" 2>&1 &
+http_pid=$!
+
+start_mita() {
+  mita="$work/mita-$1/usr/bin/mita"
+  "$mita" run >"$work/mita.log" 2>&1 &
+  mita_pid=$!
+  for ((i=0; i<30; i++)); do
+    if "$mita" status >/dev/null 2>&1; then return; fi
+    if ! kill -0 "$mita_pid" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  tail -n 25 "$work/mita.log" >&2
+  return 1
+}
+
+check_client() {
+  local result
+  for ((i=0; i<8; i++)); do
+    if result=$(curl -fsS --max-time 5 --noproxy '' --socks5-hostname 127.0.0.1:18080 \
+      http://127.0.0.1:19090/result.txt 2>/dev/null) && [[ "$result" == mieru-canary-ok ]]; then return; fi
+    sleep 1
+  done
+  tail -n 25 "$work/mita.log" "$work/client.log" >&2
+  return 1
+}
+
+start_mita 3.34.0
+"$mita" apply config "$work/source.json"
+"$mita" start
+"$client" run >"$work/client.log" 2>&1 &
+client_pid=$!
+check_client
+echo 'Original Mieru client works against Mita 3.34.0'
+
+"$mita" describe config >"$work/live.json"
+node "$root/tests/legacy-mieru-import.test.js" "$work/live.json"
+kill -0 "$mita_pid"
+check_client
+echo 'The original client and daemon survived the handover test'
+
+cp "$MITA_CONFIG_FILE" "$work/original.pb"
+kill "$mita_pid"
+wait "$mita_pid" || true
+mita_pid=""
+start_mita 3.38.0
+"$mita" replace config "$work/live.json"
+"$mita" start
+check_client
+echo 'The same client works against Mita 3.38.0 with the preserved hash'
+
+kill "$mita_pid"
+wait "$mita_pid" || true
+mita_pid=""
+cp "$work/original.pb" "$MITA_CONFIG_FILE"
+start_mita 3.34.0
+"$mita" start
+check_client
+echo 'The same client works again after restoring the previous binary and configuration'

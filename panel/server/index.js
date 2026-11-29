@@ -51,6 +51,7 @@ const { applyMultiFileTransaction } = require('./multiFileTransaction');
 const { runDatabaseMigrations } = require('./databaseMigrations');
 const { runConfigMigrations } = require('./configMigrations');
 const { BACKUP_FORMAT, BACKUP_SCHEMA, validateBackup, restoreBackupState } = require('./backupRestore');
+const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildCaddyXhttpRoute, normalizeXhttpSettings } = require('./xrayConfig');
@@ -1005,8 +1006,8 @@ function buildMitaStateContent() {
   };
 
   if (cfg.mieruAdoptionPending) {
-    const row = db?.prepare("SELECT value FROM panel_settings WHERE key = 'mita_adopted_base'").get();
-    if (row) return JSON.stringify({ ...JSON.parse(row.value), users: mieruCfg.users }, null, 2);
+    const adopted = adoptedMitaState(db);
+    if (adopted) return JSON.stringify({ ...adopted.base, users: mieruCfg.users }, null, 2);
   }
 
   // BUG-156 (HIGH): the previous patMap wrote `seed: true` (a boolean) into the
@@ -1120,6 +1121,12 @@ function clearMitaPersistedState() {
 
 function activateMitaConfig(file) {
   try {
+    const verb = cfg.mieruAdoptionPending
+      ? mitaWriteVerb(execFileSync('mita', ['version'], { encoding: 'utf8', timeout: 5000 }))
+      : 'apply';
+    const write = () => execFileSync('mita', [verb, 'config', file], {
+      timeout: 15000, stdio: ['ignore', 'ignore', 'pipe'],
+    });
     // Bug 96: always clear a lingering failed state first so subsequent
     //   start/restart commands are honoured by systemd.
     resetMitaFailed();
@@ -1131,9 +1138,12 @@ function activateMitaConfig(file) {
     // key is created (creating a user calls applyAllConfigs() → here again).
     const state = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!Array.isArray(state.users) || state.users.length === 0) {
-      try { execSync(`mita apply config ${file} 2>/dev/null`, { timeout: 15000 }); } catch {}
+      if (cfg.mieruAdoptionPending) write();
+      else { try { write(); } catch {} }
       try { execSync('mita stop 2>/dev/null || true', { timeout: 10000 }); } catch {}
-      try { execSync('systemctl stop mita 2>/dev/null || true', { timeout: 10000 }); } catch {}
+      if (!cfg.mieruAdoptionPending) {
+        try { execSync('systemctl stop mita 2>/dev/null || true', { timeout: 10000 }); } catch {}
+      }
       resetMitaFailed();
       return true;   // idle is the correct, healthy state on an empty base
     }
@@ -1141,9 +1151,9 @@ function activateMitaConfig(file) {
     // BUG-156: capture apply stderr so a proto rejection surfaces instead of
     // being silently swallowed by `2>/dev/null`.
     try {
-      execSync(`mita apply config ${file}`, { timeout: 15000, stdio: ['ignore', 'ignore', 'pipe'] });
+      write();
     } catch (e) {
-      lastMitaError = 'mita apply config failed: ' +
+      lastMitaError = cfg.mieruAdoptionPending ? 'Mita rejected the managed configuration' : 'mita apply config failed: ' +
         (((e.stderr && e.stderr.toString()) || e.message || '').trim().split('\n').slice(-3).join(' '));
       return false;
     }
@@ -1166,7 +1176,8 @@ function activateMitaConfig(file) {
       // the systemctl fallback so it is not blocked by an exhausted restart
       // counter, and verify is-active afterwards.
       clearMitaPersistedState();
-      try { execSync(`mita apply config ${file} 2>/dev/null`, { timeout: 15000 }); } catch {}
+      if (cfg.mieruAdoptionPending) write();
+      else { try { write(); } catch {} }
       let started = false;
       try { execSync('mita start 2>/dev/null', { timeout: 15000 }); started = true; }
       catch { started = false; }
@@ -1200,7 +1211,8 @@ function activateMitaConfig(file) {
       (finalStatus.trim().split('\n')[0] || 'unknown') + '). Check: journalctl -u mita -n 50';
     return false;
   } catch (e) {
-    lastMitaError = 'applyMitaConfig error: ' + (e.message || String(e));
+    lastMitaError = cfg.mieruAdoptionPending ? 'Could not activate the managed Mita configuration'
+      : 'applyMitaConfig error: ' + (e.message || String(e));
     return false;
   }
 }
@@ -1210,8 +1222,20 @@ function applyMitaConfig() {
   lastMitaError = '';
   lastMitaTransaction = null;
   if (cfg.mieruAdoptionPending) {
-    // Migration preparation must never execute a Mita write, even via cron.
-    return true;
+    if (!adoptedMitaState(db)?.active) return true;
+    // Never overwrite the adopted daemon if the comparison itself fails.
+    try {
+      const run = args => execFileSync('mita', args, {
+        encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const desired = JSON.parse(buildMitaStateContent());
+      const actual = JSON.parse(run(['describe', 'config']));
+      if (equivalentMitaConfig(actual, desired) &&
+          (!desired.users.length || run(['status']).includes('"RUNNING"'))) return true;
+    } catch {
+      lastMitaError = 'Could not compare the active Mita configuration';
+      return false;
+    }
   }
   const result = applyFileTransaction({
     targetPath: resolvedMitaFile,

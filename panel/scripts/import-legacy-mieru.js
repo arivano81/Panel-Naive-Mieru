@@ -8,6 +8,7 @@ const { isDeepStrictEqual } = require('node:util');
 const Database = require('better-sqlite3');
 const bcrypt = require('bcryptjs');
 const { LATEST_DB_SCHEMA } = require('../server/databaseMigrations');
+const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('../server/mieruAdoption');
 
 function sorted(snapshot) {
   return { ...snapshot, users: [...snapshot.users].sort((a, b) => a.name.localeCompare(b.name, 'en') ||
@@ -77,13 +78,71 @@ function stage(db, source, cfg, domain) {
   }).immediate();
 }
 
+function handover(db, live, saveRollback) {
+  return db.transaction(() => {
+    const state = adoptedMitaState(db);
+    if (!state) throw new Error('Import the users before handing over Mita');
+    if (state.active) throw new Error('VertaFlux already manages this Mita installation');
+    const users = db.prepare(`SELECT username AS name, mieruHashedPassword AS hashedPassword,
+      mieruAllowPrivateIP, mieruAllowLoopbackIP, protocols, expiry, quotaMB FROM users`).all()
+      .map(row => {
+        if (!JSON.parse(row.protocols).includes('mieru') || !row.hashedPassword || row.expiry || Number(row.quotaMB))
+          throw new Error('Staged account access settings changed');
+        return { name: row.name, hashedPassword: row.hashedPassword,
+          allowPrivateIP: row.mieruAllowPrivateIP === 1, allowLoopbackIP: row.mieruAllowLoopbackIP === 1 };
+      });
+    if (!equivalentMitaConfig(live, { ...state.base, users }))
+      throw new Error('Mita and the staged users or settings differ');
+    saveRollback(live);
+    db.prepare("INSERT INTO panel_settings(key,value) VALUES ('mita_adopted_active','1')").run();
+    return users.length;
+  }).immediate();
+}
+
+function readMita(...args) {
+  return execFileSync('mita', args, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] });
+}
+
 function main() {
   const [, , sourcePath, emailDomain] = process.argv;
-  if (!sourcePath || !emailDomain || process.argv.length !== 4)
-    throw new Error('Usage: node panel/scripts/import-legacy-mieru.js EXPORT ORGANIZATION_EMAIL_DOMAIN');
+  const activation = sourcePath === '--handover' && process.argv.length === 3;
+  const release = sourcePath === '--release-management' && process.argv.length === 3;
+  if (!activation && !release && (!sourcePath || !emailDomain || process.argv.length !== 4))
+    throw new Error('Usage: import-legacy-mieru.js EXPORT ORGANIZATION_EMAIL_DOMAIN | --handover | --release-management');
   if (process.getuid?.() !== 0) throw new Error('Run as root');
   const cfg = JSON.parse(fs.readFileSync('/etc/vertaflux/config.json', 'utf8'));
   if (!cfg.mieruAdoptionPending) throw new Error('VertaFlux must be installed in Mieru preservation mode');
+  if (release) {
+    const db = new Database(cfg.dbPath || '/var/lib/vertaflux/db.sqlite', { fileMustExist: true });
+    try {
+      db.prepare("DELETE FROM panel_settings WHERE key = 'mita_adopted_active'").run();
+      console.log('VertaFlux management of Mita is disabled.');
+    } finally { db.close(); }
+    return;
+  }
+  if (activation) {
+    // Require a positive systemd response: a disconnected bus is not proof of a stopped panel.
+    const legacyState = execFileSync('systemctl', ['show', '--property=ActiveState', '--value', 'mieru-panel.service'],
+      { encoding: 'utf8', timeout: 10000 }).trim();
+    if (legacyState !== 'inactive' && legacyState !== 'failed')
+      throw new Error('Stop mieru-panel.service before handing over Mita');
+    if (!readMita('status').includes('"RUNNING"')) throw new Error('Mita is not running');
+    mitaWriteVerb(readMita('version'));
+    const live = JSON.parse(readMita('describe', 'config'));
+    const db = new Database(cfg.dbPath || '/var/lib/vertaflux/db.sqlite', { fileMustExist: true });
+    try {
+      const count = handover(db, live, state => {
+        const file = cfg.mitaStateFile || '/var/lib/vertaflux/mita-state.json';
+        const tmp = file + '.adopt-' + crypto.randomUUID();
+        try {
+          fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { flag: 'wx', mode: 0o600 });
+          fs.renameSync(tmp, file);
+        } finally { fs.rmSync(tmp, { force: true }); }
+      });
+      console.log(`Mita handed over. Users: ${count}. No configuration applied and no service restarted.`);
+    } finally { db.close(); }
+    return;
+  }
   const fd = fs.openSync(sourcePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   let payload;
   try {
@@ -117,4 +176,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { stage };
+module.exports = { stage, handover };

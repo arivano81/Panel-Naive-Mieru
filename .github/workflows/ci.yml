@@ -72,6 +72,9 @@ jobs:
           python3 tests/legacy-migration-plan.test.py
           node tests/legacy-mieru-import.test.js
           node tests/legacy-migration-tools.test.js
+      - name: Validate old Mieru client across handover and binary rollback
+        if: matrix.release == '13'
+        run: bash tests/mieru-migration-canary.sh
       - name: Check Bash syntax
         run: |
           find . -type f -name '*.sh' -not -path './panel/node_modules/*' -print0 |

@@ -1127,6 +1127,13 @@ function activateMitaConfig(file) {
     const write = () => execFileSync('mita', [verb, 'config', file], {
       timeout: 15000, stdio: ['ignore', 'ignore', 'pipe'],
     });
+    const verifyStored = desired => {
+      if (!cfg.mieruAdoptionPending) return;
+      const actual = JSON.parse(execFileSync('mita', ['describe', 'config'], {
+        encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'],
+      }));
+      if (!equivalentMitaConfig(actual, desired)) throw new Error('Stored Mita configuration differs');
+    };
     // Bug 96: always clear a lingering failed state first so subsequent
     //   start/restart commands are honoured by systemd.
     resetMitaFailed();
@@ -1138,7 +1145,7 @@ function activateMitaConfig(file) {
     // key is created (creating a user calls applyAllConfigs() → here again).
     const state = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!Array.isArray(state.users) || state.users.length === 0) {
-      if (cfg.mieruAdoptionPending) write();
+      if (cfg.mieruAdoptionPending) { write(); verifyStored(state); }
       else { try { write(); } catch {} }
       try { execSync('mita stop 2>/dev/null || true', { timeout: 10000 }); } catch {}
       if (!cfg.mieruAdoptionPending) {
@@ -1152,6 +1159,7 @@ function activateMitaConfig(file) {
     // being silently swallowed by `2>/dev/null`.
     try {
       write();
+      verifyStored(state);
     } catch (e) {
       lastMitaError = cfg.mieruAdoptionPending ? 'Mita rejected the managed configuration' : 'mita apply config failed: ' +
         (((e.stderr && e.stderr.toString()) || e.message || '').trim().split('\n').slice(-3).join(' '));
@@ -1176,7 +1184,7 @@ function activateMitaConfig(file) {
       // the systemctl fallback so it is not blocked by an exhausted restart
       // counter, and verify is-active afterwards.
       clearMitaPersistedState();
-      if (cfg.mieruAdoptionPending) write();
+      if (cfg.mieruAdoptionPending) { write(); verifyStored(state); }
       else { try { write(); } catch {} }
       let started = false;
       try { execSync('mita start 2>/dev/null', { timeout: 15000 }); started = true; }

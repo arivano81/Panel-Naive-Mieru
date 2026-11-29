@@ -62,6 +62,8 @@ check_client() {
 }
 
 start_mita 3.34.0
+node -e 'const {mitaWriteVerb}=require(process.argv[1]); if(mitaWriteVerb(process.argv[2]) !== "apply") process.exit(1)' \
+  "$root/panel/server/mieruAdoption.js" "$("$mita" version)"
 "$mita" apply config "$work/source.json"
 "$mita" start
 "$client" run >"$work/client.log" 2>&1 &

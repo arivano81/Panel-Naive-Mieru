@@ -50,8 +50,8 @@ ok(['backup-admin-password', 'backup-passphrase', 'backup-passphrase-confirm', '
    'every backup secret is collected in a masked password field');
 ok(/const BACKUP_FORMAT\s*=\s*'vertaflux-backup'/.test(backupRestoreSrc),
    'new backup format uses the VertaFlux identity');
-ok(/const BACKUP_SCHEMA\s*=\s*4/.test(backupRestoreSrc),
-   'backup schema version is 4');
+ok(/const BACKUP_SCHEMA\s*=\s*5/.test(backupRestoreSrc),
+   'backup schema version is 5 to preserve independent Mieru credentials');
 
 // Import must reject a wrong format tag / bad schema / missing sections BEFORE
 // mutating anything.

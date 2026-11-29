@@ -349,9 +349,9 @@ function upsertUser(u) {
     const email = (u.email && String(u.email).trim()) ? String(u.email).trim() : null;
     db.prepare(`
       INSERT INTO users
-        (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes,mieruAllowLoopbackIP,mieruAllowPrivateIP)
+        (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes,mieruAllowLoopbackIP,mieruAllowPrivateIP,mieruHashedPassword)
       VALUES
-        (@id,@email,@username,@passHash,@password,@expiry,@protocols,@quotaMB,@usedMB,@createdAt,@updatedAt,@lastSeen,@sub_token,@bonus_links,@vless_uuid,@vlessUploadBytes,@vlessDownloadBytes,@vlessLastUploadBytes,@vlessLastDownloadBytes,@mieruAllowLoopbackIP,@mieruAllowPrivateIP)
+        (@id,@email,@username,@passHash,@password,@expiry,@protocols,@quotaMB,@usedMB,@createdAt,@updatedAt,@lastSeen,@sub_token,@bonus_links,@vless_uuid,@vlessUploadBytes,@vlessDownloadBytes,@vlessLastUploadBytes,@vlessLastDownloadBytes,@mieruAllowLoopbackIP,@mieruAllowPrivateIP,@mieruHashedPassword)
       ON CONFLICT(id) DO UPDATE SET
         email=excluded.email, username=excluded.username,
         passHash=excluded.passHash, password=excluded.password,
@@ -366,10 +366,12 @@ function upsertUser(u) {
         vlessLastUploadBytes=excluded.vlessLastUploadBytes,
         vlessLastDownloadBytes=excluded.vlessLastDownloadBytes,
         mieruAllowLoopbackIP=excluded.mieruAllowLoopbackIP,
-        mieruAllowPrivateIP=excluded.mieruAllowPrivateIP
+        mieruAllowPrivateIP=excluded.mieruAllowPrivateIP,
+        mieruHashedPassword=excluded.mieruHashedPassword
     `).run({ vlessUploadBytes: 0, vlessDownloadBytes: 0, vlessLastUploadBytes: 0,
              vlessLastDownloadBytes: 0, mieruAllowLoopbackIP: 0, mieruAllowPrivateIP: 0,
              ...u, email, password: u.password || '', bonus_links: u.bonus_links || null,
+             mieruHashedPassword: u.mieruHashedPassword ?? null,
              sub_token: u.sub_token || crypto.randomBytes(16).toString('hex'),
              vless_uuid: u.vless_uuid || uuidv4() });
   } else {
@@ -992,13 +994,20 @@ function buildMitaStateContent() {
     portBindings,
     users: mieruUsers.map(u => ({
       name:     u.username,
-      password: u.password || '',  // plain string — mita hashes on apply
+      ...(u.mieruHashedPassword
+        ? { password: '', hashedPassword: u.mieruHashedPassword }
+        : { password: u.password || '' }),
       allowLoopbackIP: !!u.mieruAllowLoopbackIP,
       allowPrivateIP: !!u.mieruAllowPrivateIP
     })),
     loggingLevel: 'INFO',
     mtu: cfg.mtu || 1400
   };
+
+  if (cfg.mieruAdoptionPending) {
+    const row = db?.prepare("SELECT value FROM panel_settings WHERE key = 'mita_adopted_base'").get();
+    if (row) return JSON.stringify({ ...JSON.parse(row.value), users: mieruCfg.users }, null, 2);
+  }
 
   // BUG-156 (HIGH): the previous patMap wrote `seed: true` (a boolean) into the
   // mita trafficPattern. In the mita proto `seed` is an INT32 (it seeds stable
@@ -1200,6 +1209,10 @@ let lastMitaTransaction = null;
 function applyMitaConfig() {
   lastMitaError = '';
   lastMitaTransaction = null;
+  if (cfg.mieruAdoptionPending) {
+    // Migration preparation must never execute a Mita write, even via cron.
+    return true;
+  }
   const result = applyFileTransaction({
     targetPath: resolvedMitaFile,
     content: buildMitaStateContent(),
@@ -1225,6 +1238,7 @@ function applyMitaConfig() {
 }
 
 function restartMieru() {
+  if (cfg.mieruAdoptionPending) return false;
   try {
     execSync('mita stop 2>/dev/null || true', { timeout: 10000 });
     // Bug 96: clear failed state + stale persisted config so the cold restart
@@ -2405,7 +2419,8 @@ function buildPortableBackup() {
       vlessLastUploadBytes: u.vlessLastUploadBytes || 0,
       vlessLastDownloadBytes: u.vlessLastDownloadBytes || 0,
       mieruAllowLoopbackIP: u.mieruAllowLoopbackIP ? 1 : 0,
-      mieruAllowPrivateIP: u.mieruAllowPrivateIP ? 1 : 0
+      mieruAllowPrivateIP: u.mieruAllowPrivateIP ? 1 : 0,
+      mieruHashedPassword: u.mieruHashedPassword ?? null
   }));
   return {
     format: BACKUP_FORMAT,
@@ -2468,6 +2483,8 @@ app.post('/api/backup/inspect', requireAuth, backupSecretLimiter, (req, res) => 
 //   domainMode 'backup'  → keep domains/IP/ports from the backup (same-DNS move; clients unaffected)
 //   domainMode 'current' → keep THIS server's current domain/IP/ports (new DNS; clients need new keys)
 app.post('/api/backup/import', requireAuth, backupSecretLimiter, (req, res) => {
+  if (cfg.mieruAdoptionPending)
+    return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   let backup       = req.body && req.body.backup;
   const domainMode = (req.body && req.body.domainMode) === 'current' ? 'current' : 'backup';
 
@@ -2863,8 +2880,9 @@ function validateUserInput({ email, username, password, protocols, quotaMB, quot
  * Bug 7: parse all TEXT JSON columns back to JS types when returning user rows.
  */
 function parseUserRow(u) {
+  const { mieruHashedPassword, ...safe } = u;
   return {
-    ...u,
+    ...safe,
     protocols: typeof u.protocols === 'string'
       ? (() => { try { return JSON.parse(u.protocols); } catch { return []; } })()
       : (u.protocols || []),
@@ -3065,6 +3083,8 @@ app.put('/api/users/:id', requireAuth, (req, res) => {
 
   const { email, username, password, expiry, protocols, quotaMB, quotaGb,
     mieruAllowLoopbackIP, mieruAllowPrivateIP } = req.body;
+  if (user.mieruHashedPassword && username !== undefined && username !== user.username)
+    return res.status(409).json({ error: 'Cannot rename a user with an imported Mieru credential' });
   const validation = validateUserInput(
     { email: email ?? user.email,
       username: username ?? user.username,
@@ -3167,6 +3187,8 @@ app.post('/api/settings/naive-port', requireAuth, (req, res) => {
 
 // Mieru ports: UFW update + full restart
 app.post('/api/settings/mieru-ports', requireAuth, (req, res) => {
+  if (cfg.mieruAdoptionPending)
+    return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   const s = parseInt(req.body.portStart, 10);
   const e = parseInt(req.body.portEnd,   10);
   if (!s || !e || s < 1025 || e > 65535 || e < s)
@@ -3602,6 +3624,8 @@ app.get('/api/settings/mieru/tuning/recommendation', requireAuth, (_req, res) =>
 });
 
 app.post('/api/settings/mieru/tuning', requireAuth, (req, res) => {
+  if (cfg.mieruAdoptionPending)
+    return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   let tuning;
   try { tuning = normalizeMieruTuning({ ...(req.body || {}), enabled: true }); }
   catch (error) { return res.status(400).json({ error: error.message }); }
@@ -3657,6 +3681,8 @@ app.post('/api/settings/traffic-pattern', requireAuth, (req, res) => {
 
 // UDP toggle: requires full Mieru restart (port bindings change)
 app.post('/api/settings/udp-toggle', requireAuth, (req, res) => {
+  if (cfg.mieruAdoptionPending)
+    return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   const enable = req.body.enabled === true || req.body.enabled === 'true';
   cfg.udpEnabled = enable; saveConfig();
   try {
@@ -4121,6 +4147,8 @@ function pickMieruPort(requested, start, end) {
 app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if (user.mieruHashedPassword)
+    return res.status(409).json({ error: 'Use the existing Mieru client profile' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
 
   // Build server_ports array (Bug 12)
@@ -4223,6 +4251,8 @@ function buildMierusLink({ username, password, host, ports, transport, multiplex
 app.get('/api/users/:id/config/mieru-link', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if (user.mieruHashedPassword)
+    return res.status(409).json({ error: 'Use the existing Mieru client profile' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
 
   const _ps = parseInt(cfg.mieruPortStart, 10) || 2000;
@@ -4330,7 +4360,7 @@ function buildUserUris(user, opts = {}) {
       name: applyServerFlag(user.username)   // v1.9.4: server flag in the label
     }));
   }
-  if (protos.includes('mieru')) {
+  if (protos.includes('mieru') && !user.mieruHashedPassword) {
     uris.push(buildMierusLink({
       username: user.username, password,
       host: cfg.serverIp || cfg.domain,
@@ -4668,7 +4698,7 @@ function buildProxyOutbounds(user, opts = {}) {
       tls: { enabled: true, server_name: cfg.domain }
     });
   }
-  if (protos.includes('mieru')) {
+  if (protos.includes('mieru') && !user.mieruHashedPassword) {
     const tag = tagFor('mieru-out');
     selectTags.push(tag);
     proxyOutbounds.push({

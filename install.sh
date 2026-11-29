@@ -112,6 +112,7 @@ github_read_token() {
 # ── Flags ─────────────────────────────────────────────────────────────────────
 NON_INTERACTIVE=false
 FORCE_INSTALL=false
+PRESERVE_MIERU=false
 
 parse_install_args() {
   while [[ $# -gt 0 ]]; do
@@ -124,6 +125,7 @@ parse_install_args() {
       --naive-port)     INPUT_NAIVE_PORT="${2:-}";      shift ;;
       --mieru-start)    INPUT_MIERU_START="${2:-}";     shift ;;
       --mieru-end)      INPUT_MIERU_END="${2:-}";       shift ;;
+      --preserve-mieru) PRESERVE_MIERU=true ;;
       --fake-site-url)  INPUT_FAKE_SITE_URL="${2:-}";   shift ;;
       --probe-secret)   INPUT_PROBE_SECRET="${2:-}";    shift ;;
       --probe-mode)     INPUT_PROBE_MODE="${2:-}";      shift ;;
@@ -139,6 +141,7 @@ parse_install_args() {
         echo "Usage: bash install.sh [--non-interactive] [--domain DOMAIN] [--email EMAIL]"
         echo "                       [--admin-user USER] [--admin-pass PASS]"
         echo "                       [--naive-port PORT] [--mieru-start PORT] [--mieru-end PORT]"
+        echo "                       [--preserve-mieru]"
         echo "                       [--fake-site-url URL] [--probe-secret SECRET]"
         echo "                       [--expose panel.DOMAIN] [--panel-ba-user USER] [--panel-ba-pass PASS]"
         echo "                       [--web-base-path HEX]"
@@ -1077,8 +1080,10 @@ setup_ufw() {
   ufw allow 80/tcp comment "ACME HTTP-01 + redir HTTPS"
   ufw allow "${NAIVE_PORT}/tcp" comment "CaddyNaive HTTPS"
   # Bug 7: single-port safe helper
-  _ufw_mieru_rule "$MIERU_PORT_START" "$MIERU_PORT_END" tcp "Mieru TCP"
-  _ufw_mieru_rule "$MIERU_PORT_START" "$MIERU_PORT_END" udp "Mieru UDP"
+  if ! $PRESERVE_MIERU; then
+    _ufw_mieru_rule "$MIERU_PORT_START" "$MIERU_PORT_END" tcp "Mieru TCP"
+    _ufw_mieru_rule "$MIERU_PORT_START" "$MIERU_PORT_END" udp "Mieru UDP"
+  fi
   # v1.4.0: NO bare panel port. External panel access is via the Caddy TLS
   # subdomain on :443 only (already covered by 80/443 + naive port rules above).
   ufw --force enable || true
@@ -1199,6 +1204,7 @@ write_config_json() {
   CFG_NAIVE_PORT="$NAIVE_PORT" \
   CFG_MIERU_PORT_START="$MIERU_PORT_START" \
   CFG_MIERU_PORT_END="$MIERU_PORT_END" \
+  CFG_MIERU_ADOPTION_PENDING="$PRESERVE_MIERU" \
   CFG_EXPOSE_PANEL="$_expose_panel_bool" \
   CFG_USE_UFW="$_use_ufw_bool" \
   CFG_PANEL_DOMAIN="${PANEL_DOMAIN:-}" \
@@ -1234,6 +1240,7 @@ write_config_json() {
       naivePort:      num(E.CFG_NAIVE_PORT, 8443),
       mieruPortStart: num(E.CFG_MIERU_PORT_START, 2012),
       mieruPortEnd:   num(E.CFG_MIERU_PORT_END, 2022),
+      mieruAdoptionPending: E.CFG_MIERU_ADOPTION_PENDING === "true",
       // v1.8.0: Hysteria2 (Hy2) — the optional 3rd protocol. Fresh installs ship
       // the config defaults but DO NOT install Hy2 (stack.hy2=false). The operator
       // adds it later from the panel (Settings → «Доустановить Hy2»); it defaults
@@ -1379,6 +1386,7 @@ start_services() {
 
   # Bug 4: mita crashes when started with empty users[].
   # Apply portBindings config, but only start mita after first user is added.
+  if ! $PRESERVE_MIERU; then
   write_mita_service
   systemctl enable mita 2>/dev/null || true
   if mita apply config "$MITA_STATE_FILE" 2>/dev/null; then
@@ -1410,6 +1418,7 @@ start_services() {
   else
     log_info "$(t 'mita: нет пользователей — сервис запустится автоматически после добавления первого пользователя' \
                'mita: no users yet — service will start automatically after first user is added via panel')"
+  fi
   fi
 
   # PM2 panel
@@ -1566,7 +1575,9 @@ smoke_test() {
 
   # mita tests
   chk "mita.service enabled"         "systemctl is-enabled mita"
-  chk "mita-state.json present"      "[[ -f $MITA_STATE_FILE ]]"
+  if ! $PRESERVE_MIERU; then
+    chk "mita-state.json present"    "[[ -f $MITA_STATE_FILE ]]"
+  fi
   chk "mita port :${MIERU_PORT_START} OR service starting" \
       "ss -tlnup sport = :${MIERU_PORT_START} 2>/dev/null | grep -q :${MIERU_PORT_START} || \
        systemctl is-enabled mita"
@@ -1594,7 +1605,7 @@ smoke_test() {
 
   # Bug 14: config smoke tests (require panel running + ADMIN_PASS set)
   if [[ -n "${ADMIN_PASS:-}" ]]; then
-    smoke_test_configs
+    if ! $PRESERVE_MIERU; then smoke_test_configs; fi
   fi
 }
 
@@ -1793,12 +1804,21 @@ main() {
   select_language
   check_os
   detect_arch
-  check_existing
+  if $PRESERVE_MIERU; then
+    [[ ! -e "$PANEL_CONFIG" && ! -e "$MITA_STATE_FILE" ]] || die "Migration requires a fresh VertaFlux installation."
+    systemctl is-active --quiet mita || die "Migration requires an active mita.service."
+    local mita_status
+    mita_status=$(mita status 2>/dev/null) || die "Could not verify Mita status."
+    [[ "$mita_status" == *'"RUNNING"'* ]] || die "Migration requires a running Mita proxy."
+    export NEEDRESTART_MODE=l
+  else
+    check_existing
+  fi
   sync_time
   install_deps
   install_nodejs
   install_caddy_naive
-  install_mieru
+  if ! $PRESERVE_MIERU; then install_mieru; fi
   gather_config
   write_admin_report "installation in progress"
   setup_fake_site
@@ -1811,7 +1831,7 @@ main() {
   # Canonical VertaFlux storage with compatibility links for older helpers and
   # rollback releases. Existing data is moved, never copied or merged.
   bash "$PANEL_DIR/scripts/migrate_storage.sh"
-  write_mita_state
+  if ! $PRESERVE_MIERU; then write_mita_state; fi
   write_caddyfile
   write_caddy_service
   # install_panel remains before write_config_json so bcryptjs is available
@@ -1822,7 +1842,7 @@ main() {
   write_component_registry
   tune_network      # read-only preview; administrator applies later in the panel
   ensure_ipv4_preference   # read-only IPv6 route assessment
-  maybe_ufw
+  if ! $PRESERVE_MIERU; then maybe_ufw; fi
   start_services
   smoke_test
   smoke_test_outbound      # Bug 103: verify real egress (curl -4 / -6)

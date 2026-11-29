@@ -59,6 +59,12 @@ jobs:
       - name: Run regression suite
         working-directory: panel
         run: npm test
+      - name: Test legacy Mieru migration with synthetic users
+        if: matrix.release == '13'
+        run: |
+          python3 tests/legacy-migration-plan.test.py
+          node tests/legacy-mieru-import.test.js
+          node tests/legacy-migration-tools.test.js
       - name: Check Bash syntax
         run: |
           find . -type f -name '*.sh' -not -path './panel/node_modules/*' -print0 |

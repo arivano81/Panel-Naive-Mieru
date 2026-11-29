@@ -2704,6 +2704,13 @@ do_update() {
 main() {
   parse_args "$@"
   check_root
+  if [[ -f "$PANEL_CONFIG" ]] && command -v jq >/dev/null &&
+     jq -e '.mieruAdoptionPending == true' "$PANEL_CONFIG" >/dev/null 2>&1; then
+    case "$MODE" in
+      status|doctor) ;;
+      *) die "Finish or roll back Mieru migration before updating the installation." ;;
+    esac
+  fi
 
   case "$MODE" in
     status)   check_install; load_config; do_status ;;

@@ -13,7 +13,7 @@ const checks = [
     'inventory reports users without printing passwords'],
   [inventory.includes('portBindings=') && inventory.includes('ss -H -lntup'),
     'inventory captures bindings and listening sockets'],
-  [backup.includes('mita describe config >"$stage/mita-config.json"'),
+  [backup.includes('mita describe config >"$stage/mita-config.json"') && backup.includes('/etc/mita'),
     'backup preserves the exact active Mita config'],
   [backup.includes('sha256sum -c "$archive.sha256"'), 'backup verifies its archive checksum'],
   [backup.includes('systemctl cat') && backup.includes('nft list ruleset'),

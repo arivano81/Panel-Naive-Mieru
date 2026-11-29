@@ -4,7 +4,7 @@ const { runConfigMigrations } = require('./configMigrations');
 
 const BACKUP_FORMAT = 'vertaflux-backup';
 const LEGACY_BACKUP_FORMAT = 'rixxx-panel-backup';
-const BACKUP_SCHEMA = 4;
+const BACKUP_SCHEMA = 5;
 const NETWORK_KEYS = ['domain', 'serverIp', 'naivePort', 'mieruPortStart', 'mieruPortEnd', 'hy2Port'];
 const PATH_KEYS = ['dbPath', 'caddyBin', 'caddyFile', 'caddyConfigDir', 'fakeSiteDir', 'mitaStateFile'];
 
@@ -20,6 +20,9 @@ function validateBackup(backup) {
   for (const user of backup.users) {
     if (!user || typeof user !== 'object' || !user.id || !user.username || !user.passHash)
       throw new Error('Backup contains a malformed user record (need id, username, passHash)');
+    if (user.mieruHashedPassword != null &&
+        (typeof user.mieruHashedPassword !== 'string' || !/^[0-9a-f]{64}$/i.test(user.mieruHashedPassword)))
+      throw new Error('Backup contains an invalid Mieru credential');
   }
 }
 
@@ -48,6 +51,7 @@ function normalizeBackupUser(user, now = new Date().toISOString()) {
     vlessLastDownloadBytes: user.vlessLastDownloadBytes || 0,
     mieruAllowLoopbackIP: user.mieruAllowLoopbackIP ? 1 : 0,
     mieruAllowPrivateIP: user.mieruAllowPrivateIP ? 1 : 0,
+    mieruHashedPassword: user.mieruHashedPassword ?? null,
   };
 }
 

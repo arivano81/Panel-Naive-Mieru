@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 
-const LATEST_DB_SCHEMA = 9;
+const LATEST_DB_SCHEMA = 10;
 
 function ensureAdminAuditTable(db) {
   db.exec(`
@@ -151,6 +151,11 @@ const MIGRATIONS = [
       addColumn(db, 'users', 'mieruAllowLoopbackIP INTEGER NOT NULL DEFAULT 0');
       addColumn(db, 'users', 'mieruAllowPrivateIP INTEGER NOT NULL DEFAULT 0');
     },
+  },
+  {
+    version: 10,
+    name: 'independent Mieru credential',
+    up(db) { addColumn(db, 'users', 'mieruHashedPassword TEXT'); },
   },
 ];
 

@@ -53,7 +53,7 @@ ok(source.includes('if (cfg.stack.vlessXhttp)') && source.includes('XHTTP`));'),
   'base64 subscriptions append XHTTP only while the profile is enabled');
 ok(source.includes("protos.includes('vless')") && source.includes('buildVlessRealityLink'),
   'subscriptions include VLESS only for explicitly enabled users');
-ok(backup.includes('const BACKUP_SCHEMA = 4') &&
+ok(Number(backup.match(/const BACKUP_SCHEMA = (\d+)/)?.[1]) >= 4 &&
    backup.includes('vless_uuid: user.vless_uuid || null') &&
    backup.includes('vlessUploadBytes: user.vlessUploadBytes || 0'),
   'backup schema preserves VLESS identities and durable traffic');

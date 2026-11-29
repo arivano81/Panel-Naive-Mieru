@@ -26,6 +26,13 @@ jobs:
           cache-dependency-path: panel/package-lock.json
       - run: npm ci
       - run: npm test
+      - name: Report virtualization support for migration tests
+        run: |
+          if test -c /dev/kvm; then
+            echo "The runner exposes /dev/kvm."
+          else
+            echo "A Debian guest on this runner would require software emulation."
+          fi
       - run: npm audit --omit=dev --audit-level=moderate
       - name: Generate and validate release SBOM
         working-directory: .

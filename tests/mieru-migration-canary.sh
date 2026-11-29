@@ -109,13 +109,18 @@ echo 'Original Mieru client works against Mita 3.34.0'
 
 "$mita" describe config >"$work/live.json"
 if $package_mode; then
-  install -d -m 0700 /etc/vertaflux
-  printf '{"mieruAdoptionPending":true,"mieruPortStart":10000,"mieruPortEnd":10060,"dbPath":"%s","mitaStateFile":"%s"}\n' \
-    "$work/vertaflux.sqlite" "$work/vertaflux-mita-state.json" >/etc/vertaflux/config.json
-  node "$root/tests/legacy-mieru-import.test.js" --init-db "$work/vertaflux.sqlite"
+  if ! bash "$root/install.sh" --preserve-mieru --non-interactive --lang en \
+      --domain vpn.localhost --naive-port 19443 --mieru-start 10000 --mieru-end 10060 \
+      --admin-pass ci-fixture-only-password >"$work/install.log" 2>&1; then
+    tail -n 65 "$work/install.log" >&2
+    exit 1
+  fi
+  [[ $(systemctl show mita --property=MainPID --value) == "$mita_pid" ]]
+  check_client
+  echo 'The original client and Mita PID survived the VertaFlux installer'
   jq -c '{format:"vertaflux-legacy-mieru",schema:1,mitaConfig:.}' "$work/live.json" >"$work/export.json"
   chmod 0600 "$work/export.json"
-  importer="$root/panel/scripts/import-legacy-mieru.js"
+  importer="/opt/panel-naive-mieru/scripts/import-legacy-mieru.js"
   node "$importer" "$work/export.json" organization.example
   printf '[Service]\nExecStart=/bin/sleep infinity\n' >/run/systemd/system/mieru-panel.service
   systemctl daemon-reload
@@ -126,7 +131,7 @@ if $package_mode; then
   fi
   systemctl stop mieru-panel.service
   node "$importer" --handover
-  python3 "$root/scripts/migrate-legacy-mieru.py" verify "$work/live.json" "$work/vertaflux-mita-state.json"
+  python3 "$root/scripts/migrate-legacy-mieru.py" verify "$work/live.json" /var/lib/vertaflux/mita-state.json
 else
   node "$root/tests/legacy-mieru-import.test.js" "$work/live.json"
 fi

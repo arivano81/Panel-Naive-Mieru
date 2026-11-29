@@ -98,8 +98,6 @@ check_client() {
 }
 
 start_mita 3.34.0
-node -e 'const {mitaWriteVerb}=require(process.argv[1]); if(mitaWriteVerb(process.argv[2]) !== "apply") process.exit(1)' \
-  "$root/panel/server/mieruAdoption.js" "$("$mita" version)"
 "$mita" apply config "$work/source.json"
 "$mita" start
 "$client" run >"$work/client.log" 2>&1 &
@@ -132,7 +130,29 @@ if $package_mode; then
   systemctl stop mieru-panel.service
   node "$importer" --handover
   python3 "$root/scripts/migrate-legacy-mieru.py" verify "$work/live.json" /var/lib/vertaflux/mita-state.json
+
+  panel=http://127.0.0.1:3000
+  csrf=$(curl -fsS -c "$work/cookie" -H 'Content-Type: application/json' \
+    --data '{"username":"admin","password":"ci-fixture-only-password"}' "$panel/api/login" | jq -er '.csrfToken')
+  user_id=$(curl -fsS -b "$work/cookie" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+    --data '{"username":"Temporary","password":"fixture-user-password","protocols":["mieru"]}' \
+    "$panel/api/users" | jq -er '.id')
+  wait_user() {
+    local expected=$1
+    for ((attempt=0; attempt<30; attempt++)); do
+      if "$mita" describe config | jq -e --argjson expected "$expected" \
+        'any(.users[]; .name == "Temporary") == $expected' >/dev/null; then return; fi
+      sleep 1
+    done
+    return 1
+  }
+  wait_user true
+  curl -fsS -b "$work/cookie" -H "X-CSRF-Token: $csrf" -X DELETE "$panel/api/users/$user_id" >/dev/null
+  wait_user false
+  echo 'VertaFlux added and removed a test account on the adopted Mita'
 else
+  node -e 'const {mitaWriteVerb}=require(process.argv[1]); if(mitaWriteVerb(process.argv[2]) !== "apply") process.exit(1)' \
+    "$root/panel/server/mieruAdoption.js" "$("$mita" version)"
   node "$root/tests/legacy-mieru-import.test.js" "$work/live.json"
 fi
 kill -0 "$mita_pid"

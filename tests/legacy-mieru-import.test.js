@@ -7,12 +7,17 @@ const { stage, handover } = require('../panel/scripts/import-legacy-mieru');
 const { adoptedMitaState, mitaWriteVerb } = require('../panel/server/mieruAdoption');
 const { runDatabaseMigrations } = require('../panel/server/databaseMigrations');
 
-const db = new Database(':memory:');
+const initializeOnly = process.argv[2] === '--init-db';
+const db = new Database(initializeOnly ? process.argv[3] : ':memory:');
 db.exec(`CREATE TABLE panel_settings (key TEXT PRIMARY KEY, value TEXT);
   CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT UNIQUE, username TEXT UNIQUE NOT NULL,
     passHash TEXT NOT NULL, password TEXT NOT NULL DEFAULT '', expiry TEXT, protocols TEXT,
     quotaMB INTEGER, usedMB REAL, createdAt TEXT, updatedAt TEXT, lastSeen TEXT)`);
 runDatabaseMigrations(db, { logger: { log() {} } });
+if (initializeOnly) {
+  db.close();
+  process.exit(0);
+}
 const config = { mieruPortStart: 10000, mieruPortEnd: 10060, stack: { hy2: true, vless: true } };
 const source = process.argv[2] ? JSON.parse(fs.readFileSync(process.argv[2], 'utf8')) : {
   portBindings: [{ protocol: 'TCP', portRange: '10000-10060' }],

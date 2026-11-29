@@ -38,7 +38,7 @@ if ! "${guest[@]}" 'cloud-init status --wait && test "$(ps -p 1 -o comm=)" = sys
   tail -n 50 "$work"/{qemu,serial}.log
   exit 1
 fi
-"${guest[@]}" 'sudo apt-get update && sudo apt-get install -y --no-install-recommends ca-certificates curl python3 nodejs npm make g++'
+"${guest[@]}" 'sudo apt-get update && sudo apt-get install -y --no-install-recommends ca-certificates curl jq python3 nodejs npm make g++'
 git -C "$root" archive HEAD | "${guest[@]}" 'mkdir -p ~/vertaflux && tar -x -C ~/vertaflux'
 "${guest[@]}" 'cd ~/vertaflux/panel && npm ci'
 "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/mieru-migration-canary.sh --systemd'

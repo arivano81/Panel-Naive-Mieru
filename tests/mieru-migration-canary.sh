@@ -105,7 +105,28 @@ check_client
 echo 'Original Mieru client works against Mita 3.34.0'
 
 "$mita" describe config >"$work/live.json"
-node "$root/tests/legacy-mieru-import.test.js" "$work/live.json"
+if $package_mode; then
+  install -d -m 0700 /etc/vertaflux
+  printf '{"mieruAdoptionPending":true,"mieruPortStart":10000,"mieruPortEnd":10060,"dbPath":"%s","mitaStateFile":"%s"}\n' \
+    "$work/vertaflux.sqlite" "$work/vertaflux-mita-state.json" >/etc/vertaflux/config.json
+  node "$root/tests/legacy-mieru-import.test.js" --init-db "$work/vertaflux.sqlite"
+  jq -c '{format:"vertaflux-legacy-mieru",schema:1,mitaConfig:.}' "$work/live.json" >"$work/export.json"
+  chmod 0600 "$work/export.json"
+  importer="$root/panel/scripts/import-legacy-mieru.js"
+  node "$importer" "$work/export.json" organization.example
+  printf '[Service]\nExecStart=/bin/sleep infinity\n' >/run/systemd/system/mieru-panel.service
+  systemctl daemon-reload
+  systemctl start mieru-panel.service
+  if node "$importer" --handover; then
+    echo 'Unexpected handover while the old panel is active' >&2
+    exit 1
+  fi
+  systemctl stop mieru-panel.service
+  node "$importer" --handover
+  python3 "$root/scripts/migrate-legacy-mieru.py" verify "$work/live.json" "$work/vertaflux-mita-state.json"
+else
+  node "$root/tests/legacy-mieru-import.test.js" "$work/live.json"
+fi
 kill -0 "$mita_pid"
 if $package_mode; then
   [[ $(systemctl show mita --property=MainPID --value) == "$mita_pid" ]]

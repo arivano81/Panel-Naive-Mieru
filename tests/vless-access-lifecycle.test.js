@@ -40,8 +40,8 @@ ok(sandbox.userAccessActive({ quotaMB: 6, usedMB: 2, vlessUploadBytes: 1048576,
 ok(sandbox.userAccessActive({ quotaMB: 0, usedMB: 999999 }), 'zero quota remains unlimited');
 ok(source.includes('users.filter(userAccessActive).filter'), 'Naive excludes suspended users');
 ok(source.includes('allUsers.filter(userAccessActive).filter'), 'Mieru excludes suspended users');
-ok((source.match(/\.filter\(userAccessActive\)/g) || []).length >= 4,
-  'Naive, Mieru, Hy2 and VLESS share the expiry gate');
+ok(/function getVlessUsers\(\)[\s\S]*?\.filter\(user => userAccessActive\(user\)\)/.test(source),
+  'VLESS applies the expiry gate without passing the array index as the current time');
 const cron = source.slice(source.indexOf('// ── Access-policy cron'), source.indexOf('// ── Traffic snapshot cron'));
 ok(!cron.includes('deleteUser('), 'policy suspension never destroys the user record');
 ok(cron.includes('applyAllConfigsAsync()'), 'policy transition rebuilds every installed protocol');

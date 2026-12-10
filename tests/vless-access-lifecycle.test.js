@@ -38,8 +38,8 @@ ok(!sandbox.userAccessActive({ quotaMB: 5, usedMB: 2, vlessUploadBytes: 1048576,
 ok(sandbox.userAccessActive({ quotaMB: 6, usedMB: 2, vlessUploadBytes: 1048576,
   vlessDownloadBytes: 2097152 }), 'raising quota restores access');
 ok(sandbox.userAccessActive({ quotaMB: 0, usedMB: 999999 }), 'zero quota remains unlimited');
-ok(source.includes('users.filter(userAccessActive).filter'), 'Naive excludes suspended users');
-ok(source.includes('allUsers.filter(userAccessActive).filter'), 'Mieru excludes suspended users');
+ok(source.includes('users.filter(user => userAccessActive(user)).filter'), 'Naive checks expiry against the current time');
+ok(source.includes('allUsers.filter(user => userAccessActive(user)).filter'), 'Mieru checks expiry against the current time');
 ok(/function getVlessUsers\(\)[\s\S]*?\.filter\(user => userAccessActive\(user\)\)/.test(source),
   'VLESS applies the expiry gate without passing the array index as the current time');
 const cron = source.slice(source.indexOf('// ── Access-policy cron'), source.indexOf('// ── Traffic snapshot cron'));

@@ -54,7 +54,7 @@ const { BACKUP_FORMAT, BACKUP_SCHEMA, validateBackup, restoreBackupState } = req
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
-  buildCaddyXhttpRoute, normalizeXhttpSettings } = require('./xrayConfig');
+  buildCaddyXhttpRoute, normalizeXhttpSettings, validateXrayConfigFile } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { normalizeMieruTuning, recommendMieruTuning } = require('./mieruTuning');
@@ -1769,7 +1769,7 @@ function xrayInstalled() {
 
 function getVlessUsers() {
   return getAllUsers().map(parseUserRow)
-    .filter(userAccessActive)
+    .filter(user => userAccessActive(user))
     .filter(user => user.protocols.includes('vless'))
     .map(user => ({ id: user.vless_uuid, email: user.username }));
 }
@@ -1796,16 +1796,7 @@ function buildManagedXrayConfig() {
 }
 
 function validateXrayConfig(file) {
-  try {
-    // Transaction candidates end in `.json.new`; recent Xray releases infer
-    // the config format from the final extension and otherwise reject the
-    // valid JSON before parsing it. Pin the format explicitly.
-    execFileSync(XRAY_BIN, ['run', '-test', '-format', 'json', '-config', file],
-      { timeout: 15000 });
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error: (error.stderr || error.stdout || error.message).toString().trim() };
-  }
+  return validateXrayConfigFile(XRAY_BIN, file);
 }
 
 function applyXrayService() {

@@ -1,7 +1,10 @@
 'use strict';
 
 const net = require('net');
+const fs = require('fs');
+const { execFileSync } = require('child_process');
 const { normalizeXrayTuning } = require('./xrayTuning');
+const { redactLogText } = require('./logRedaction');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -148,8 +151,28 @@ function buildCaddyXhttpRoute(settings) {
   return `  @vless_xhttp path ${xhttp.path}/*\n  handle @vless_xhttp {\n    reverse_proxy h2c://127.0.0.1:${xhttp.port} {\n      flush_interval -1\n    }\n  }\n`;
 }
 
+function validateXrayConfigFile(binary, file) {
+  try {
+    // Xray 26.11.9 rejects transaction filenames ending in .new even with
+    // -format json. Validate the candidate bytes over stdin instead.
+    execFileSync(binary, ['run', '-test', '-format', 'json', '-config', 'stdin:'], {
+      input: fs.readFileSync(file), timeout: 15000,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    return { ok: true };
+  } catch (error) {
+    const stderr = error.stderr?.toString().trim();
+    const stdout = error.stdout?.toString().trim();
+    const lines = [stdout, stderr].filter(Boolean).join('\n').split(/\r?\n/).filter(Boolean);
+    const reason = (lines.find(line => /^Failed to start:/i.test(line)) ||
+      lines.slice(-3).join(' ') || error.message).slice(0, 1000);
+    const status = Number.isInteger(error.status) ? `exit ${error.status}` : (error.code || 'error');
+    return { ok: false, error: `Xray config test (${status}): ${redactLogText(reason)}` };
+  }
+}
+
 module.exports = {
   normalizeRealitySettings, normalizeXhttpSettings, normalizeVlessUsers,
   buildXhttpInbound, buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
-  buildCaddyXhttpRoute,
+  buildCaddyXhttpRoute, validateXrayConfigFile,
 };

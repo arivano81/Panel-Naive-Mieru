@@ -25,6 +25,7 @@ curl -fL --retry 3 --connect-timeout 15 "$URL" -o "$ARCHIVE"
 printf '%s  %s\n' "$SHA256" "$ARCHIVE" | sha256sum -c -
 unzip -q "$ARCHIVE" xray -d "$WORK"
 "$WORK/xray" version | grep -F "${VERSION#v}" >/dev/null
+node "$ROOT/tests/xray-validation-upgrade.test.js" "$WORK/xray"
 
 KEYS=$("$WORK/xray" x25519)
 PRIVATE_KEY=$(printf '%s\n' "$KEYS" | sed -nE 's/^(PrivateKey|Private key):[[:space:]]*//p' | head -n1)

@@ -187,3 +187,73 @@ cut -d'|' -f3 "$work/after/identities" | sort >"$work/expected-xray-users"
 jq -r '.inbounds[0].settings.clients[].id' /etc/xray/config.json | sort >"$work/actual-xray-users"
 cmp "$work/expected-xray-users" "$work/actual-xray-users"
 echo 'Full update.sh: SQLite identity and backup, UUIDs, subscription URLs and both HTTP profile formats preserved'
+
+# Exercise normal authenticated writes while one real worker is waiting on Xray.
+api_write() {
+  curl -fsS --max-time 30 -b "$work/cookies" -H "X-CSRF-Token: $csrf" \
+    -H 'Content-Type: application/json' "$@"
+}
+rebuild() { api_write -X POST "$api/api/services/rebuild-all"; }
+unit_identity() { systemctl show "$@" -p MainPID -p ExecMainStartTimestampMonotonic; }
+
+rebuild | jq -e '.servicesReloaded' >/dev/null
+unit_identity caddy-naive mita xray > "$work/pids.before-noop"
+rebuild | jq -e '.servicesReloaded and ([.skipped.caddy,.skipped.mieru,.skipped.xray] | all(. == "unchanged"))' >/dev/null
+unit_identity caddy-naive mita xray > "$work/pids.after-noop"
+cmp "$work/pids.before-noop" "$work/pids.after-noop"
+echo 'No-op API apply skipped Caddy, Mieru and Xray with unchanged PIDs'
+
+(
+  xray=/usr/local/bin/xray
+  original="$xray.vertaflux-canary-real"
+  marker="$work/xray-validation-started"
+  [[ ! -e $original ]]
+  mv -- "$xray" "$original"
+  trap 'mv -f -- "$original" "$xray"' EXIT
+  cat > "$xray" <<EOF
+#!/bin/bash
+if [[ \${1:-} == run && \${2:-} == -test && ! -e '$marker' ]]; then
+  touch '$marker'
+  sleep 4
+fi
+exec '$original' "\$@"
+EOF
+  chmod 0755 "$xray"
+
+  api_write --data '{"username":"parallel-first","password":"fixture-password","protocols":["vless"]}' \
+    "$api/api/users" > "$work/parallel-first.json"
+  for _ in {1..100}; do
+    [[ -e $marker ]] && break
+    sleep 0.05
+  done
+  [[ -e $marker ]]
+  curl -fsS --max-time 1 -b "$work/cookies" "$api/api/me" | jq -e '.authenticated' >/dev/null
+  curl -fsS --max-time 1 -b "$work/cookies" "$api/api/apply-status" | jq -e '.running' >/dev/null
+
+  first_id=$(jq -er '.id' "$work/parallel-first.json")
+  old_id=$(sqlite3 "$db" "SELECT id FROM users WHERE username = 'fixture-b'")
+  api_write --data '{"username":"parallel-second","password":"fixture-password","protocols":["vless","mieru"]}' \
+    "$api/api/users" > "$work/parallel-second.json" &
+  second_request=$!
+  api_write -X PUT --data '{"username":"parallel-renamed","protocols":["vless","naive"]}' \
+    "$api/api/users/$first_id" > "$work/parallel-renamed.json" &
+  rename_request=$!
+  api_write -X DELETE "$api/api/users/$old_id" > "$work/parallel-delete.json" &
+  delete_request=$!
+  for request in "$second_request" "$rename_request" "$delete_request"; do wait "$request"; done
+  for file in "$work"/parallel-*.json; do jq -e '.ok' "$file" >/dev/null; done
+  # Read-only polling must see the queued changes apply without a manual rebuild.
+  for _ in {1..120}; do
+    curl -fsS --max-time 2 -b "$work/cookies" "$api/api/apply-status" > "$work/parallel-apply.json"
+    if jq -e '.running == false' "$work/parallel-apply.json" >/dev/null; then break; fi
+    sleep 0.25
+  done
+  jq -e '.running == false and .servicesReloaded' "$work/parallel-apply.json" >/dev/null
+  sqlite3 "$db" 'SELECT username FROM users ORDER BY username;' > "$work/parallel-db"
+  printf '%s\n' fixture-a parallel-renamed parallel-second | cmp - "$work/parallel-db"
+  jq -r '.inbounds[0].settings.clients[].email' /etc/xray/config.json | sort | cmp - "$work/parallel-db"
+  mita describe config | jq -r '.users[].name' | sort | cmp - <(printf '%s\n' fixture-a parallel-second)
+  grep -q 'parallel-renamed' /etc/caddy-naive/Caddyfile
+  ! grep -q 'fixture-b' /etc/caddy-naive/Caddyfile || exit 1
+  echo 'HTTP stayed responsive during apply; parallel create, rename and delete reached all intended services'
+)

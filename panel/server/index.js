@@ -39,6 +39,7 @@ const fs             = require('fs');
 const path           = require('path');
 const { execSync, execFileSync, execFile } = require('child_process');
 const execFileAsync = require('node:util').promisify(execFile);
+const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const si             = require('systeminformation');
 const crypto         = require('crypto');   // Bug 100: module-level require so generateSafePassword() has a real Node crypto (not Web-Crypto globalThis.crypto, which lacks randomInt)
 const os             = require('os');
@@ -96,11 +97,12 @@ const XRAY_TARGET_SCRIPT = path.join(__dirname, '../scripts/reconfigure_xray_rea
 
 // Legacy path kept for migration detection only
 const LEGACY_NAIVE_BIN = '/usr/local/bin/naive';
+const applySnapshot = !isMainThread && workerData?.type === 'apply-configs' ? workerData : null;
 
 // ── Load system config ────────────────────────────────────────────────────────
-let cfg = {};
+let cfg = applySnapshot?.config || {};
 let configLoadedFromDisk = false;
-try {
+if (!applySnapshot) try {
   cfg = JSON.parse(fs.readFileSync(PANEL_CONFIG, 'utf8'));
   configLoadedFromDisk = true;
 } catch {
@@ -168,7 +170,7 @@ try {
 
 // Ordered config migrations replace scattered runtime backfills. Persist only
 // when a real config was loaded; never write the insecure emergency defaults.
-const configMigration = runConfigMigrations(cfg);
+const configMigration = !applySnapshot && runConfigMigrations(cfg);
 if (configLoadedFromDisk && configMigration.changed) {
   const tmp = PANEL_CONFIG + '.migration-new';
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { mode: 0o600 });
@@ -207,7 +209,7 @@ const ADMIN_AUDIT_LIMIT = 10000;
 
 // ── SQLite (better-sqlite3) ───────────────────────────────────────────────────
 let db = null;
-try {
+if (!applySnapshot) try {
   const Database = require('better-sqlite3');
   fs.mkdirSync(path.dirname(resolvedDb), { recursive: true });
   db = new Database(resolvedDb);
@@ -294,6 +296,7 @@ function recordTuning(component, event, settings, diff, facts = {}) {
 
 // ── User DB helpers ───────────────────────────────────────────────────────────
 function getAllUsers() {
+  if (applySnapshot) return applySnapshot.users;
   if (db) return db.prepare('SELECT * FROM users ORDER BY createdAt DESC').all();
   return [...memUsers.values()];
 }
@@ -532,7 +535,7 @@ function buildCaddyfile(config, users) {
   // Bug 44: skip users without a plaintext password — caddy-forwardproxy-naive
   //         hashes the password internally; we cannot feed it a bcrypt hash.
   //         Log a warning so operators know which users are missing.
-  const naiveUsers = users.filter(userAccessActive).filter(u => {
+  const naiveUsers = users.filter(user => userAccessActive(user)).filter(u => {
     try { return JSON.parse(u.protocols || '["naive","mieru"]').includes('naive'); }
     catch { return true; }
   }).map(u => {
@@ -867,6 +870,10 @@ function applyCaddyConfig() {
 // reload/restart or its service check fails, restore and reapply the previous
 // known-good file before reporting the error to the panel.
 function applyCaddyTransaction(content) {
+  if (configMatches(resolvedCaddyFile, content) && unitIsActive('caddy-naive')) {
+    lastCaddyError = '';
+    return { ok: true, skipped: 'unchanged' };
+  }
   const result = applyFileTransaction({
     targetPath: resolvedCaddyFile,
     content,
@@ -977,7 +984,7 @@ function buildTrafficPattern(pat, _cfg) {
 
 function buildMitaStateContent() {
   const allUsers = getAllUsers();
-  const mieruUsers = allUsers.filter(userAccessActive).filter(u => {
+  const mieruUsers = allUsers.filter(user => userAccessActive(user)).filter(u => {
     try { return JSON.parse(u.protocols || '["naive","mieru"]').includes('mieru'); }
     catch { return true; }
   });
@@ -1008,7 +1015,7 @@ function buildMitaStateContent() {
   };
 
   if (cfg.mieruAdoptionPending) {
-    const adopted = adoptedMitaState(db);
+    const adopted = applySnapshot ? applySnapshot.adoptedMita : adoptedMitaState(db);
     if (adopted) return JSON.stringify({ ...adopted.base, users: mieruCfg.users }, null, 2);
   }
 
@@ -1123,9 +1130,9 @@ function clearMitaPersistedState() {
 
 function activateMitaConfig(file) {
   try {
-    const verb = cfg.mieruAdoptionPending
-      ? mitaWriteVerb(execFileSync('mita', ['version'], { encoding: 'utf8', timeout: 5000 }))
-      : 'apply';
+    let verb = 'apply';
+    try { verb = mitaWriteVerb(execFileSync('mita', ['version'], { encoding: 'utf8', timeout: 5000 })); }
+    catch (error) { if (cfg.mieruAdoptionPending) throw error; }
     const write = () => execFileSync('mita', [verb, 'config', file], {
       timeout: 15000, stdio: ['ignore', 'ignore', 'pipe'],
     });
@@ -1231,25 +1238,40 @@ let lastMitaTransaction = null;
 function applyMitaConfig() {
   lastMitaError = '';
   lastMitaTransaction = null;
+  const content = buildMitaStateContent();
+  const desired = JSON.parse(content);
   if (cfg.mieruAdoptionPending) {
-    if (!adoptedMitaState(db)?.active) return true;
+    const adopted = applySnapshot ? applySnapshot.adoptedMita : adoptedMitaState(db);
+    if (!adopted?.active) return true;
     // Never overwrite the adopted daemon if the comparison itself fails.
     try {
       const run = args => execFileSync('mita', args, {
         encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'],
       });
-      const desired = JSON.parse(buildMitaStateContent());
       const actual = JSON.parse(run(['describe', 'config']));
       if (equivalentMitaConfig(actual, desired) &&
-          (!desired.users.length || run(['status']).includes('"RUNNING"'))) return true;
+          (!desired.users.length || run(['status']).includes('"RUNNING"'))) {
+        lastMitaTransaction = { skipped: 'unchanged' };
+        return true;
+      }
     } catch {
       lastMitaError = 'Could not compare the active Mita configuration';
       return false;
     }
   }
+  if (!cfg.mieruAdoptionPending && configMatches(resolvedMitaFile, content, true)) {
+    try {
+      const state = execFileSync('mita', ['status'], { encoding: 'utf8', timeout: 5000,
+        stdio: ['ignore', 'pipe', 'ignore'] });
+      if (state.includes(desired.users.length ? '"RUNNING"' : '"IDLE"')) {
+        lastMitaTransaction = { skipped: 'unchanged' };
+        return true;
+      }
+    } catch { /* Reapply if runtime status cannot be verified. */ }
+  }
   const result = applyFileTransaction({
     targetPath: resolvedMitaFile,
-    content: buildMitaStateContent(),
+    content,
     mode: 0o600,
     validate: validateMitaState,
     apply: file => {
@@ -1467,7 +1489,7 @@ function hy2ChownConfig(file) {
 function getHy2Users() {
   return getAllUsers()
     .map(parseUserRow)
-    .filter(userAccessActive)
+    .filter(user => userAccessActive(user))
     .filter(u => Array.isArray(u.protocols) && u.protocols.includes('hy2'));
 }
 
@@ -1801,6 +1823,20 @@ function validateXrayConfig(file) {
   return validateXrayConfigFile(XRAY_BIN, file);
 }
 
+function configMatches(file, content, json = false) {
+  try {
+    const current = fs.readFileSync(file, 'utf8');
+    return current === content || (json && require('node:util').isDeepStrictEqual(JSON.parse(current), JSON.parse(content)));
+  } catch { return false; }
+}
+
+function unitIsActive(unit) {
+  try {
+    return execFileSync('systemctl', ['is-active', unit], { timeout: 5000,
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'active';
+  } catch { return false; }
+}
+
 function applyXrayService() {
   try {
     execFileSync('systemctl', ['restart', 'xray'], { timeout: 20000 });
@@ -1819,9 +1855,13 @@ function applyXrayConfig() {
     return { ok: true, changed: false, active: false, skipped: 'not-installed-or-disabled' };
   let result;
   try {
+    const content = buildManagedXrayConfig();
+    if (configMatches(XRAY_CONFIG, content, true) && unitIsActive('xray')) {
+      return { ok: true, changed: false, active: true, skipped: 'unchanged' };
+    }
     result = applyFileTransaction({
       targetPath: XRAY_CONFIG,
-      content: buildManagedXrayConfig(),
+      content,
       mode: 0o640,
       validate: validateXrayConfig,
       afterWrite: file => {
@@ -1839,7 +1879,7 @@ function applyXhttpStackTransaction({ allowDisabled = false } = {}) {
   if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless) ||
       (!allowDisabled && !cfg.stack.vlessXhttp))
     return { ok: true, changed: false, skipped: 'not-installed-or-disabled' };
-  const result = applyMultiFileTransaction({ items: [
+  const items = [
     {
       targetPath: XRAY_CONFIG, content: buildManagedXrayConfig(), mode: 0o640,
       validate: validateXrayConfig,
@@ -1851,9 +1891,14 @@ function applyXhttpStackTransaction({ allowDisabled = false } = {}) {
       validate: validateCaddyfile, afterWrite: fixCaddyPerms,
       apply: applyCaddyConfig, rollbackApply: applyCaddyConfig,
     },
-  ] });
-  const backups = result.backups || [];
+  ];
+  const changed = items.filter((item, index) => !configMatches(item.targetPath, item.content, index === 0) ||
+    !unitIsActive(index === 0 ? 'xray' : 'caddy-naive'));
+  if (!changed.length) return { ok: true, changed: false, active: true, skipped: 'unchanged' };
+  const result = changed.length === 2 ? applyMultiFileTransaction({ items }) : applyFileTransaction(changed[0]);
+  const backups = result.backups || items.map(item => item === changed[0] ? result.backup : null);
   return { ...result, changed: result.ok, active: result.ok, backups,
+    touched: { xray: changed.includes(items[0]), caddy: changed.includes(items[1]) },
     xrayBackup: backups[0] || null, caddyBackup: backups[1] || null };
 }
 
@@ -1861,22 +1906,49 @@ let _lastApplyResult = { caddyOk: true, mitaOk: true, hy2Ok: true, xrayOk: true,
                          caddyError: '', mitaError: '', hy2Error: '', xrayError: '', servicesReloaded: true,
                          at: null, running: false };
 let _applyQueued = false;
+let _applyDrain;
+
+function runApplyWorker() {
+  if (cfg.trafficPattern && cfg.trafficPattern !== 'NOOP') getStableTrafficSeed();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(__filename, { workerData: {
+      type: 'apply-configs', config: cfg, users: getAllUsers(),
+      adoptedMita: cfg.mieruAdoptionPending ? adoptedMitaState(db) : null,
+    } });
+    let result;
+    let failure;
+    worker.once('message', value => { result = value; });
+    worker.once('error', error => { failure = error; });
+    worker.once('exit', code => {
+      if (code === 0 && result && !failure) resolve(result);
+      else reject(failure || new Error(`Configuration worker exited without a result (code ${code})`));
+    });
+  });
+}
 
 // Kick a background apply. Coalesces bursts (multiple CRUD ops in quick
 // succession) into a single trailing run so we never pile up restarts.
 function applyAllConfigsAsync() {
   _lastApplyResult.running = true;
-  if (_applyQueued) return;   // a run is already scheduled; it will pick up latest state
   _applyQueued = true;
-  setImmediate(() => {
-    _applyQueued = false;
-    let r;
-    try { r = applyAllConfigs(); }
-    catch (e) { r = { caddyOk: false, mitaOk: false, hy2Ok: false, xrayOk: false,
-                      caddyError: e.message, mitaError: e.message, hy2Error: e.message, xrayError: e.message,
-                      rolledBack: {}, backups: {}, servicesReloaded: false }; }
-    _lastApplyResult = { ...r, at: new Date().toISOString(), running: false };
-  });
+  if (!_applyDrain) {
+    _applyDrain = new Promise(resolve => setImmediate(resolve)).then(async () => {
+      while (_applyQueued) {
+        _applyQueued = false;
+        let r;
+        try { r = await runApplyWorker(); }
+        catch (error) {
+          const message = redactLogText(error.message);
+          r = { caddyOk: false, mitaOk: false, hy2Ok: false, xrayOk: false,
+            caddyError: message, mitaError: message, hy2Error: message, xrayError: message,
+            rolledBack: {}, backups: {}, servicesReloaded: false };
+        }
+        _lastApplyResult = { ...r, at: new Date().toISOString(), running: _applyQueued };
+      }
+      return _lastApplyResult;
+    }).finally(() => { _applyDrain = null; });
+  }
+  return _applyDrain;
 }
 
 // ── applyAllConfigs() — unified pipeline ─────────────────────────────────────
@@ -1894,11 +1966,15 @@ function applyAllConfigs() {
   const coupledXhttp = !!(cfg.stack && cfg.stack.vless && cfg.stack.vlessXhttp);
   if (coupledXhttp) {
     try {
-      const r = applyXhttpStackTransaction(); caddyResult = r; xrayResult = r;
-      caddyOk = xrayOk = r.ok;
+      const r = applyXhttpStackTransaction();
+      caddyResult = { ...r, skipped: r.skipped || (r.touched?.caddy === false ? 'unchanged' : null) };
+      xrayResult = { ...r, skipped: r.skipped || (r.touched?.xray === false ? 'unchanged' : null) };
+      caddyOk = r.ok || r.touched?.caddy === false;
+      xrayOk = r.ok || r.touched?.xray === false;
       if (!r.ok) {
         const rollback = r.rollbackError ? `; rollback failed: ${r.rollbackError}` : '';
-        caddyError = xrayError = `${r.error}${rollback}`;
+        if (!caddyOk) caddyError = `${r.error}${rollback}`;
+        if (!xrayOk) xrayError = `${r.error}${rollback}`;
       }
     } catch (e) { caddyError = xrayError = e.message; caddyOk = xrayOk = false; }
   } else {
@@ -1929,6 +2005,12 @@ function applyAllConfigs() {
     } catch (e) { xrayOk = false; xrayError = e.message; console.error('[XRAY]', e.message); }
   }
   return { caddyOk, mitaOk, hy2Ok, xrayOk, caddyError, mitaError, hy2Error, xrayError,
+           skipped: {
+             caddy: caddyResult?.skipped || null,
+             mieru: lastMitaTransaction?.skipped || null,
+             hysteria2: hy2Result?.skipped || (hy2Result?.ok && !hy2Result.changed ? 'unchanged' : null),
+             xray: xrayResult?.skipped || null,
+           },
            rolledBack: {
              caddy: !!(caddyResult && caddyResult.rolledBack),
              mieru: !!(lastMitaTransaction && lastMitaTransaction.rolledBack),
@@ -1945,6 +2027,11 @@ function applyAllConfigs() {
 }
 
 // ── Express app ───────────────────────────────────────────────────────────────
+if (applySnapshot) {
+  parentPort.postMessage(applyAllConfigs());
+  return;
+}
+
 const app    = express();
 const server = http.createServer(app);
 
@@ -2041,6 +2128,15 @@ app.use('/api/', (req, res, next) => {
 });
 app.use('/api/', csrfProtection);
 app.use('/api/', maintenanceProtection(() => cfg.maintenanceMode === true));
+app.use('/api/', async (req, res, next) => {
+  // Direct operator changes use the same live files as the background worker.
+  // Wait before mutation; ordinary user CRUD and all HTTP reads can keep running.
+  if (_applyDrain && req.session?.authenticated && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+      /^\/(?:config(?:\/|$)|settings\/|service\/|backup\/import\/?$|panel\/external-access\/?$)/i.test(req.path)) {
+    try { while (_applyDrain) await _applyDrain; } catch (error) { return next(error); }
+  }
+  if (!res.destroyed) next();
+});
 app.use('/api/', operationBackupMiddleware(writeSafetyBackup));
 
 // Static files
@@ -3793,9 +3889,9 @@ app.post('/api/settings/probe-mode', requireAuth, (req, res) => {
 });
 
 // Bug 15: /api/services/rebuild-all — used by update.sh --repair
-app.post('/api/services/rebuild-all', requireAuth, (req, res) => {
+app.post('/api/services/rebuild-all', requireAuth, async (req, res) => {
   try {
-    const result = applyAllConfigs();
+    const result = await applyAllConfigsAsync();
     res.status(result.servicesReloaded ? 200 : 409).json({
       ok: result.servicesReloaded, ...result,
       message: 'Managed service configs rebuilt from database.'

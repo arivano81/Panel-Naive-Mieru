@@ -387,7 +387,7 @@ img { max-width: 100%; display: block; }
   box-shadow: 0 10px 35px rgba(0,0,0,0.14);
 }
 .topbar-title { font-size: 15px; font-weight: 600; flex: 1; letter-spacing: -0.2px; }
-.topbar-right { display: flex; align-items: center; gap: 10px; }
+.topbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .topbar-version {
   font-size: 11px; color: var(--text-muted);
   font-family: var(--font-mono);
@@ -408,6 +408,10 @@ img { max-width: 100%; display: block; }
 }
 .status-dot.connected  { background: var(--green); box-shadow: 0 0 7px var(--green); }
 .status-dot.error      { background: var(--red); }
+.status-dot.pending    { background: var(--yellow); }
+.panel-connection { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-muted); font-size: 11px; }
+.panel-connection .status-dot { flex-shrink: 0; }
+.panel-connection > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ── Theme & Language toggle buttons ────────────────────────── */
 .ctrl-btn {

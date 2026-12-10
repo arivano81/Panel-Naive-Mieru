@@ -41,6 +41,80 @@ login() {
     curl -fsS -c "$work/cookies" -H 'Content-Type: application/json' --data @- "$api/api/login" |
     jq -er '.csrfToken')
 }
+check_slow_stats() (
+  local expected=$1 binary original marker query_pid
+  binary=$(command -v mita)
+  original="$binary.vertaflux-canary-real"
+  marker="$work/mita-stats-$expected"
+  [[ ! -e $original ]]
+  mv -- "$binary" "$original"
+  trap 'mv -f -- "$original" "$binary"' EXIT
+  cat > "$binary" <<EOF
+#!/bin/bash
+if [[ \${1:-} == get && \${2:-} == users ]]; then
+  touch '$marker'
+  sleep 3
+fi
+exec '$original' "\$@"
+EOF
+  chmod 0755 "$binary"
+  curl -fsS --max-time 15 -b "$work/cookies" "$api/api/stats/users" > "$work/stats-$expected.json" &
+  query_pid=$!
+  for _ in {1..100}; do
+    [[ -e $marker ]] && break
+    sleep 0.05
+  done
+  [[ -e $marker ]]
+  if [[ $expected == blocked ]]; then
+    if curl -fs --max-time 1 -b "$work/cookies" "$api/api/me" >/dev/null; then
+      echo 'Expected the old synchronous stats command to block API requests' >&2
+      exit 1
+    fi
+  else
+    curl -fsS --max-time 1 -b "$work/cookies" "$api/api/me" | jq -e '.authenticated' >/dev/null
+    kill -0 "$query_pid"
+  fi
+  wait "$query_pid"
+  jq -e '.users | type == "array"' "$work/stats-$expected.json" >/dev/null
+  echo "Concurrent API request during slow stats: $expected"
+)
+check_caddy_reload() (
+  local caddy_pid
+  cat > "$work/proxy.Caddyfile" <<'EOF'
+{
+  admin 127.0.0.1:20193
+}
+http://127.0.0.1:18083 {
+  reverse_proxy 127.0.0.1:3000
+  header X-Canary before
+}
+EOF
+  /usr/local/bin/caddy-naive run --config "$work/proxy.Caddyfile" --adapter caddyfile > "$work/proxy.log" 2>&1 &
+  caddy_pid=$!
+  trap 'kill "$caddy_pid" 2>/dev/null || true; wait "$caddy_pid" || true' EXIT
+  curl -fsS --retry 20 --retry-connrefused --retry-delay 1 -b "$work/cookies" http://127.0.0.1:18083/api/me >/dev/null
+  node - "$work/proxy.Caddyfile" <<'NODE'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const { once } = require('node:events');
+const WebSocket = require('/opt/panel-naive-mieru/node_modules/ws');
+const file = process.argv[2];
+const ws = new WebSocket('ws://127.0.0.1:18083/ws');
+const timeout = setTimeout(() => { ws.terminate(); process.exitCode = 1; }, 12000);
+(async () => {
+  await once(ws, 'open');
+  const closed = once(ws, 'close');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('X-Canary before', 'X-Canary after'));
+  execFileSync('/usr/local/bin/caddy-naive', ['reload', '--config', file, '--adapter', 'caddyfile', '--address', '127.0.0.1:20193']);
+  await closed;
+  assert.equal(process.exitCode, undefined, 'WebSocket must close on reload before the deadline');
+  console.log('Caddy reload closed the metrics WebSocket');
+})().catch(err => { console.error(err); process.exitCode = 1; }).finally(() => clearTimeout(timeout));
+NODE
+  curl -fsS -b "$work/cookies" http://127.0.0.1:18083/api/me | jq -e '.authenticated' >/dev/null
+  echo 'Panel HTTP remained available after the metrics WebSocket closed'
+)
 login
 for name in fixture-a fixture-b; do
   jq -nc --arg username "$name" '{ $username, password:"fixture-password", protocols:["naive","mieru","vless"] }' |
@@ -76,6 +150,8 @@ install -m 0600 "$work/original.sqlite" "$db"
 pm2 restart panel-naive-mieru
 login
 capture "$work/before"
+check_slow_stats blocked
+check_caddy_reload
 
 cd "$root"
 # Force the updater's local-source fallback so the installed files come from this SHA.
@@ -92,6 +168,7 @@ curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -X POST "$api/api/settings
   jq -e '.ok and .active' >/dev/null
 capture "$work/after"
 diff -qr "$work/before" "$work/after"
+check_slow_stats responsive
 curl -fsS -b "$work/cookies" "$api/api/status?servicesOnly=1" | jq -e '
   (.serviceCheckedAt | type == "string") and
   (.services.naive.state == "active") and (.services.mieru.state == "active") and

@@ -161,7 +161,10 @@
       <h2 class="topbar-title" id="topbar-title" data-i18n="nav.dashboard">Dashboard</h2>
       <div class="topbar-right">
         <span class="badge badge-yellow hidden" id="maintenance-banner" data-i18n="settings.maintenanceActive">Maintenance</span>
-        <div class="status-dot" id="ws-dot" title="Real-time connection"></div>
+        <div class="panel-connection" role="status" title="Checking panel connection">
+          <span class="status-dot pending" id="ws-dot" aria-hidden="true"></span>
+          <span id="panel-connection-label">Checking panel connection</span>
+        </div>
         <span class="topbar-version" id="topbar-version">v1.5.0</span>
         <button class="ctrl-btn lang-btn" id="topbar-lang-btn" title="Switch language">RU</button>
         <button class="ctrl-btn" id="topbar-theme-btn" title="Toggle theme">

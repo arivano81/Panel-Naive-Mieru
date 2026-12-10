@@ -447,10 +447,10 @@ function enterApp() {
   // user never opens the dashboard tab.
   syncVersionDisplay();
   checkPanelUpdate();
+  startPanelConnection();
 
   loadConfig().then(() => {
     navigateTo('dashboard');
-    connectWebSocket();
     showOnboarding();
   });
 }
@@ -486,7 +486,7 @@ async function logout() {
     headers: state.csrfToken ? { 'X-CSRF-Token': state.csrfToken } : {} }).catch(() => {});
   state.authenticated = false;
   state.csrfToken = '';
-  if (state.ws) state.ws.close();
+  stopPanelConnection();
   document.getElementById('app').classList.add('hidden');
   document.getElementById('page-login').classList.add('active');
   document.getElementById('login-pass').value = '';
@@ -3377,8 +3377,82 @@ async function svcAction(service, action) {
 // WEBSOCKET — live metrics
 // ══════════════════════════════════════════════════════════════
 
+let panelAvailability = 'checking';
+let panelFailures = 0;
+let panelProbeTimer;
+let panelProbePending = false;
+let panelConnectionGeneration = 0;
+let metricsLastSeen = 0;
+let metricsAttemptedAt = 0;
+
+function renderPanelConnection() {
+  const status = panelAvailability === 'online' && !metricsLastSeen ? 'metricsReconnecting' : panelAvailability;
+  const indicator = el('ws-dot');
+  const label = t(`topbar.connection.${status}`);
+  const color = status === 'online' ? 'connected' : ['unreachable', 'serverError', 'accessDenied'].includes(status) ? 'error' : 'pending';
+  indicator.className = `status-dot ${color}`;
+  indicator.parentElement.title = label;
+  const text = el('panel-connection-label');
+  if (text.textContent !== label) text.textContent = label;
+}
+
+async function probePanelConnection() {
+  if (!state.authenticated || panelProbePending || document.hidden) return;
+  const generation = panelConnectionGeneration;
+  panelProbePending = true;
+  try {
+    const response = await fetch(apiUrl('/api/me'), { credentials: 'include', cache: 'no-store',
+      signal: AbortSignal.timeout(4000) });
+    if (generation !== panelConnectionGeneration) return;
+    if (response.status === 401) { redirectToLogin(); return; }
+    const session = response.ok ? await response.json().catch(() => null) : null;
+    if (generation !== panelConnectionGeneration) return;
+    panelFailures = 0;
+    panelAvailability = response.status === 403 ? 'accessDenied'
+      : session?.authenticated === true ? 'online' : 'serverError';
+  } catch {
+    if (generation !== panelConnectionGeneration) return;
+    panelAvailability = ++panelFailures >= 2 ? 'unreachable' : 'checking';
+  } finally {
+    if (generation === panelConnectionGeneration) {
+      panelProbePending = false;
+      renderPanelConnection();
+    }
+  }
+}
+
+function startPanelConnection() {
+  stopPanelConnection();
+  renderPanelConnection();
+  probePanelConnection();
+  connectWebSocket();
+  panelProbeTimer = setInterval(() => {
+    if (document.hidden) return;
+    if (state.ws && Date.now() - (metricsLastSeen || metricsAttemptedAt) > 20000) state.ws.close();
+    probePanelConnection();
+  }, 8000);
+  document.addEventListener('visibilitychange', probePanelConnection);
+}
+
+function stopPanelConnection() {
+  panelConnectionGeneration++;
+  clearInterval(panelProbeTimer);
+  clearTimeout(state.wsReconnectTimer);
+  state.wsReconnectTimer = null;
+  document.removeEventListener('visibilitychange', probePanelConnection);
+  const ws = state.ws;
+  state.ws = null;
+  if (ws) ws.close();
+  metricsLastSeen = 0;
+  panelAvailability = 'checking';
+  panelFailures = 0;
+  panelProbePending = false;
+}
+
 function connectWebSocket() {
+  if (!state.authenticated || state.ws) return;
   if (state.wsReconnectTimer) clearTimeout(state.wsReconnectTimer);
+  state.wsReconnectTimer = null;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   // BUG-140: carry webBasePath so Caddy's handle_path matches and strips it.
   const wsUrl = `${proto}//${location.host}${BASE_PATH}/ws`;
@@ -3386,15 +3460,15 @@ function connectWebSocket() {
   try {
     const ws = new WebSocket(wsUrl);
     state.ws = ws;
-
-    ws.onopen = () => {
-      document.getElementById('ws-dot').className = 'status-dot connected';
-    };
+    metricsAttemptedAt = Date.now();
 
     ws.onmessage = e => {
+      if (state.ws !== ws) return;
       try {
         const msg = JSON.parse(e.data);
         if (msg.type === 'metrics') {
+          metricsLastSeen = Date.now();
+          renderPanelConnection();
           if (state.currentPage === 'monitoring') {
             el('m-cpu').textContent  = `${msg.cpu}%`;
             el('m-ram').textContent  = `${fmtMB(msg.ramUsedMB)}/${fmtMB(msg.ramTotalMB)}`;
@@ -3410,8 +3484,11 @@ function connectWebSocket() {
     };
 
     ws.onclose = () => {
-      document.getElementById('ws-dot').className = 'status-dot error';
+      if (state.ws !== ws) return;
       state.ws = null;
+      metricsLastSeen = 0;
+      renderPanelConnection();
+      probePanelConnection();
       state.wsReconnectTimer = setTimeout(connectWebSocket, 5000);
     };
     ws.onerror = () => ws.close();
@@ -3487,7 +3564,7 @@ async function api(method, path, body, apiOpts = {}) {
 function redirectToLogin() {
   if (!state.authenticated) return;
   state.authenticated = false;
-  if (state.ws) { state.ws.close(); state.ws = null; }
+  stopPanelConnection();
   document.getElementById('app').classList.add('hidden');
   document.getElementById('page-login').classList.add('active');
   toast(t('login.sessionExpired') || 'Session expired — please log in again', 'error');

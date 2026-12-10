@@ -37,7 +37,8 @@ const http           = require('http');
 const { WebSocketServer } = require('ws');
 const fs             = require('fs');
 const path           = require('path');
-const { execSync, execFileSync } = require('child_process');
+const { execSync, execFileSync, execFile } = require('child_process');
+const execFileAsync = require('node:util').promisify(execFile);
 const si             = require('systeminformation');
 const crypto         = require('crypto');   // Bug 100: module-level require so generateSafePassword() has a real Node crypto (not Web-Crypto globalThis.crypto, which lacks randomInt)
 const os             = require('os');
@@ -5859,19 +5860,38 @@ app.get('/api/status', requireAuth, async (req, res) => {
 });
 
 // User traffic stats
+let xrayTrafficInFlight;
 function readXrayTraffic() {
+  if (!xrayTrafficInFlight) {
+    xrayTrafficInFlight = sampleXrayTraffic().finally(() => { xrayTrafficInFlight = null; });
+  }
+  return xrayTrafficInFlight;
+}
+
+async function sampleXrayTraffic() {
   if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless)) return {};
   try {
-    const raw = execFileSync(XRAY_BIN, [
+    const { stdout } = await execFileAsync(XRAY_BIN, [
       'api', 'statsquery', '--server=127.0.0.1:10085', '-pattern', 'user>>>',
-    ], { timeout: 7000 }).toString();
-    const live = parseXrayStats(raw);
+    ], { timeout: 7000 });
+    const live = parseXrayStats(stdout);
     return db ? accumulateXrayStats(db, live, getAllUsers()) : live;
   } catch { return {}; }
 }
 
-app.get('/api/stats/users', requireAuth, (req, res) => {
-  const exec_ = cmd => { try { return execSync(cmd, { timeout: 8000 }).toString(); } catch { return ''; } };
+async function readMitaTraffic() {
+  const { stdout } = await execFileAsync('mita', ['get', 'users'], { timeout: 5000 });
+  return parseMitaUsers(stdout) || [];
+}
+
+app.get('/api/stats/users', requireAuth, (req, res, next) => {
+  Promise.all([
+    readMitaTraffic().catch(() => []), readNaiveTotalMB(), readHy2Traffic(), readXrayTraffic(),
+  ]).then(([live, naiveServerTotalMB, hy2, vless]) => sendUserTraffic(res, live, naiveServerTotalMB, hy2, vless))
+    .catch(next);
+});
+
+function sendUserTraffic(res, live, naiveServerTotalMB, hy2, vless) {
   // BUG-160 (regression, v1.5.1): in v1.5.0 BOTH the «Naive (МБ)» and
   //   «Mieru (МБ)» columns dropped to 0.0 for every user. Mieru worked before
   //   the v1.5.0 refactor, so the failure was in the COMMON aggregator — if
@@ -5880,19 +5900,6 @@ app.get('/api/stats/users', requireAuth, (req, res) => {
   //   Fix: isolate each source in its own try/catch so one failing source can
   //   NEVER zero the other, and log the failure so it is diagnosable instead of
   //   silently returning zeros.
-
-  // ── Mieru source (mita get users) — fully isolated ──────────────────────────
-  // Bug 78: the real mieru server command is `mita get users` (NOT the
-  //   non-existent `mita describe users`, which always returned '' → traffic 0).
-  //   Output is a table: User  LastActive  1DayDownload  1DayUpload  30DaysDownload  30DaysUpload
-  let live = [];
-  try {
-    const raw = exec_('mita get users 2>/dev/null');
-    live = parseMitaUsers(raw) || [];
-  } catch (e) {
-    live = [];
-    try { console.error('[stats/users] mieru source failed:', e && e.message); } catch {}
-  }
 
   // ── Naive source (Caddy access log) — fully isolated ────────────────────────
   // Bug 97: also account NaiveProxy traffic from the Caddy access log so
@@ -5917,27 +5924,6 @@ app.get('/api/stats/users', requireAuth, (req, res) => {
   //   signal anywhere. Earlier (v1.5.1) we spread the server total evenly across
   //   users — that was MISLEADING (it invented per-user numbers). We now report
   //   Naive ONLY as an accurate server-wide total, and keep Mieru per-key.
-  let naiveServerTotalMB = 0;
-  try { naiveServerTotalMB = readNaiveTotalMB(); } catch { naiveServerTotalMB = 0; }
-
-  // ── Hy2 source (Traffic Stats API on loopback) — fully isolated ─────────────
-  // Per-user up/down bytes from GET /traffic. Works for direct AND cascaded Hy2.
-  let hy2 = {};
-  try {
-    hy2 = readHy2Traffic() || {};
-  } catch (e) {
-    hy2 = {};
-    try { console.error('[stats/users] hy2 source failed:', e && e.message); } catch {}
-  }
-
-  // ── VLESS source (Xray StatsService on loopback) — fully isolated ──────────
-  let vless = {};
-  try {
-    vless = readXrayTraffic() || {};
-  } catch (e) {
-    vless = {};
-    try { console.error('[stats/users] xray source failed:', e && e.message); } catch {}
-  }
 
   const allUsers = getAllUsers();
 
@@ -5999,19 +5985,19 @@ app.get('/api/stats/users', requireAuth, (req, res) => {
     naiveServerTotalMB,
     naivePerUser: false,   // explicit: Naive cannot be broken down per key
   });
-});
+}
 
 // BUG-160: read the kernel-measured server-wide NaiveProxy traffic from
 //   systemd IPAccounting on caddy-naive.service. Returns total MB (in+out), or
 //   0 if accounting is unavailable. This is the only reliable Naive figure
 //   because forward_proxy hijacks CONNECT tunnels (never logged).
-function readNaiveTotalMB() {
+async function readNaiveTotalMB() {
   let out = '';
   try {
-    out = execSync(
-      'systemctl show caddy-naive -p IPIngressBytes -p IPEgressBytes 2>/dev/null',
+    ({ stdout: out } = await execFileAsync(
+      'systemctl', ['show', 'caddy-naive', '-p', 'IPIngressBytes', '-p', 'IPEgressBytes'],
       { timeout: 5000 }
-    ).toString();
+    ));
   } catch { return 0; }
   let bytes = 0;
   for (const line of out.split('\n')) {
@@ -6028,7 +6014,7 @@ function readNaiveTotalMB() {
 // it accounts what actually passed through the Hy2 server. Best-effort: returns
 // {} if Hy2 isn't installed / stats not enabled / API unreachable, so it can
 // NEVER zero the Naive/Mieru figures (same isolation contract as those).
-function readHy2Traffic() {
+async function readHy2Traffic() {
   const out = {};
   try {
     if (!hy2Installed()) return out;
@@ -6043,14 +6029,12 @@ function readHy2Traffic() {
       if (sm) secret = sm[1].trim();
     } catch { return out; }
     if (!listen) return out;
-    const hdr = secret ? `-H 'Authorization: ${secret.replace(/'/g, "")}'` : '';
-    let raw = '';
-    try {
-      raw = execSync(`curl -fsS --max-time 5 ${hdr} 'http://${listen}/traffic' 2>/dev/null`,
-        { timeout: 7000 }).toString();
-    } catch { return out; }
-    let obj;
-    try { obj = JSON.parse(raw); } catch { return out; }
+    const response = await fetch(`http://${listen}/traffic`, {
+      headers: secret ? { Authorization: secret } : undefined,
+      signal: AbortSignal.timeout(5000), redirect: 'error',
+    });
+    if (!response.ok) return out;
+    const obj = await response.json();
     if (!obj || typeof obj !== 'object') return out;
     for (const [user, v] of Object.entries(obj)) {
       const tx = (v && Number(v.tx)) || 0;   // client upload
@@ -6468,22 +6452,15 @@ cron.schedule('*/5 * * * *', () => {
 });
 
 // ── Traffic snapshot cron — every 60 s ───────────────────────────────────────
-cron.schedule('* * * * *', () => {
+cron.schedule('* * * * *', async () => {
   if (!db) return;
   try {
     // Snapshot Xray independently of dashboard visits. accumulateXrayStats()
     // detects service restarts and carries the completed generation forward.
-    try { readXrayTraffic(); } catch {}
-    // Bug 78: use `mita get users` (the real command); `mita describe users`
-    //   does not exist and always produced empty output.
-    let raw = '';
-    try { raw = execSync('mita get users 2>/dev/null', { timeout: 5000 }).toString(); } catch {}
-    const live = parseMitaUsers(raw);
+    const [live, hy2] = await Promise.all([readMitaTraffic().catch(() => []), readHy2Traffic(), readXrayTraffic()]);
     // Bug 97: also fold in NaiveProxy traffic from the Caddy access log so
     //   naive-only users are persisted with non-zero usage.
     const naive = parseCaddyTraffic(LOG_CADDY);
-    let hy2 = {};
-    try { hy2 = readHy2Traffic() || {}; } catch {}
 
     // Build a combined per-username map.
     const combined = {};

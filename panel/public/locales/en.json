@@ -28,7 +28,15 @@
     "administrator": "Administrator"
   },
   "topbar": {
-    "realtime": "Real-time connection"
+    "realtime": "Real-time connection",
+    "connection": {
+      "checking": "Checking connection",
+      "online": "Panel online",
+      "metricsReconnecting": "Reconnecting metrics",
+      "unreachable": "Panel unreachable",
+      "serverError": "Panel response error",
+      "accessDenied": "Panel access denied"
+    }
   },
   "dashboard": {
     "title": "Dashboard",

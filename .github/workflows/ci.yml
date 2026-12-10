@@ -27,7 +27,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Verify monitoring status and recovery
-        run: node ../tests/monitoring-status.test.js
+        run: |
+          node ../tests/monitoring-status.test.js
+          node ../tests/panel-connection.test.js
       - name: Report virtualization support for migration tests
         run: |
           if test -c /dev/kvm; then

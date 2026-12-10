@@ -28,7 +28,15 @@
     "administrator": "Администратор"
   },
   "topbar": {
-    "realtime": "Соединение реального времени"
+    "realtime": "Соединение реального времени",
+    "connection": {
+      "checking": "Проверяем связь",
+      "online": "Панель на связи",
+      "metricsReconnecting": "Переподключаем метрики",
+      "unreachable": "Панель недоступна",
+      "serverError": "Ошибка ответа панели",
+      "accessDenied": "Доступ к панели запрещён"
+    }
   },
   "dashboard": {
     "title": "Дашборд",

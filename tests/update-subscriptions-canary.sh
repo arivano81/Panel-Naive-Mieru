@@ -42,7 +42,7 @@ login() {
     jq -er '.csrfToken')
 }
 check_slow_stats() (
-  local expected=$1 binary original marker query_pid
+  local expected=$1 binary original marker query_pid second_pid
   binary=$(command -v mita)
   original="$binary.vertaflux-canary-real"
   marker="$work/mita-stats-$expected"
@@ -52,7 +52,7 @@ check_slow_stats() (
   cat > "$binary" <<EOF
 #!/bin/bash
 if [[ \${1:-} == get && \${2:-} == users ]]; then
-  touch '$marker'
+  echo sample >> '$marker'
   sleep 3
 fi
 exec '$original' "\$@"
@@ -71,8 +71,12 @@ EOF
       exit 1
     fi
   else
+    curl -fsS --max-time 15 -b "$work/cookies" "$api/api/stats/users" > "$work/stats-concurrent.json" &
+    second_pid=$!
     curl -fsS --max-time 1 -b "$work/cookies" "$api/api/me" | jq -e '.authenticated' >/dev/null
     kill -0 "$query_pid"
+    wait "$second_pid"
+    [[ $(wc -l < "$marker") -eq 1 ]]
   fi
   wait "$query_pid"
   jq -e '.users | type == "array"' "$work/stats-$expected.json" >/dev/null

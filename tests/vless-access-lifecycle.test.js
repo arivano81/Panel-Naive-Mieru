@@ -48,7 +48,8 @@ ok(cron.includes('applyAllConfigsAsync()'), 'policy transition rebuilds every in
 ok(cron.includes('Restoring user after policy change'), 'renewal/quota increase is observable and reapplied');
 ok(source.includes('Math.max(Number(u.usedMB) || 0, s.usedMB || 0)'),
   'runtime counter reset cannot lower persisted measured usage');
-ok(source.includes('[live, hy2] = await Promise.all([readMitaTraffic().catch(() => []), readHy2Traffic(), readXrayTraffic()])'),
+ok(source.includes('[live, hy2] = await readUserTraffic()') &&
+  source.includes('Promise.all([readMitaTraffic().catch(() => []), readHy2Traffic(), readXrayTraffic()])'),
   'traffic snapshot includes measured Hy2 usage');
 
 console.log(`\nResult: ${pass} passed, ${fail} failed`);

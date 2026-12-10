@@ -47,7 +47,7 @@ db.close();
 ok(server.includes("'api', 'statsquery', '--server=127.0.0.1:10085'"),
   'server queries only the loopback StatsService');
 ok(server.includes('sendUserTraffic(res, live, naiveServerTotalMB, hy2, vless)') &&
-  /async function sampleXrayTraffic\(\)[\s\S]*?catch \{ return \{\}; \}/.test(server) &&
+  /async function readXrayTraffic\(\)[\s\S]*?catch \{ return \{\}; \}/.test(server) &&
   server.includes('vlessMB:    vlessUp + vlessDown'),
   'VLESS counters are isolated and exposed per user');
 ok(html.includes('<th>VLESS (MB)</th>'), 'users table displays a VLESS traffic column');

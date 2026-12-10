@@ -5860,15 +5860,7 @@ app.get('/api/status', requireAuth, async (req, res) => {
 });
 
 // User traffic stats
-let xrayTrafficInFlight;
-function readXrayTraffic() {
-  if (!xrayTrafficInFlight) {
-    xrayTrafficInFlight = sampleXrayTraffic().finally(() => { xrayTrafficInFlight = null; });
-  }
-  return xrayTrafficInFlight;
-}
-
-async function sampleXrayTraffic() {
+async function readXrayTraffic() {
   if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless)) return {};
   try {
     const { stdout } = await execFileAsync(XRAY_BIN, [
@@ -5884,10 +5876,20 @@ async function readMitaTraffic() {
   return parseMitaUsers(stdout) || [];
 }
 
+let userTrafficInFlight;
+function readUserTraffic() {
+  if (!userTrafficInFlight) {
+    // Share reads between HTTP clients and the snapshot job so slow commands
+    // do not pile up or reorder the accumulated Xray counter samples.
+    userTrafficInFlight = Promise.all([readMitaTraffic().catch(() => []), readHy2Traffic(), readXrayTraffic()])
+      .finally(() => { userTrafficInFlight = null; });
+  }
+  return userTrafficInFlight;
+}
+
 app.get('/api/stats/users', requireAuth, (req, res, next) => {
-  Promise.all([
-    readMitaTraffic().catch(() => []), readNaiveTotalMB(), readHy2Traffic(), readXrayTraffic(),
-  ]).then(([live, naiveServerTotalMB, hy2, vless]) => sendUserTraffic(res, live, naiveServerTotalMB, hy2, vless))
+  Promise.all([readUserTraffic(), readNaiveTotalMB()])
+    .then(([[live, hy2, vless], naiveServerTotalMB]) => sendUserTraffic(res, live, naiveServerTotalMB, hy2, vless))
     .catch(next);
 });
 
@@ -6457,7 +6459,7 @@ cron.schedule('* * * * *', async () => {
   try {
     // Snapshot Xray independently of dashboard visits. accumulateXrayStats()
     // detects service restarts and carries the completed generation forward.
-    const [live, hy2] = await Promise.all([readMitaTraffic().catch(() => []), readHy2Traffic(), readXrayTraffic()]);
+    const [live, hy2] = await readUserTraffic();
     // Bug 97: also fold in NaiveProxy traffic from the Caddy access log so
     //   naive-only users are persisted with non-zero usage.
     const naive = parseCaddyTraffic(LOG_CADDY);

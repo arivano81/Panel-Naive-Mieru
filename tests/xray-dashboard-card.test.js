@@ -12,7 +12,8 @@ ok(html.includes('id="d-xray-card"') && html.includes('id="d-xray-status"'), 'da
 ok(html.includes('data-svc="xray"') && html.includes('data-svc-action="restart"'), 'card exposes standard Xray service controls');
 ok(app.includes("const vless = status.services.vless || {}") && app.includes("el('d-xray-status').innerHTML = badge(vless.active"),
   'card renders the real installed and active state');
-ok(server.includes("'vless': 'xray', 'xray': 'xray'") && server.includes('systemctl is-active xray'),
+const monitor = fs.readFileSync(path.join(__dirname, '../panel/server/vpnServiceStatus.js'), 'utf8');
+ok(server.includes("'vless': 'xray', 'xray': 'xray'") && monitor.includes("vless: 'xray.service'"),
   'backend service control and status are mapped to xray.service');
 console.log(`\nResult: ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

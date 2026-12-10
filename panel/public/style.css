@@ -933,6 +933,9 @@ select option { background: var(--bg-card); color: var(--text); }
 }
 .metric-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.07em; }
 .metric-val   { font-size: 18px; font-weight: 700; font-family: var(--font-mono); }
+#page-monitoring [hidden] { display: none; }
+.monitoring-check { margin: 8px 0 16px; color: var(--text-muted); font-size: 12px; }
+.monitoring-check .badge { margin-inline-start: 4px; }
 
 .quota-bar {
   width: 80px; height: 5px;

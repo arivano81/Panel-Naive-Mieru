@@ -28,6 +28,7 @@ const helmet         = require('helmet');
 const morgan         = require('morgan');
 const rateLimit      = require('express-rate-limit');
 const { newCsrfToken, csrfProtection } = require('./csrf');
+const { readVpnUnitStates, buildVpnServiceStatus } = require('./vpnServiceStatus');
 const { generateSecret, verifyTotp, otpauthUrl } = require('./totp');
 const bcrypt         = require('bcryptjs');
 const { v4: uuidv4 } = require('uuid');
@@ -5793,40 +5794,48 @@ app.put('/api/users/:id/bonus-links', requireAuth, (req, res) => {
 });
 
 // ── Monitoring — /api/status ──────────────────────────────────────────────────
+async function vpnStatusSnapshot() {
+  const { states, checkedAt } = await readVpnUnitStates();
+  const services = buildVpnServiceStatus(states, {
+    hy2: { installed: hy2Installed(), enabled: !!cfg.stack?.hy2 },
+    vless: { installed: xrayInstalled(), enabled: !!cfg.stack?.vless },
+  }, _lastApplyResult);
+  return { services, serviceCheckedAt: checkedAt };
+}
+
 app.get('/api/status', requireAuth, async (req, res) => {
   try {
-    const [cpu, mem, disk, osInfo] = await Promise.all([
-      si.currentLoad(), si.mem(), si.fsSize(), si.osInfo()
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.query.servicesOnly === '1') return res.json(await vpnStatusSnapshot());
+    const [cpu, mem, disk, osInfo, snapshot] = await Promise.all([
+      si.currentLoad(), si.mem(), si.fsSize(), si.osInfo(), vpnStatusSnapshot(),
     ]);
     const exec_ = cmd => { try { return execSync(cmd, { timeout: 3000 }).toString().trim(); } catch { return ''; } };
 
-    // v1.2.3: check caddy-naive service (not legacy naive)
-    const caddyActive  = exec_('systemctl is-active caddy-naive') === 'active';
     const caddyVersion = exec_(`${resolvedCaddyBin} version 2>/dev/null | head -1`) ||
                          exec_(`${resolvedCaddyBin} --version 2>/dev/null | head -1`);
 
     res.json({
+      serviceCheckedAt: snapshot.serviceCheckedAt,
       services: {
         naive: {   // kept as 'naive' key for front-end compatibility
-          active:  caddyActive,
+          ...snapshot.services.naive,
           version: caddyVersion
         },
         mieru: {
-          active:  exec_('systemctl is-active mita') === 'active',
+          ...snapshot.services.mieru,
           version: exec_('mita version 2>/dev/null | head -1')
         },
         // Hy2: only report as a service if installed; UI hides the card
         // otherwise. `installed:false` lets the UI show a "Доустановить Hy2".
         hy2: {
-          installed: hy2Installed(),
-          active:    hy2Installed() && exec_('systemctl is-active hysteria-server') === 'active',
-          version:   hy2Installed() ? exec_('/usr/local/bin/hysteria version 2>/dev/null | head -1') : '',
+          ...snapshot.services.hy2,
+          version:   snapshot.services.hy2.installed ? exec_('/usr/local/bin/hysteria version 2>/dev/null | head -1') : '',
           port:      parseInt(cfg.hy2Port, 10) || 443
         },
         vless: {
-          installed: xrayInstalled(),
-          active: xrayInstalled() && exec_('systemctl is-active xray') === 'active',
-          version: xrayInstalled() ? exec_('/usr/local/bin/xray version 2>/dev/null | head -1') : '',
+          ...snapshot.services.vless,
+          version: snapshot.services.vless.installed ? exec_('/usr/local/bin/xray version 2>/dev/null | head -1') : '',
           port: parseInt(cfg.vlessPort, 10) || 8443
         },
         panel: { active: true }
@@ -6410,12 +6419,11 @@ app.post('/api/service/:name/:action', requireAuth, (req, res) => {
 // ── WebSocket — real-time metrics ─────────────────────────────────────────────
 const wss = new WebSocketServer({ server, path: '/ws' });
 wss.on('connection', ws => {
-  const exec_ = cmd => { try { return execSync(cmd, { timeout: 2000 }).toString().trim(); } catch { return ''; } };
   let iv;
   const push = async () => {
     if (ws.readyState !== ws.OPEN) { clearInterval(iv); return; }
     try {
-      const [cpu, mem] = await Promise.all([si.currentLoad(), si.mem()]);
+      const [cpu, mem, { services }] = await Promise.all([si.currentLoad(), si.mem(), vpnStatusSnapshot()]);
       ws.send(JSON.stringify({
         type:       'metrics',
         ts:         Date.now(),
@@ -6423,11 +6431,11 @@ wss.on('connection', ws => {
         ramUsedMB:  Math.round((mem.total - mem.available) / 1048576),
         ramTotalMB: Math.round(mem.total / 1048576),
         // v1.2.3: check caddy-naive service
-        naive:      exec_('systemctl is-active caddy-naive') === 'active',
-        mieru:      exec_('systemctl is-active mita')        === 'active',
+        naive:      services.naive.active,
+        mieru:      services.mieru.active,
         // Hy2: only meaningful when installed; false otherwise (UI hides card).
-        hy2:        hy2Installed() && exec_('systemctl is-active hysteria-server') === 'active',
-        vless:      xrayInstalled() && exec_('systemctl is-active xray') === 'active'
+        hy2:        services.hy2.installed && services.hy2.active,
+        vless:      services.vless.installed && services.vless.active
       }));
     } catch {}
   };

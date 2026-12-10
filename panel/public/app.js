@@ -497,6 +497,7 @@ async function logout() {
 // ══════════════════════════════════════════════════════════════
 
 function navigateTo(page) {
+  if (page !== 'monitoring') clearInterval(monitoringTimer);
   state.currentPage = page;
 
   document.querySelectorAll('.nav-item').forEach(el => {
@@ -3109,25 +3110,61 @@ async function changeLanguage() {
 // MONITORING
 // ══════════════════════════════════════════════════════════════
 
-async function loadMonitoring() { refreshStats(); }
+let monitoringTimer;
+let monitoringRequest;
+let monitoringCheckedAt;
+
+async function loadMonitoring() {
+  clearInterval(monitoringTimer);
+  monitoringTimer = setInterval(() => {
+    if (state.authenticated && state.currentPage === 'monitoring' && !document.hidden) refreshMonitoringStatus();
+  }, 10000);
+  await refreshStats();
+}
 
 async function refreshStats() {
-  try {
-    const [status, stats] = await Promise.all([
-      api('GET', '/api/status'),
-      api('GET', '/api/stats/users'),
-    ]);
+  await Promise.all([
+    refreshMonitoringStatus(true),
+    api('GET', '/api/stats/users').then(renderTrafficTable).catch(err => console.error('Traffic error:', err)),
+  ]);
+}
 
-    el('m-cpu').textContent    = `${status.system.cpuPercent}%`;
-    el('m-ram').textContent    = `${fmtMB(status.system.ramUsedMB)}/${fmtMB(status.system.ramTotalMB)}`;
-    el('m-naive').innerHTML    = badge(status.services.naive.active, t('monitoring.active'), t('monitoring.inactive'));
-    el('m-mieru').innerHTML    = badge(status.services.mieru.active, t('monitoring.active'), t('monitoring.inactive'));
-    el('m-uptime').textContent = fmtUptime(status.system.uptime);
-
-    renderTrafficTable(stats);
-  } catch (err) {
-    console.error('Monitoring error:', err);
+function renderMonitoringServices(status) {
+  const colors = { active: 'green', error: 'red', starting: 'yellow', stopping: 'yellow' };
+  for (const key of ['naive', 'mieru', 'hy2', 'vless']) {
+    const service = status?.services?.[key];
+    const current = service?.state || 'unknown';
+    el(`m-${key}`).innerHTML = `<span class="badge badge-${colors[current] || 'gray'}">${t(`monitoring.state.${current}`)}</span>`;
+    const warning = el(`m-${key}-apply`);
+    warning.hidden = !service?.applyFailed;
   }
+}
+
+function refreshMonitoringStatus(full = false) {
+  if (monitoringRequest) return monitoringRequest;
+  monitoringRequest = (async () => {
+    try {
+      const status = await api('GET', full ? '/api/status' : '/api/status?servicesOnly=1', undefined,
+        { silent: true, signal: AbortSignal.timeout(6000) });
+      if (state.currentPage !== 'monitoring') return;
+      if (status.serviceCheckedAt || !monitoringCheckedAt) renderMonitoringServices(status);
+      if (status.serviceCheckedAt) monitoringCheckedAt = status.serviceCheckedAt;
+      el('m-checked').textContent = monitoringCheckedAt ? new Date(monitoringCheckedAt).toLocaleString() : '—';
+      el('m-stale').hidden = Boolean(status.serviceCheckedAt);
+      if (status.system) {
+        el('m-cpu').textContent = `${status.system.cpuPercent}%`;
+        el('m-ram').textContent = `${fmtMB(status.system.ramUsedMB)}/${fmtMB(status.system.ramTotalMB)}`;
+        el('m-uptime').textContent = fmtUptime(status.system.uptime);
+      }
+    } catch {
+      if (state.currentPage !== 'monitoring') return;
+      if (!monitoringCheckedAt) renderMonitoringServices(null);
+      el('m-stale').hidden = false;
+    } finally {
+      monitoringRequest = null;
+    }
+  })();
+  return monitoringRequest;
 }
 
 function renderTrafficTable(stats) {
@@ -3361,8 +3398,6 @@ function connectWebSocket() {
           if (state.currentPage === 'monitoring') {
             el('m-cpu').textContent  = `${msg.cpu}%`;
             el('m-ram').textContent  = `${fmtMB(msg.ramUsedMB)}/${fmtMB(msg.ramTotalMB)}`;
-            el('m-naive').innerHTML  = badge(msg.naive, t('monitoring.active'), t('monitoring.inactive'));
-            el('m-mieru').innerHTML  = badge(msg.mieru, t('monitoring.active'), t('monitoring.inactive'));
           }
           if (state.currentPage === 'dashboard') {
             el('d-naive-status').innerHTML = badge(msg.naive, t('dashboard.active'), t('dashboard.inactive'));
@@ -3394,6 +3429,7 @@ async function api(method, path, body, apiOpts = {}) {
     method,
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
+    signal: apiOpts.signal,
   };
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && state.csrfToken)
     opts.headers['X-CSRF-Token'] = state.csrfToken;

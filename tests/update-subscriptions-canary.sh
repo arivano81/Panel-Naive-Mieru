@@ -92,6 +92,12 @@ curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -X POST "$api/api/settings
   jq -e '.ok and .active' >/dev/null
 capture "$work/after"
 diff -qr "$work/before" "$work/after"
+curl -fsS -b "$work/cookies" "$api/api/status?servicesOnly=1" | jq -e '
+  (.serviceCheckedAt | type == "string") and
+  (.services.naive.state == "active") and (.services.mieru.state == "active") and
+  (.services.vless.state == "active") and (.services.hy2.state == "not-installed")
+' >/dev/null
+echo 'Monitoring API reports the live systemd services and the missing optional Hysteria2'
 backup=$(find /etc/vertaflux/backups -name db.sqlite -type f -print -quit)
 [[ -n $backup && $(sqlite3 "$db" 'PRAGMA integrity_check;') == ok ]]
 identities "$backup" >"$work/backup-identities"

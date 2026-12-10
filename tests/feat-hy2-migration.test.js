@@ -359,8 +359,8 @@ console.log('\n[10] Cascade V1: Hy2 as dedicated user + cascade owner-match');
      'install: keeps CAP_NET_BIND_SERVICE so non-root can bind :443');
   ok(/chown -R "\$HY_USER":"\$HY_USER" \/etc\/hysteria/.test(hy2Src),
      'install: /etc/hysteria owned by the service user');
-  ok(/chgrp caddy "\$\{CADDY_CERT_DIR\}\/\$\{DOMAIN\}\.crt"/.test(hy2Src),
-     'install: cert made group-readable for caddy (not world-readable)');
+  ok(/bash "\$TLS_ACCESS_SOURCE" --install/.test(hy2Src),
+     'install: configures the certificate access hook before starting Hy2');
 
   // cascade_mieru.sh: hy2 owner-match, guarded on Hy2 being installed
   ok(/hy2_uid\(\)/.test(cascadeSrc), 'cascade: hy2_uid() helper present');
@@ -386,8 +386,8 @@ console.log('\n[10] Cascade V1: Hy2 as dedicated user + cascade owner-match');
      'update: sed patches User=root → User=hysteria in the existing unit');
   ok(/migrate_hy2_service_user\b/.test((upSrc.match(/migrate_hy2\(\) \{[\s\S]*?\n\}/m) || [''])[0]),
      'update: migrate_hy2() calls the service-user migration before restart');
-  ok(/chgrp caddy "\$crt" "\$\{crt%\.crt\}\.key"/.test(upSrc),
-     'update: migration makes the existing cert group-readable for caddy');
+  ok(/hy2-cert-access\.sh" --install/.test(upSrc),
+     'update: configures the certificate access hook on existing installations');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

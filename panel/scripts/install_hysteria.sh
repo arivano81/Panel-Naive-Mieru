@@ -33,6 +33,8 @@ EMAIL="${HY_EMAIL:-admin@example.com}"
 PASSWORD="${HY_PASSWORD:-}"
 USE_CADDY_CERT="${USE_CADDY_CERT:-1}"
 COMPONENT_REGISTRY="/etc/vertaflux/components.json"
+TLS_ACCESS_SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hy2-cert-access.sh"
+TLS_ACCESS_HELPER="/usr/local/libexec/vertaflux/hy2-cert-access.sh"
 
 if [[ -z "$DOMAIN" ]]; then
   echo "ERROR: missing env HY_DOMAIN"
@@ -76,7 +78,7 @@ log "▶ Установка зависимостей..."
 # ══════════════════════════════════════════════════════
 
 apt-get update -qq -o DPkg::Lock::Timeout=60 2>/dev/null || true
-apt-get install -y -qq curl wget jq libcap2-bin ca-certificates 2>/dev/null || true
+apt-get install -y -qq acl curl wget jq libcap2-bin ca-certificates 2>/dev/null || true
 log "✅ Зависимости готовы"
 
 # ══════════════════════════════════════════════════════
@@ -148,8 +150,7 @@ if ! id "$HY_USER" &>/dev/null; then
     || useradd --system --no-create-home --shell /bin/false "$HY_USER" 2>/dev/null || true
   log "  Создан системный пользователь ${HY_USER}"
 fi
-# Give hysteria read access to Caddy's cert (Caddy writes key as caddy:caddy 0640)
-# by putting it in the caddy group. Harmless if caddy group is absent.
+# Use the caddy group to traverse the shared certificate directories.
 if getent group caddy &>/dev/null; then
   usermod -aG caddy "$HY_USER" 2>/dev/null || true
   log "  ${HY_USER} добавлен в группу caddy (чтение сертификата)"
@@ -209,6 +210,8 @@ MASQEOF
 fi
 
 if [[ "$USE_CADDY_CERT" == "1" ]]; then
+  [[ -x /usr/bin/setfacl ]] || { log 'ERROR: Hysteria2 Caddy TLS requires the acl package'; exit 1; }
+  install -D -m 0755 "$TLS_ACCESS_SOURCE" "$TLS_ACCESS_HELPER" || exit 1
   # ── Освобождаем UDP/443 для Hy2: наш Caddy уже с `protocols h1 h2` (HTTP/3
   # OFF), но на случай легаси-Caddyfile — отключаем H3 и перезагружаем Caddy.
   # Мы правим ИМЕННО naive-Caddyfile панели: /etc/caddy-naive/Caddyfile.
@@ -355,17 +358,13 @@ fi
 [[ -z "\$FOUND" ]] && exit 0   # ещё нет — попробуем в следующий тик
 
 CDIR="\$(dirname "\$FOUND")"
-# Grant the hysteria user (group caddy) read access; fall back to world-read.
+# Keep the certificate directory traversable by the caddy group.
 if getent group caddy >/dev/null 2>&1; then
   _p="\$CDIR"
   while [[ "\$_p" == /var/lib/caddy* || "\$_p" == /root/.local* || "\$_p" == /home/* ]]; do
     chgrp caddy "\$_p" 2>/dev/null || true; chmod g+rx "\$_p" 2>/dev/null || true
     _p="\$(dirname "\$_p")"
   done
-  chgrp caddy "\$FOUND" "\${FOUND%.crt}.key" 2>/dev/null || true
-  chmod g+r  "\$FOUND" "\${FOUND%.crt}.key" 2>/dev/null || true
-else
-  chmod -R o+rX "\$(dirname "\$CDIR")" 2>/dev/null || true
 fi
 
 # Убрать placeholder-комментарий и дописать реальный tls: блок.
@@ -377,6 +376,7 @@ tls:
   key:  \${CDIR}/\${DOMAIN}.key
 TLSBLK
 
+"${TLS_ACCESS_HELPER}" --install
 systemctl reset-failed hysteria-server >/dev/null 2>&1 || true
 systemctl restart hysteria-server >/dev/null 2>&1 || true
 
@@ -429,10 +429,7 @@ SHTMREOF
     systemctl enable --now hy2-cert-selfheal.timer >/dev/null 2>&1 || true
     log "✅ hy2-cert-selfheal.timer активен — Hy2 стартанёт сам после выдачи сертификата"
   else
-    # Grant the 'hysteria' user (member of group caddy) read access to the cert.
-    # Prefer group-based perms over world-readable: make the whole Caddy data
-    # dir group-traversable for caddy and the key group-readable. Falls back to
-    # world-read only if the caddy group is unavailable.
+    # Keep the shared directory traversable. The start hook grants file access.
     if getent group caddy &>/dev/null; then
       # Make every dir from /var/lib/caddy down to the cert dir group-traversable.
       _p="$CADDY_CERT_DIR"
@@ -441,10 +438,6 @@ SHTMREOF
         chmod g+rx "$_p" 2>/dev/null || true
         _p="$(dirname "$_p")"
       done
-      chgrp caddy "${CADDY_CERT_DIR}/${DOMAIN}.crt" "${CADDY_CERT_DIR}/${DOMAIN}.key" 2>/dev/null || true
-      chmod g+r  "${CADDY_CERT_DIR}/${DOMAIN}.crt" "${CADDY_CERT_DIR}/${DOMAIN}.key" 2>/dev/null || true
-    else
-      chmod -R o+rX "$(dirname "$CADDY_CERT_DIR")" 2>/dev/null || true
     fi
 
     cat >> /etc/hysteria/config.yaml << HYTLSEOF
@@ -556,7 +549,7 @@ StartLimitBurst=3
 Type=simple
 User=hysteria
 Group=hysteria
-# SupplementaryGroups=caddy → read the shared Caddy cert (key is caddy:caddy 0640).
+# SupplementaryGroups=caddy → traverse the shared certificate directories.
 SupplementaryGroups=caddy
 ExecStart=/usr/local/bin/hysteria server --config /etc/hysteria/config.yaml
 WorkingDirectory=/etc/hysteria
@@ -572,6 +565,7 @@ StandardError=journal
 WantedBy=multi-user.target
 HYSVCEOF
 
+bash "$TLS_ACCESS_SOURCE" --install || exit 1
 systemctl daemon-reload
 systemctl enable hysteria-server >/dev/null 2>&1 || true
 

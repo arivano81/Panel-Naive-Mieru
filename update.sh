@@ -1301,9 +1301,7 @@ migrate_hy2_service_user() {
   chmod 750 /etc/hysteria 2>/dev/null || true
   [[ -f /etc/hysteria/config.yaml ]] && chmod 640 /etc/hysteria/config.yaml 2>/dev/null || true
 
-  # 4) Cert perms: make the Caddy cert group-readable for the caddy group so the
-  #    hysteria user (member of caddy) can read it. Discover the cert dir from the
-  #    tls: block in config.yaml; skip silently if it's ACME/standalone.
+  # 4) Keep old Caddy directories traversable. The Hy2 start hook grants file access.
   local crt; crt=$(grep -E '^\s*cert:\s*' /etc/hysteria/config.yaml 2>/dev/null | awk '{print $2}' | head -1)
   if [[ -n "$crt" && -f "$crt" ]] && getent group caddy &>/dev/null; then
     local cdir; cdir=$(dirname "$crt")
@@ -1312,8 +1310,6 @@ migrate_hy2_service_user() {
       chgrp caddy "$p" 2>/dev/null || true; chmod g+rx "$p" 2>/dev/null || true
       p=$(dirname "$p")
     done
-    chgrp caddy "$crt" "${crt%.crt}.key" 2>/dev/null || true
-    chmod g+r  "$crt" "${crt%.crt}.key" 2>/dev/null || true
   fi
 
   systemctl daemon-reload 2>/dev/null || true
@@ -1349,6 +1345,10 @@ migrate_hy2() {
   if [[ -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
     migrate_hy2_service_user
     migrate_hy2_traffic_stats
+    if ! bash "$PANEL_DIR/scripts/hy2-cert-access.sh" --install; then
+      log_warn "Hy2: certificate access setup failed; skipped restart"
+      return 0
+    fi
     systemctl reset-failed hysteria-server 2>/dev/null || true
     if systemctl restart hysteria-server 2>/dev/null; then
       log_info "Hy2: hysteria-server restarted to pick up the update ✓"
@@ -2479,9 +2479,13 @@ FAKEHTML
   # next applyAllConfigs(), so a repair keeps Hy2 users in sync (no data loss).
   # Skipped entirely when Hy2 was never installed.
   if [[ -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
-    systemctl reset-failed hysteria-server 2>/dev/null || true
-    systemctl restart hysteria-server 2>/dev/null && log_info "hysteria-server restarted (Hy2) ✓" || \
-      log_warn "hysteria-server restart failed — journalctl -u hysteria-server -n 20"
+    if bash "$PANEL_DIR/scripts/hy2-cert-access.sh" --install; then
+      systemctl reset-failed hysteria-server 2>/dev/null || true
+      systemctl restart hysteria-server 2>/dev/null && log_info "hysteria-server restarted (Hy2) ✓" || \
+        log_warn "hysteria-server restart failed — journalctl -u hysteria-server -n 20"
+    else
+      log_warn "Hy2: certificate access setup failed; skipped restart"
+    fi
   fi
 
   # Bug 104 (v1.4.2): --repair previously left config.json's "version" untouched,

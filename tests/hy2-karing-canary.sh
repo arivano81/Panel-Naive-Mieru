@@ -47,12 +47,14 @@ profile_cursor=$(cursor)
 for format in profile subscription; do
   config_file="$work/karing-$format.json"
   jq -e --arg domain "$domain" --argjson port "$hy_port" --arg auth "$karing_user:$karing_password" \
-    '([.outbounds[] | select(.type == "hysteria2")] | length == 1) and
-     any(.outbounds[]; .type == "hysteria2" and .server == $domain and .server_port == $port and
+    '([.outbounds[] | select(.type == "hysteria2")]) as $hy2 |
+     ($hy2 | length == 1) and
+     any($hy2[]; .server == $domain and .server_port == $port and
        .password == $auth and .tls.enabled and .tls.server_name == $domain and (.tls.insecure == false)) and
-     any(.outbounds[]; .type == "urltest" and (.outbounds | index("hy2-out")) and
+     any(.outbounds[]; .type == "urltest" and (.outbounds | index($hy2[0].tag)) and
        .url == "https://www.gstatic.com/generate_204") and .route.final == "select"' "$config_file" >/dev/null
   "$sing" check -c "$config_file"
+  echo "Karing $format: sing-box accepted the generated JSON"
   # Add a local test entry point and keep the latency probe inside the VM.
   jq --arg url "http://$origin_host:$origin_port/" '
     .inbounds = [{type:"mixed", listen:"127.0.0.1", listen_port:19020}] |
@@ -85,10 +87,11 @@ with socket.create_connection(('127.0.0.1', 19020), timeout=5) as control, \
 PY
   kill -TERM "$karing_pid"
   wait "$karing_pid"
+  echo "Karing $format: TCP and UDP probes reached the named fixture"
 done
 
 hy2_link=$(curl -fsS -b "$work/cookies" "$api/api/users/$karing_id/config/hy2" | jq -er '.link')
-curl -fsS -A Shadowrocket "$karing_sub" | base64 -d | grep -Fxq "$hy2_link"
+curl -fsS -A Shadowrocket "$karing_sub" | base64 -d | cut -d '#' -f 1 | grep -Fx "${hy2_link%%#*}" > /dev/null
 jq -n --arg server "$hy2_link" '{$server,socks5:{listen:"127.0.0.1:19021"}}' > "$work/karing-uri.json"
 "$hybin" client --config "$work/karing-uri.json" > "$work/karing-uri.log" 2>&1 &
 children+=("$!")

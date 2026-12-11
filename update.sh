@@ -947,6 +947,8 @@ NODE_EOF
 rebuild_mita_state_direct() {
   log_step "Rebuilding mita-state.json from database"
   [[ ! -f "$DB_PATH" ]] && { log_warn "DB not found — skipping mita state rebuild"; return; }
+  local stored_dns
+  stored_dns=$(mita describe config 2>/dev/null | jq -c '.dns // {}' 2>/dev/null) || stored_dns='{}'
 
   # Bug 82: run node from the panel dir so better-sqlite3 resolves correctly.
   # Bug 151: this script generates mita-state.json directly (the --repair path).
@@ -961,7 +963,7 @@ rebuild_mita_state_direct() {
   #   2) the whole node block was wrapped in `2>/dev/null` + `return 1`, so any
   #      failure was silent and `--repair` happily moved on with a stale/empty
   #      mita-state.json. We now surface errors (see the invocation below).
-  ( cd "$PANEL_DIR" && node -e "
+  ( cd "$PANEL_DIR" && VERTAFLUX_MITA_DNS="$stored_dns" node -e "
     const Database = require('better-sqlite3');
     const fs       = require('fs');
     const db       = new Database('$DB_PATH', { readonly: true });
@@ -981,7 +983,7 @@ rebuild_mita_state_direct() {
     }
 
     const state = { portBindings, users, loggingLevel: 'INFO', mtu: cfg.mtu || 1400,
-      dns: { dualStack: 'PREFER_IPv4' } };
+      dns: { dualStack: 'PREFER_IPv4', ...JSON.parse(process.env.VERTAFLUX_MITA_DNS || '{}') } };
     const pat = cfg.trafficPattern || 'NOOP';
     if (pat !== 'NOOP') {
       // BUG-156: emit the proto-correct trafficPattern. `seed` is an INT32 (NOT

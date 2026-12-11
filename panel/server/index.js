@@ -1043,6 +1043,10 @@ function buildMitaStateContent() {
     const adopted = applySnapshot ? applySnapshot.adoptedMita : adoptedMitaState(db);
     if (adopted) return JSON.stringify({ ...adopted.base, users: mieruCfg.users }, null, 2);
   }
+  try {
+    const stored = JSON.parse(execFileSync('mita', ['describe', 'config'], { encoding: 'utf8', timeout: 5000 }));
+    mieruCfg.dns = { ...mieruCfg.dns, ...stored.dns };
+  } catch { /* A fresh installation uses the generated DNS defaults. */ }
 
   // BUG-156 (HIGH): the previous patMap wrote `seed: true` (a boolean) into the
   // mita trafficPattern. In the mita proto `seed` is an INT32 (it seeds stable

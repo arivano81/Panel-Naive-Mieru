@@ -48,11 +48,14 @@ NODE
 
   name=ip-family-fixture
   password=fixture-ip-family-password
+  mita describe config | jq '.dns.hosts["custom.vertaflux.test"] = "198.51.100.62"' > "$work/ip-family-mita-custom.json"
+  mita apply config "$work/ip-family-mita-custom.json"
   jq -nc --arg username "$name" --arg password "$password" \
     '{$username,$password,protocols:["mieru"],mieruAllowPrivateIP:true}' |
     api_write --data-binary @- "$api/api/users" | jq -e '.ok' >/dev/null
   wait_apply
-  mita describe config | jq -e '.dns.dualStack == "PREFER_IPv4"' >/dev/null
+  mita describe config | jq -e '.dns.dualStack == "PREFER_IPv4" and
+    .dns.hosts["custom.vertaflux.test"] == "198.51.100.62"' >/dev/null
   # Mita's reload does not refresh its address-selection policy.
   systemctl restart mita
 

@@ -5233,11 +5233,13 @@ function detectSubClient(req) {
   // name maps to the same 'karing' JSON branch. ?format=singbox also forces it.
   const forced = String(req.query.client || '').trim().toLowerCase();
   if (forced === 'shadowrocket' || forced === 'sr')      return 'shadowrocket';
+  if (forced === 'happ') return 'happ';
   if (forced === 'karing' || forced === 'singbox' || forced === 'sing-box' ||
       forced === 'nekobox' || forced === 'exclave' || forced === 'throne')
     return 'karing';
   if (String(req.query.format || '').toLowerCase() === 'singbox') return 'karing';
   const ua = String(req.headers['user-agent'] || '').toLowerCase();
+  if (/(?:^|\s)happ(?:\/|\s|$)/.test(ua)) return 'happ';
   if (SINGBOX_FAMILY_UA.some(name => ua.includes(name))) return 'karing';
   if (ua.includes('shadowrocket')) return 'shadowrocket';
   // Safe default: base64 URI list — the widest-compatibility format.
@@ -5247,7 +5249,7 @@ function detectSubClient(req) {
 // Build the Subscription-Userinfo header value from the user's quota/usage/expiry.
 function buildSubUserinfo(user) {
   const MB = 1024 * 1024;
-  const usedBytes  = Math.max(0, Math.round((parseFloat(user.usedMB) || 0) * MB));
+  const usedBytes  = Math.round(measuredUsageMB(user) * MB);
   const totalBytes = Math.max(0, Math.round((parseFloat(user.quotaMB) || 0) * MB)); // 0 ⇒ unlimited
   // We don't split upload/download here; report all usage as download so the
   // client's "used" figure is correct. upload=0 keeps the header well-formed.
@@ -5887,11 +5889,22 @@ async function broadcastDeprovision(email) {
   return { email: key, results };
 }
 
+function sendSubscription(res, type, body) {
+  // Express normally hashes only the body. Clients that reuse a local copy
+  // on 304 also need a new representation when profile metadata changes.
+  const headers = ['Subscription-Userinfo', 'Content-Disposition', 'Profile-Update-Interval'];
+  const fingerprint = JSON.stringify([type, body, ...headers.map(name => res.get(name))]);
+  const etag = crypto.createHash('sha256').update(fingerprint).digest('base64url');
+  return res.type(type).set('ETag', `W/"${etag}"`).send(body);
+}
+
 app.get('/sub/:token', subLimiter, async (req, res) => {
   const user = getUserBySubToken(req.params.token);
-  if (!user) return res.status(404).type('text/plain').send('Not found');
+  if (!user) return res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not found');
 
   const client = detectSubClient(req);
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.vary('User-Agent');
   res.setHeader('Profile-Update-Interval', '24');
   res.setHeader('Subscription-Userinfo', buildSubUserinfo(user));
   // A friendly profile title shown by most clients.
@@ -5925,8 +5938,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
     } catch (e) {
       console.warn('[FED] sing-box aggregation skipped:', e && e.message);
     }
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    return res.send(JSON.stringify(singbox, null, 2));
+    return sendSubscription(res, 'application/json', JSON.stringify(singbox, null, 2));
   }
 
   // Default: base64 of the newline-joined URI list (Shadowrocket / v2ray style).
@@ -5948,9 +5960,11 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
   } catch (e) {
     console.warn('[FED] base64 aggregation skipped:', e && e.message);
   }
-  const body = Buffer.from(uris.join('\n'), 'utf8').toString('base64');
-  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-  return res.send(body);
+  if (client === 'happ') {
+    const supported = uris.filter(uri => /^(?:vless|vmess|trojan|ss|socks5?|hysteria2|hy2):\/\//i.test(uri));
+    return sendSubscription(res, 'text/plain', supported.join('\n'));
+  }
+  return sendSubscription(res, 'text/plain', Buffer.from(uris.join('\n'), 'utf8').toString('base64'));
 });
 
 // v1.8.7: admin-only helper — returns the ready-to-share sub URL for a user

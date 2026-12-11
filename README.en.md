@@ -375,11 +375,12 @@ Click **"Sub-link"** on the user card to copy a single link like
 
 | Client | Format | Protocols |
 |--------|--------|-----------|
-| **Shadowrocket** | base64 URI list | Naive (native HTTPS scheme), Mieru (`mierus://`), Hysteria2 (`hysteria2://`) |
-| **Karing** | sing-box JSON | Naive, Mieru, Hysteria2 (as JSON outbounds with `urltest`) |
+| **Shadowrocket** | base64 URI list | Naive, Mieru, Hysteria2, and VLESS, including XHTTP when enabled and supported by the client |
+| **Karing** | sing-box JSON | Naive, Mieru, Hysteria2, and VLESS, including enabled XHTTP, in `urltest` |
+| **Happ** | Plain-text URI list | VLESS, Hysteria2, and compatible additional links |
 
-- The link passes **expiry and traffic** to the client via the `Subscription-Userinfo` header.
-- Manual format override: `?client=shadowrocket` / `?client=karing` or `?format=singbox`.
+- The panel reports **quota, traffic usage, and expiry** via `Subscription-Userinfo`. When these values change, the client gets an updated response at the same URL. When the profile and its metadata are unchanged, the client can reuse its local copy.
+- To select a format manually, append `?client=shadowrocket`, `?client=karing`, or `?client=happ`. The sing-box format is also available with `?format=singbox`.
 - A dedicated `sub.<domain>` subdomain is set in Settings — Caddy provisions the TLS certificate automatically.
 - ✅ **Verified on real devices in Karing and Shadowrocket** — all three protocols connect.
 

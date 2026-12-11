@@ -61,6 +61,7 @@ ok(detectSubClient(mkReq('NekoBox/1.3.6'))     === 'karing',       'NekoBox UA �
 ok(detectSubClient(mkReq('Exclave/2.0'))       === 'karing',       'Exclave UA → karing (sing-box JSON)');
 ok(detectSubClient(mkReq('Throne/1.0 android')) === 'karing',      'Throne UA → karing (sing-box JSON)');
 ok(detectSubClient(mkReq('Shadowrocket/2.2'))  === 'shadowrocket', 'Shadowrocket UA → base64 URI list');
+ok(detectSubClient(mkReq('Happ/3.18.0'))      === 'happ',         'Happ UA → compatible URI list');
 ok(detectSubClient(mkReq('curl/8.0'))          === 'shadowrocket', 'unknown UA → safe default base64');
 ok(detectSubClient(mkReq(''))                  === 'shadowrocket', 'empty UA → safe default base64');
 
@@ -73,6 +74,8 @@ ok(detectSubClient(mkReq('curl', { client: 'karing'  })) === 'karing',       '?c
 ok(detectSubClient(mkReq('curl', { client: 'sr'      })) === 'shadowrocket', '?client=sr forces base64');
 ok(detectSubClient(mkReq('curl', { client: 'shadowrocket' })) === 'shadowrocket', '?client=shadowrocket forces base64');
 ok(detectSubClient(mkReq('curl', { format: 'singbox' })) === 'karing',       '?format=singbox forces sing-box JSON');
+ok(detectSubClient(mkReq('Happ/3.18.0', { format: 'singbox' })) === 'karing', 'forced JSON takes precedence over Happ UA');
+ok(detectSubClient(mkReq('curl', { client: 'happ' })) === 'happ', '?client=happ forces the Happ format');
 // A force must WIN over a conflicting UA.
 ok(detectSubClient(mkReq('Shadowrocket', { client: 'nekobox' })) === 'karing', 'force beats a conflicting Shadowrocket UA');
 

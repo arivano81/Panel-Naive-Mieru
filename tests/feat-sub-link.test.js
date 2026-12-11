@@ -67,6 +67,7 @@ const NAMES = ['buildMierusLink', 'buildHy2Link', 'buildNaiveLink',
 
 // Mocked runtime environment.
 const sandbox = {
+  measuredUsageMB: require('../panel/server/userAccess').measuredUsageMB,
   encodeURIComponent,
   parseInt,
   parseFloat,
@@ -235,9 +236,12 @@ console.log('\n[sub-link] Subscription-Userinfo header (traffic + expiry)');
   const expTs = Math.floor(Date.parse('2030-01-01T00:00:00.000Z') / 1000);
   ok(hdr.includes('expire=' + expTs), 'expiry → unix timestamp in header');
 
-  const u2 = mkUser(['naive'], { usedMB: 0, quotaMB: 0, expiry: null });
+  const u2 = mkUser(['naive'], {
+    usedMB: 0, quotaMB: 0, expiry: null, vlessUploadBytes: 512, vlessDownloadBytes: 256
+  });
   sandbox.__ui2 = u2;
   const hdr2 = vm.runInContext('buildSubUserinfo(__ui2)', sandbox);
+  ok(hdr2.includes('download=768;'), 'Subscription usage includes persisted VLESS upload and download');
   ok(/total=0/.test(hdr2) && !/expire=/.test(hdr2), 'unlimited (total=0) + no expiry omits expire=');
 }
 

@@ -8,19 +8,22 @@
   check_decision() (
     export VERTAFLUX_UPDATE_LIBRARY_ONLY=1
     source "$1"
-    CADDY_BIN="$fake"
+    CADDY_BIN="$2"
     DRY_RUN=true
     FORCE=false
     update_caddy_naive
     update_mieru
   )
-  check_decision "$baseline/update.sh" > "$work/old-caddy-decision"
-  grep -Fq 'already up-to-date' "$work/old-caddy-decision"
-  check_decision "$root/update.sh" > "$work/new-caddy-decision"
-  grep -Fq 'Would update caddy-naive' "$work/new-caddy-decision"
+  check_decision "$baseline/update.sh" /usr/local/bin/caddy-naive > "$work/old-caddy-decision"
+  check_decision "$root/update.sh" /usr/local/bin/caddy-naive > "$work/new-caddy-decision"
+  check_decision "$root/update.sh" "$fake" > "$work/unverified-caddy-decision"
+  cat "$work/"{old,new,unverified}-caddy-decision
+  grep -Fq 'Would update caddy-naive' "$work/old-caddy-decision"
+  grep -Fq 'caddy-forwardproxy-naive already up-to-date' "$work/new-caddy-decision"
+  grep -Fq 'Would update caddy-naive' "$work/unverified-caddy-decision"
   grep -Fq 'Would update mita' "$work/old-caddy-decision"
   grep -Fq 'Mieru already up-to-date' "$work/new-caddy-decision"
-  echo 'Baseline accepted a different executable with the same Caddy core version; fixed updater requires the pinned executable SHA-256'
+  echo 'Baseline could not identify the pinned Caddy from its core version; fixed updater accepts the pinned executable SHA-256 and rejects a different build with the same core'
   echo 'Baseline planned to reinstall pinned Mita because its CLI omits v; fixed updater accepts the matching binary and Debian package'
 
   # Feed real Caddy bytes from the verified installation into the updater and
@@ -49,7 +52,8 @@
     echo 'Caddy updater accepted a failed candidate activation' >&2
     exit 1
   fi
-  grep -Fq 'Pinned Caddy did not start; previous executable restored' "$work/caddy-fixture-rollback"
+  grep -Fq 'Pinned Caddy did not start; previous executable restored' "$work/caddy-fixture-rollback" ||
+    { cat "$work/caddy-fixture-rollback" >&2; exit 1; }
   test -f "$work/caddy-rollback-restarted"
   cmp "$fake" "$work/caddy-before-replacement"
   echo 'Caddy rollback restored the previous executable after the candidate failed activation'
@@ -68,7 +72,8 @@
   unit_identity "${units[@]}" > "$work/components-before-units"
   sha256sum "${binaries[@]}" > "$work/components-before-sha"
   identities "$db" > "$work/components-expected-identities"
-  bash "$root/update.sh" --panel-only -y > "$work/components-panel-update.log"
+  bash "$root/update.sh" --panel-only -y > "$work/components-panel-update.log" ||
+    { cat "$work/components-panel-update.log" >&2; exit 1; }
   grep -Fq 'proxy processes, executables and configs unchanged' "$work/components-panel-update.log"
   unit_identity "${units[@]}" | cmp - "$work/components-before-units"
   sha256sum "${binaries[@]}" | cmp - "$work/components-before-sha"

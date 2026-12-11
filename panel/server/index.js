@@ -1633,6 +1633,7 @@ function requestHy2Stats(access, pathname, options = []) {
 
 function getCommittedHy2Users() {
   if (!applySnapshot?.persisted || applySnapshot.operation) return getHy2Users();
+  const Database = require('better-sqlite3');
   const liveDb = new Database(resolvedDb, { readonly: true, fileMustExist: true });
   try { return getHy2Users(liveDb.prepare('SELECT * FROM users').all()); }
   finally { liveDb.close(); }

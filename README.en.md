@@ -520,6 +520,14 @@ sudo bash uninstall.sh
 
 ## 🔧 Troubleshooting
 
+### IPv6 is unavailable through the VPN
+
+Run `ip -6 route show default` and `sudo bash update.sh --doctor` on the server. A default route shows where the system will send packets. Test actual connectivity with `curl -6 --connect-timeout 5 https://example.com/`. Windows uses `ipv6.msftconnecttest.com` and `ipv6.msftncsi.com` as IPv6 probes. An AAAA-only destination needs working IPv6 connectivity. [NCSI troubleshooting](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/troubleshoot-ncsi-guidance)
+
+The VertaFlux installer and updater leave system IPv6 settings and `/etc/gai.conf` under the administrator's control. `--doctor` reports `/etc/sysctl.d/99-vertaflux-disable-ipv6.conf` if a previous installer left it behind. Review that file against the VPS network settings before enabling IPv6.
+
+Mita 3.38.0 selects one address before dialing. Managed VertaFlux configurations prefer IPv4 when both A and AAAA records exist, and use IPv6 for AAAA-only hosts. On an existing installation, the new policy takes effect after applying the configuration and restarting Mita during a maintenance window. [Mieru DNS policies](https://github.com/enfein/mieru/blob/v3.38.0/docs/server-install.md#dns-policy)
+
 ### Hysteria2 logs `Application error 0x0 (remote)`
 
 This is the QUIC connection close code sent by the client. sing-box 1.14.2 also uses `0x0` during normal shutdown, including when a transfer is open. Compare the timestamp with the client log. A single `0x0` entry is insufficient evidence of a service failure when other connections remain healthy. [sing-box source](https://github.com/SagerNet/sing-quic/blob/6a3a24d65b99/hysteria2/client.go#L692-L704)

@@ -103,6 +103,29 @@ EOF
     pids+=("$!")
   done
 
+  openflux_pin() { sed -nE "s/^$1=\"([^\"]+)\"/\\1/p" "$root/panel/scripts/install_openflux.sh"; }
+  openflux_version=$(openflux_pin OPENFLUX_VERSION)
+  openflux_asset=$(openflux_pin OPENFLUX_ASSET)
+  openflux_sha=$(openflux_pin OPENFLUX_SHA256)
+  curl -fsSL --retry 3 "https://github.com/p1neappleXpress/OpenFlux/releases/download/$openflux_version/$openflux_asset" -o "$work/vf-openflux"
+  printf '%s  %s\n' "$openflux_sha" "$work/vf-openflux" | sha256sum -c
+  chmod 0755 "$work/vf-openflux"
+  openssl rand -base64 48 > "$work/ip-family-openflux.key"
+  node - "$panel/server/openfluxAdapter.js" "$work" <<'NODE'
+const fs = require('node:fs');
+const { buildOpenFluxExitConfig, buildOpenFluxClientConfig } = require(process.argv[2]);
+const work = process.argv[3];
+const profile = { id: 'ip-family', port: 19106, host: '127.0.0.1', socksPort: 19107 };
+fs.writeFileSync(`${work}/ip-family-openflux-exit.conf`, buildOpenFluxExitConfig(profile)
+  .replace('/etc/openflux/secrets/ip-family.key', `${work}/ip-family-openflux.key`));
+fs.writeFileSync(`${work}/ip-family-openflux-client.conf`, buildOpenFluxClientConfig(profile)
+  .replace('./openflux.key', `${work}/ip-family-openflux.key`));
+NODE
+  for side in exit client; do
+    "$work/vf-openflux" --config="$work/ip-family-openflux-$side.conf" --negotiate > "$work/ip-family-openflux-$side.log" 2>&1 &
+    pids+=("$!")
+  done
+
   request_family() {
     local protocol=$1 url="http://$2:$origin_port/"
     local options=()
@@ -110,7 +133,8 @@ EOF
       Hysteria2) options=(--socks5-hostname 127.0.0.1:19018) ;;
       Mieru) options=(--socks5-hostname 127.0.0.1:19110) ;;
       VLESS) options=(--socks5-hostname 127.0.0.1:19105) ;;
-      NaiveProxy) options=(--proxy "https://$domain:19103" --proxy-user "$name:$password" --proxytunnel) ;;
+      NaiveProxy) options=(--proxy "https://$domain:19103" --proxy-user "$name:$password" --proxytunnel --proxy-http2) ;;
+      OpenFlux) options=(--socks5-hostname 127.0.0.1:19107) ;;
     esac
     curl -fsS --noproxy '' --max-time 5 "${options[@]}" "$url"
   }
@@ -121,7 +145,7 @@ EOF
     return 1
   }
 
-  protocols=(Hysteria2 Mieru VLESS NaiveProxy)
+  protocols=(Hysteria2 Mieru VLESS NaiveProxy OpenFlux)
   for protocol in "${protocols[@]}"; do
     for _ in {1..18}; do
       if request_family "$protocol" "$dual" >/dev/null 2>&1; then break; fi
@@ -130,14 +154,14 @@ EOF
     expect_family "$protocol" "$dual" 'IPv4|IPv6'
     expect_family "$protocol" "$v6only" IPv6
   done
-  echo 'VPN dual-stack: Hysteria2, Mieru, VLESS and NaiveProxy reached IPv6-only and dual-stack origins'
+  echo 'VPN dual-stack: Hysteria2, Mieru, VLESS, NaiveProxy and OpenFlux reached IPv6-only and dual-stack origins'
 
   ip6tables -I OUTPUT "${reject_v6[@]}"
   blocked=true
   for protocol in "${protocols[@]}"; do expect_family "$protocol" "$dual" IPv4; done
   ip6tables -D OUTPUT "${reject_v6[@]}"
   blocked=false
-  echo 'VPN IPv6 path rejected: all four protocols reached the dual-stack hostname over IPv4'
+  echo 'VPN IPv6 path rejected: all tested protocols reached the dual-stack hostname over IPv4'
 
   ip -6 addr del 2001:db8:707::1/64 dev "$host_link"
   ip -6 route add unreachable "$prefix"
@@ -148,5 +172,5 @@ EOF
     fi
   done
   ip -6 route del unreachable "$prefix"
-  echo 'VPN IPv4-only: all four protocols used the A record; an IPv6-only origin remained unreachable'
+  echo 'VPN IPv4-only: all tested protocols used the A record; an IPv6-only origin remained unreachable'
 )

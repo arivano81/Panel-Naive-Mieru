@@ -2005,6 +2005,15 @@ do_doctor() {
     doctor_pass "free disk space is at least 512 MiB"
   else doctor_warn "less than 512 MiB free on root filesystem"; fi
 
+  if has_ipv6_default_route; then
+    doctor_pass "IPv6 default route present (reachability is not tested)"
+  else
+    doctor_warn "No IPv6 default route for Internet egress; IPv6-only destinations may be unavailable"
+  fi
+  if [[ -f /etc/sysctl.d/99-vertaflux-disable-ipv6.conf ]]; then
+    doctor_warn "Legacy IPv6 sysctl override exists: /etc/sysctl.d/99-vertaflux-disable-ipv6.conf"
+  fi
+
   echo ""
   echo "Doctor summary: $pass passed, $warn warnings, $fail failed"
   echo "No configuration or service state was changed."

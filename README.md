@@ -877,6 +877,14 @@ sudo bash uninstall.sh
 
 ## 🔧 Решение проблем
 
+### IPv6 недоступен через VPN
+
+Проверьте `ip -6 route show default` и `sudo bash update.sh --doctor` на сервере. Маршрут по умолчанию показывает, куда система отправит пакеты. Для проверки связи с конкретным сайтом используйте `curl -6 --connect-timeout 5 https://example.com/`. Домены `ipv6.msftconnecttest.com` и `ipv6.msftncsi.com` служат проверками IPv6 в Windows. Если у назначения есть только запись AAAA, для доступа нужен работающий IPv6. [Диагностика NCSI](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/troubleshoot-ncsi-guidance)
+
+VertaFlux при установке и обновлении оставляет системные параметры IPv6 и `/etc/gai.conf` под управлением администратора. Если прежний установщик записал `/etc/sysctl.d/99-vertaflux-disable-ipv6.conf`, `--doctor` покажет этот файл. Сверьте его с настройками IPv6 вашего VPS перед включением IPv6.
+
+Mita 3.38.0 выбирает один IP-адрес перед соединением. В управляемой конфигурации VertaFlux она выбирает IPv4 при наличии записей A и AAAA. Для имени с одной только AAAA она использует IPv6. На существующей установке новая политика вступает в силу после применения конфигурации панели и полного перезапуска только Mita в техокне. [Политики DNS Mieru](https://github.com/enfein/mieru/blob/v3.38.0/docs/server-install.md#dns-policy)
+
 ### Hysteria2 в журнале показывает `Application error 0x0 (remote)`
 
 Это код закрытия QUIC-соединения, который прислал клиент. sing-box 1.14.2 использует `0x0` и при штатном выходе, в том числе если в этот момент ещё идёт передача данных. Сверьте время записи с журналом клиента. Если другие подключения продолжают работать, отдельная запись `0x0` сама по себе не указывает на сбой службы. [Код sing-box](https://github.com/SagerNet/sing-quic/blob/6a3a24d65b99/hysteria2/client.go#L692-L704)

@@ -6,7 +6,7 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 baseline=$(realpath "$1")
 work=$(mktemp -d)
-trap 'status=$?; if ((status)); then journalctl -u caddy-naive -u xray -n 25 --no-pager; pm2 logs panel-naive-mieru --lines 25 --nostream || true; fi; rm -rf "$work"' EXIT
+trap 'status=$?; if ((status)); then journalctl -u caddy-naive -u xray -u mita -n 25 --no-pager; pm2 logs panel-naive-mieru --lines 25 --nostream || true; fi; rm -rf "$work"' EXIT
 db=/var/lib/vertaflux/db.sqlite
 config=/etc/vertaflux/config.json
 panel=/opt/panel-naive-mieru

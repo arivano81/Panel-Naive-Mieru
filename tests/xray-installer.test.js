@@ -64,7 +64,7 @@ ok(server.includes('validateXrayConfigFile(XRAY_BIN, file)') &&
    binaryCanary.includes('tests/xray-validation-upgrade.test.js'),
   'panel validates transaction candidates through the path exercised by the binary canary');
 for (const [name, source] of [['installer', install], ['updater', update]]) {
-  ok(source.includes('node "$PANEL_DIR/server/componentRegistry.js"'),
+  ok(source.includes('$PANEL_DIR/server/componentRegistry.js'),
     `${name} records installed Xray through the shared binary inventory`);
 }
 

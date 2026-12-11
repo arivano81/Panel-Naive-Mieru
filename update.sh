@@ -637,9 +637,13 @@ get_caddy_version_file() {
 }
 
 write_component_registry() {
-  local mita_bin=/usr/bin/mita
+  local mita_bin=/usr/bin/mita registry_writer="$PANEL_DIR/server/componentRegistry.js"
+  if [[ ! -f "$registry_writer" ]]; then
+    log_warn "Installed panel has no component inventory helper; preserving the existing registry"
+    return
+  fi
   [[ -x "$mita_bin" ]] || mita_bin=$(command -v mita || printf '%s' /usr/bin/mita)
-  node "$PANEL_DIR/server/componentRegistry.js" "$COMPONENT_REGISTRY" "$PANEL_DIR" "$(get_current_version)" \
+  node "$registry_writer" "$COMPONENT_REGISTRY" "$PANEL_DIR" "$(get_current_version)" \
     "$REPO_URL" "$CADDY_BIN" "$mita_bin" "$CADDY_NAIVE_VERSION" "$CADDY_NAIVE_BINARY_SHA256"
   log_info "Component registry updated → $COMPONENT_REGISTRY ✓"
 }
@@ -2704,6 +2708,14 @@ do_update() {
   update_caddy_naive     # replaces update_naiveproxy() from v1.2.x
   update_mieru
   update_panel
+
+  # Older installs could rely on the package reinstall to start Mita. Recover
+  # an inactive unit with existing users without replacing a matching package.
+  if ! $DRY_RUN && ! systemctl is-active --quiet mita &&
+      [[ $(sqlite3 "$DB_PATH" "SELECT EXISTS(SELECT 1 FROM users WHERE instr(COALESCE(protocols, ''), '\"mieru\"') > 0);" 2>/dev/null) == 1 ]]; then
+    systemctl reset-failed mita 2>/dev/null || true
+    systemctl start mita || log_warn "Installed Mita did not start — journalctl -u mita -n 50"
+  fi
 
   # Ensure service is present and legacy naive is gone
   ensure_caddy_service

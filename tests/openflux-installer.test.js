@@ -12,6 +12,7 @@ const install = fs.readFileSync(path.join(__dirname, '../install.sh'), 'utf8');
 const update = fs.readFileSync(path.join(__dirname, '../update.sh'), 'utf8');
 const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/ci.yml'), 'utf8');
 const canary = fs.readFileSync(path.join(__dirname, 'openflux-binary-canary.sh'), 'utf8');
+const registry = fs.readFileSync(path.join(root, 'panel/server/componentRegistry.js'), 'utf8');
 let pass = 0, fail = 0;
 function ok(value, message) {
   if (value) { console.log('  ✓', message); pass++; }
@@ -52,9 +53,11 @@ ok(workflow.includes("if: matrix.release == '13'") && workflow.includes('bash te
 ok(canary.includes('--socks5-hostname 127.0.0.1:11080') && canary.includes('wrong encryption key'),
   'canary checks an encrypted tunnel and rejects a mismatched key');
 for (const [name, source] of [['main installer', install], ['updater', update]]) {
-  ok(source.includes('openflux_installed=false') && source.includes('openfluxInstalled'),
+  ok(source.includes('$PANEL_DIR/server/componentRegistry.js'),
     `${name} detects an already installed OpenFlux binary`);
 }
+ok(registry.includes("installedBinary('/usr/local/bin/openflux'") && registry.includes('verifiedRelease(openflux, openfluxSha)'),
+  'shared registry derives the OpenFlux release from its pinned binary checksum');
 
 if (process.platform !== 'win32') {
   const runFault = mode => {

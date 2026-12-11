@@ -27,8 +27,8 @@ for (const [name, source] of [['install.sh', install], ['update.sh', update]]) {
   ok(source.includes('COMPONENT_REGISTRY="/etc/vertaflux/components.json"'),
     `${name} uses its migration-safe component registry path`);
   ok(/write_component_registry\(\)/.test(source), `${name} defines component registry writer`);
-  ok(source.includes('vless:{installed:$xrayInstalled') && source.includes('openflux:{installed:$openfluxInstalled'),
-    `${name} detects VLESS while reserving a disabled OpenFlux registry entry`);
+  ok(source.includes('$PANEL_DIR/server/componentRegistry.js'),
+    `${name} uses the shared runtime component inventory`);
 }
 ok(update.includes('--doctor)    MODE="doctor"'), 'updater parses --doctor mode');
 ok(/function|do_doctor\(\)/.test(update) && update.includes('No configuration or service state was changed.'),

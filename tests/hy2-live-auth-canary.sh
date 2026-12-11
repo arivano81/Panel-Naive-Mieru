@@ -33,6 +33,7 @@ EOF
 [Service]
 User=hysteria
 Group=hysteria
+Environment=HYSTERIA_LOG_LEVEL=debug
 ExecStart=$hybin server --config /etc/hysteria/config.yaml
 EOF
   systemctl daemon-reload

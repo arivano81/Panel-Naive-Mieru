@@ -83,4 +83,6 @@
   if wait "$restarted_stream"; then echo 'Open stream survived a server restart' >&2; exit 1; fi
   start_client live-b 19018
   echo 'QUIC service restart: systemd replaced the PID, the old stream ended and a fresh client recovered'
+
+  source "$root/tests/hy2-karing-canary.sh"
 )

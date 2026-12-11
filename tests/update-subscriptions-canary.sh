@@ -164,11 +164,18 @@ system_ipv6_policy() {
   if [[ -f /etc/sysctl.d/99-vertaflux-disable-ipv6.conf ]]; then sha256sum /etc/sysctl.d/99-vertaflux-disable-ipv6.conf; fi
 }
 system_ipv6_policy > "$work/before-ipv6-policy"
+caddy_pid_before_update=$(systemctl show caddy-naive -p MainPID --value)
 # Force the updater's local-source fallback so the installed files come from this SHA.
 env -u PANEL_GITHUB_TOKEN -u GITHUB_TOKEN -u GH_TOKEN \
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$work/no-remote.insteadOf" \
   GIT_CONFIG_VALUE_0=https://github.com/arivano81/Panel-Naive-Mieru.git \
   bash update.sh -y
+caddy_pid_after_update=$(systemctl show caddy-naive -p MainPID --value)
+if [[ $caddy_pid_after_update != "$caddy_pid_before_update" ]]; then
+  echo "Full update restarted pinned Caddy: PID $caddy_pid_before_update -> $caddy_pid_after_update" >&2
+  exit 1
+fi
+echo 'Full update kept the pinned Caddy process and applied configuration without restarting it'
 system_ipv6_policy | cmp - "$work/before-ipv6-policy"
 echo 'Full update preserved system IPv6 and address-selection settings'
 

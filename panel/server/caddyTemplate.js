@@ -331,6 +331,7 @@ function render(cfg, naiveUsers) {
       masqueradeBlock =
 `  reverse_proxy https://${fake.host} {
     header_up Host ${fake.host}
+    header_up -Referer
     transport http {
       tls
       tls_server_name ${fake.host}
@@ -340,6 +341,7 @@ function render(cfg, naiveUsers) {
       masqueradeBlock =
 `  reverse_proxy http://${fake.host} {
     header_up Host ${fake.host}
+    header_up -Referer
   }`;
     }
   } else {
@@ -379,7 +381,13 @@ function render(cfg, naiveUsers) {
   # Keep the global logger on stderr (journald) so it never pollutes access.log.
   log {
     output stderr
-    format console
+    format filter {
+      wrap console
+      fields {
+        request>uri delete
+        request>headers>Referer delete
+      }
+    }
     level ERROR
   }
 }
@@ -409,7 +417,13 @@ function render(cfg, naiveUsers) {
       roll_size 50mb
       roll_keep_for 720h
     }
-    format json
+    format filter {
+      wrap json
+      fields {
+        request>uri delete
+        request>headers>Referer delete
+      }
+    }
   }
 
   forward_proxy {
@@ -418,6 +432,12 @@ function render(cfg, naiveUsers) {
 ${authLines}
     hide_ip
     hide_via${tuningLines}${probeLine}${upstreamLine}
+  }
+
+  @subscriptionHost host ${domain}
+  route /sub/* {
+    reverse_proxy @subscriptionHost 127.0.0.1:${parseInt(cfg.panelPort, 10) || 3000}
+    respond "Not found" 404
   }
 
 ${renderXhttpRoute(cfg)}${masqueradeBlock}

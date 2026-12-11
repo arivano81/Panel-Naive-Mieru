@@ -28,6 +28,13 @@ for (const secret of [uuid, token, 'hunter2', 'base64secret', 'eyJ.secret.signat
 }
 ok(sample.includes('[REDACTED_UUID]') && sample.includes('[REDACTED_TOKEN]'),
   'retains useful typed placeholders');
+const encodedToken = '%30' + token.slice(1);
+for (const source of [`/sub/${encodedToken}`, `https://vpn.test/%53ub/${token}`,
+  JSON.stringify({ sub_token: token }), '/sub/legacy-short']) {
+  const redacted = redactLogText(source);
+  ok(!redacted.includes(token) && !redacted.includes(encodedToken) && !redacted.includes('legacy-short'),
+    'redacts encoded paths, structured tokens and short legacy tokens');
+}
 
 const structured = redactLogArgument({ password: 'one', nested: { vlessUuid: uuid }, safe: 'kept' });
 ok(structured.password === '[REDACTED]' && structured.nested.vlessUuid === '[REDACTED]' && structured.safe === 'kept',

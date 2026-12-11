@@ -381,6 +381,8 @@ Click **"Sub-link"** on the user card to copy a single link like
 
 - The panel reports **quota, traffic usage, and expiry** via `Subscription-Userinfo`. When these values change, the client gets an updated response at the same URL. When the profile and its metadata are unchanged, the client can reuse its local copy.
 - To select a format manually, append `?client=shadowrocket`, `?client=karing`, or `?client=happ`. The sing-box format is also available with `?format=singbox`.
+- Treat the URL like a password. Use HTTPS and share it privately with link previews disabled. Hide everything after `/sub/` in reports. Telegram and Bitrix previews receive no profile. Anyone who obtains the URL can use it to fetch the profile.
+- If a URL leaks, click **Replace subscription link** and share the new URL with the user. The previous URL stops working immediately. If someone already fetched the profile, rotate any exposed connection credentials as well. Restoring an older backup can restore the old URL.
 - A dedicated `sub.<domain>` subdomain is set in Settings — Caddy provisions the TLS certificate automatically.
 - ✅ **Verified on real devices in Karing and Shadowrocket** — all three protocols connect.
 

@@ -54,7 +54,8 @@ check('access log directive present in site block', logIdx >= 0);
 check('forward_proxy present in site block', proxyIdx >= 0);
 
 console.log('\n[4] JSON format + roll retention preserved');
-check('format json present', /format json/.test(site));
+check('access log retains JSON encoding and removes sensitive URI and Referer',
+  /wrap json/.test(site) && /request>uri delete/.test(site) && /request>headers>Referer delete/.test(site));
 check('roll_keep_for retention present', /roll_keep_for 720h/.test(site));
 
 console.log(`\nResult: ${pass} passed, ${fail} failed`);

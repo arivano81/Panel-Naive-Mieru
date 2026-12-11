@@ -624,8 +624,8 @@ function buildCaddyfile(config, users) {
     if (m) {
       const scheme = m[1].toLowerCase(), host = m[2];
       masqueradeBlock = scheme === 'https'
-        ? `  reverse_proxy https://${host} {\n    header_up Host ${host}\n    transport http {\n      tls\n      tls_server_name ${host}\n    }\n  }`
-        : `  reverse_proxy http://${host} {\n    header_up Host ${host}\n  }`;
+        ? `  reverse_proxy https://${host} {\n    header_up Host ${host}\n    header_up -Referer\n    transport http {\n      tls\n      tls_server_name ${host}\n    }\n  }`
+        : `  reverse_proxy http://${host} {\n    header_up Host ${host}\n    header_up -Referer\n  }`;
     } else {
       masqueradeBlock = `  file_server {\n    root ${resolvedFakeSiteDir}\n  }`;
     }
@@ -694,7 +694,13 @@ function buildCaddyfile(config, users) {
       roll_size     50mb
       roll_keep_for 720h
     }
-    format json
+    format filter {
+      wrap json
+      fields {
+        request>uri delete
+        request>headers>Referer delete
+      }
+    }
   }
 }
 
@@ -714,6 +720,12 @@ function buildCaddyfile(config, users) {
 ${authLines}
     hide_ip
     hide_via${tuningLines}${probeLine}${upstreamLine}
+  }
+
+  @subscriptionHost host ${config.domain || 'localhost'}
+  route /sub/* {
+    reverse_proxy @subscriptionHost 127.0.0.1:${parseInt(config.panelPort, 10) || 3000}
+    respond "Not found" 404
   }
 
 ${masqueradeBlock}
@@ -3159,7 +3171,7 @@ function validateUserInput({ email, username, password, protocols, quotaMB, quot
  * Bug 7: parse all TEXT JSON columns back to JS types when returning user rows.
  */
 function parseUserRow(u) {
-  const { mieruHashedPassword, hy2Traffic, ...safe } = u;
+  const { mieruHashedPassword, hy2Traffic, sub_token, ...safe } = u;
   return {
     ...safe,
     protocols: typeof u.protocols === 'string'
@@ -5370,6 +5382,7 @@ app.post('/api/federation/fetch', fedLimiter, (req, res) => {
 // Never throws to the client: any internal failure is caught and reported as a
 // clean JSON error, so a hub's broadcast loop can summarize per-node outcomes.
 app.post('/api/federation/provision', fedLimiter, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const notFound = () => res.status(404).type('text/plain').send('Not found');
 
   // Feature off (no node token) ⇒ behave as if the route is absent.
@@ -5898,13 +5911,21 @@ function sendSubscription(res, type, body) {
   return res.type(type).set('ETag', `W/"${etag}"`).send(body);
 }
 
+app.use('/sub', (_req, res, next) => {
+  res.set('Cache-Control', 'no-store').set('Referrer-Policy', 'no-referrer');
+  res.vary('User-Agent');
+  next();
+});
+
 app.get('/sub/:token', subLimiter, async (req, res) => {
+  // Preview services should not retrieve profiles when a link is pasted in chat.
+  if (/TelegramBot|Bitrix/i.test(req.get('User-Agent') || ''))
+    return res.status(404).type('text/plain').send('Not found');
   const user = getUserBySubToken(req.params.token);
-  if (!user) return res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not found');
+  if (!user) return res.status(404).type('text/plain').send('Not found');
 
   const client = detectSubClient(req);
   res.setHeader('Cache-Control', 'private, no-cache');
-  res.vary('User-Agent');
   res.setHeader('Profile-Update-Interval', '24');
   res.setHeader('Subscription-Userinfo', buildSubUserinfo(user));
   // A friendly profile title shown by most clients.
@@ -5976,7 +5997,16 @@ app.get('/api/users/:id/sub-link', requireAuth, (req, res) => {
   if (!token) return res.status(409).json({ error: 'User has no subscription token' });
   const base = subBaseUrl();
   const link = `${base}/sub/${token}`;
-  res.json({ link, token, base, username: user.username });
+  res.set('Cache-Control', 'no-store').json({ link, token, base, username: user.username });
+});
+
+app.post('/api/users/:id/sub-link/rotate', requireAuth, (req, res) => {
+  const user = getUserById(req.params.id);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  const token = crypto.randomBytes(16).toString('hex');
+  if (db) db.prepare('UPDATE users SET sub_token = ? WHERE id = ?').run(token, user.id);
+  else user.sub_token = token;
+  res.set('Cache-Control', 'no-store').json({ link: `${subBaseUrl()}/sub/${token}` });
 });
 
 // ── v1.10.0 (PR-3b): POST /api/users/:id/federation/deploy ──────────────────
@@ -5989,6 +6019,7 @@ app.get('/api/users/:id/sub-link', requireAuth, (req, res) => {
 //     each node individually — a dead/old/wrong-token node is { ok:false, error }
 //     and never fails the whole request (partial success is a valid outcome).
 app.post('/api/users/:id/federation/deploy', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
   const email = (user.email && String(user.email).trim()) ? String(user.email).trim() : '';
@@ -6464,6 +6495,7 @@ function parseCaddyTraffic(logPath) {
 
 // ── Logs API ──────────────────────────────────────────────────────────────────
 app.get('/api/logs/:service', requireAuth, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const { service } = req.params;
   const requestedLines = parseInt(req.query.lines || '100', 10);
   const lines = Number.isInteger(requestedLines) ? Math.min(Math.max(requestedLines, 1), 1000) : 100;
@@ -6474,7 +6506,7 @@ app.get('/api/logs/:service', requireAuth, (req, res) => {
     const logs = rows.map(row =>
       `${row.ts} user=${row.username} ${row.method} ${row.path} status=${row.status} ip=${row.remoteAddress || '-'} duration=${row.durationMs}ms`
     ).reverse().join('\n');
-    return res.json({ logs: logs || '(empty)' });
+    return res.json({ logs: redactLogText(logs) || '(empty)' });
   }
   let cmd;
   switch (service) {
@@ -6496,7 +6528,7 @@ app.get('/api/logs/:service', requireAuth, (req, res) => {
     case 'panel': cmd = `tail -n ${lines} ${LOG_PANEL} 2>/dev/null`; break;
     default: return res.status(400).json({ error: 'Unknown service' });
   }
-  try { res.json({ logs: execSync(cmd, { timeout: 6000 }).toString() }); }
+  try { res.json({ logs: redactLogText(execSync(cmd, { timeout: 6000 }).toString()) }); }
   catch { res.json({ logs: '(no logs available)' }); }
 });
 
@@ -6770,6 +6802,7 @@ cron.schedule('* * * * *', async () => {
 });
 
 // ── SPA catch-all ─────────────────────────────────────────────────────────────
+app.use('/sub', (_req, res) => res.status(404).type('text/plain').send('Not found'));
 app.get('*', (_req, res) => res.sendFile(path.join(__dirname, '../public/index.html')));
 
 // ── Global error handler (Bug 149) ───────────────────────────────────────────

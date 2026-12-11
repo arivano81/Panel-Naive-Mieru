@@ -842,7 +842,13 @@ write_caddyfile() {
   # Global = runtime logger only (stderr/journald). NOT access logs.
   log {
     output stderr
-    format console
+    format filter {
+      wrap console
+      fields {
+        request>uri delete
+        request>headers>Referer delete
+      }
+    }
     level ERROR
   }
 }
@@ -868,7 +874,13 @@ write_caddyfile() {
       roll_size     50mb
       roll_keep_for 720h
     }
-    format json
+    format filter {
+      wrap json
+      fields {
+        request>uri delete
+        request>headers>Referer delete
+      }
+    }
   }
 
   forward_proxy {
@@ -878,6 +890,12 @@ ${auth_lines}
     [[ -n "$probe_line" ]] && caddyfile_content+="
 ${probe_line}"
     caddyfile_content+="
+  }
+
+  @subscriptionHost host ${DOMAIN}
+  route /sub/* {
+    reverse_proxy @subscriptionHost 127.0.0.1:3000
+    respond 404
   }
 
   file_server {

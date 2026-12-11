@@ -18,7 +18,7 @@ bash "$baseline/install.sh" -y --lang en --domain "$domain" --admin-pass "$admin
 
 # The guest has no public DNS. Give Xray's installer a trusted local TLS endpoint.
 openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=$domain" \
-  -addext "subjectAltName=DNS:$domain" -keyout "$work/tls.key" \
+  -addext "subjectAltName=DNS:$domain,DNS:sub.vertaflux.test" -keyout "$work/tls.key" \
   -out /usr/local/share/ca-certificates/vertaflux-canary.crt 2>/dev/null
 update-ca-certificates >/dev/null
 systemctl stop caddy-naive
@@ -154,6 +154,9 @@ install -m 0600 "$work/original.sqlite" "$db"
 pm2 restart panel-naive-mieru
 login
 capture "$work/before"
+before_token=$(cut -d'|' -f4 "$work/before/identities" | head -n 1)
+curl -fsS -A TelegramBot/1.0 "$api/sub/$before_token" | base64 -d | cmp - "$work/before/fixture-a.uris"
+echo 'Baseline returned the subscription profile to a Telegram link preview'
 check_slow_stats blocked
 check_caddy_reload
 
@@ -191,6 +194,7 @@ curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -X POST "$api/api/settings
 capture "$work/after"
 diff -qr "$work/before" "$work/after"
 source "$root/tests/subscription-cache-canary.sh"
+source "$root/tests/subscription-privacy-canary.sh"
 check_slow_stats responsive
 curl -fsS -b "$work/cookies" "$api/api/status?servicesOnly=1" | jq -e '
   (.serviceCheckedAt | type == "string") and

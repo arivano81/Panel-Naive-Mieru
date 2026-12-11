@@ -155,7 +155,10 @@
     "hy2Link": "Hy2 Link",
     "hy2LinkCopied": "Hy2 link copied to clipboard",
     "subLink": "Sub Link",
-    "subLinkCopied": "Sub link copied"
+    "subLinkCopied": "Sub link copied",
+    "subLinkRotate": "Replace subscription link",
+    "subLinkRotateConfirm": "Replace the subscription link? Apps will stop updating from the old URL. Share the new URL with the user.",
+    "subLinkRotated": "Previous link revoked. New link copied"
   },
   "settings": {
     "title": "Server Settings",

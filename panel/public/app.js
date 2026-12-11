@@ -290,6 +290,7 @@ function handleDelegatedClick(e) {
     case 'dl-mieru-config':  downloadMieruConfig(); break;
     case 'dl-universal-config': downloadUniversalConfig(); break;
     case 'dl-sub-link':      downloadSubLink(); break;
+    case 'rotate-sub-link':  downloadSubLink(true); break;
 
     // ── v1.9.0: personal bonus links
     case 'add-bonus-link':    addBonusLink(); break;
@@ -1416,15 +1417,18 @@ async function downloadUniversalConfig() {
 // returns the right format (base64 URI list vs sing-box JSON), auto-pulling
 // every protocol the user has enabled. We copy it + show a QR, reusing the same
 // link box + QR as the other buttons.
-async function downloadSubLink() {
+async function downloadSubLink(rotate = false) {
+  const userId = state.selectedUserId;
+  if (!userId || (rotate && !confirm(t('config.subLinkRotateConfirm')))) return;
   try {
-    const data = await api('GET',
-      `/api/users/${state.selectedUserId}/sub-link`);
+    const url = `/api/users/${userId}/sub-link`;
+    const data = rotate ? await api('POST', `${url}/rotate`) : await api('GET', url);
+    if (state.selectedUserId !== userId) return;
 
     el('naive-link-box').textContent = data.link;
     el('naive-link-box').classList.remove('hidden');
     copyToClipboard(data.link);
-    toast(t('config.subLinkCopied') || 'Sub-ссылка скопирована', 'success');
+    toast(t(rotate ? 'config.subLinkRotated' : 'config.subLinkCopied'), 'success');
     generateQR(data.link);
   } catch (err) { toast(err.message, 'error'); }
 }

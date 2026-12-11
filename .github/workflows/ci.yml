@@ -30,6 +30,7 @@ jobs:
         run: |
           node ../tests/monitoring-status.test.js
           node ../tests/panel-connection.test.js
+          node ../tests/hy2-live-auth.test.js
       - name: Report virtualization support for migration tests
         run: |
           if test -c /dev/kvm; then

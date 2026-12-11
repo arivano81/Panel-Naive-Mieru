@@ -1343,10 +1343,17 @@ HYSTATSEOF
 migrate_hy2() {
   $DRY_RUN && { log_dry "Would migrate Hy2 to the 'hysteria' user + enable Traffic Stats API + restart hysteria-server if installed (else print an install hint)"; return 0; }
   if [[ -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
+    local before after
+    before=$(sha256sum /etc/hysteria/config.yaml /etc/systemd/system/hysteria-server.service 2>/dev/null || true)
     migrate_hy2_service_user
     migrate_hy2_traffic_stats
     if ! bash "$PANEL_DIR/scripts/hy2-cert-access.sh" --install; then
       log_warn "Hy2: certificate access setup failed; skipped restart"
+      return 0
+    fi
+    after=$(sha256sum /etc/hysteria/config.yaml /etc/systemd/system/hysteria-server.service 2>/dev/null || true)
+    if [[ "$before" == "$after" ]] && systemctl is-active --quiet hysteria-server; then
+      log_info "Hy2: active and unchanged; skipped restart"
       return 0
     fi
     systemctl reset-failed hysteria-server 2>/dev/null || true
@@ -1421,6 +1428,12 @@ NODE_EOF
     return 1
   fi
   rm -f "$enroll_js"
+
+  if node -e 'const fs=require("node:fs"), mode=require(process.argv[1]).hy2AuthMode(fs.readFileSync("/etc/hysteria/config.yaml","utf8")); process.exit(mode.type && mode.type !== "userpass" ? 0 : 1)' \
+      "$PANEL_DIR/server/hy2Auth.js" 2>/dev/null; then
+    log_info "Hy2: authentication reads users dynamically; skipped YAML rewrite and restart"
+    return 0
+  fi
 
   # Rewrite the userpass block from the (now-enrolled) DB and restart Hy2.
   # Same Bug 86b fix: script lives in $PANEL_DIR so better-sqlite3 resolves.

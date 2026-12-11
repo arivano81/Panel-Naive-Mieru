@@ -324,6 +324,7 @@ function handleDelegatedClick(e) {
     case 'change-hy2-port':      changeHy2Port(); break;
     case 'analyze-hy2-tuning':   analyzeHy2Tuning(); break;
     case 'apply-hy2-tuning':     applyHy2Tuning(); break;
+    case 'enable-hy2-live-auth': enableHy2LiveAuth(); break;
     case 'install-vless':        installVless(); break;
     case 'change-vless-target':  changeVlessTarget(); break;
     case 'rebuild-vless':        rebuildVless(); break;
@@ -2547,6 +2548,8 @@ function renderHy2Card(h) {
   if (h.installed) {
     if (notInstalled) notInstalled.classList.add('hidden');
     if (installed)    installed.classList.remove('hidden');
+    el('btn-hy2-live-auth')?.classList.toggle('hidden', h.authMode !== 'userpass');
+    el('hy2-live-auth-active')?.classList.toggle('hidden', h.authMode !== 'live');
     const pInput = el('s-hy2-port-installed');
     if (pInput) pInput.value = port;
     const statusTxt = el('hy2-status-txt');
@@ -2562,6 +2565,18 @@ function renderHy2Card(h) {
     const pInput = el('s-hy2-port');
     if (pInput) pInput.value = port;
   }
+}
+
+async function enableHy2LiveAuth() {
+  if (!confirm(t('settings.hy2LiveAuthConfirm'))) return;
+  const button = el('btn-hy2-live-auth');
+  setBtnBusy(button, true);
+  try {
+    await api('POST', '/api/settings/hy2/live-auth', {});
+    renderHy2Card(await api('GET', '/api/settings/hy2'));
+    toast(t('settings.hy2LiveAuthActive'), 'success');
+  } catch { /* api reports the reason. */ }
+  finally { setBtnBusy(button, false); }
 }
 
 function renderHy2Tuning(value = {}) {

@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Sourced by the disposable Debian VM test after the main update assertions.
+(
+  set -euo pipefail
+  hybin=/usr/local/bin/hysteria
+  hy_port=18448
+  echo_port=19090
+  installer="$root/panel/scripts/install_hysteria.sh"
+  hy_version=$(sed -nE 's/^HY_VERSION="([^"]+)"$/\1/p' "$installer")
+  hy_sha=$(sed -nE 's/^[[:space:]]+HY_SHA256="([a-f0-9]+)"$/\1/p' "$installer" | sed -n '1p')
+  curl -fsSL --retry 3 "https://github.com/apernet/hysteria/releases/download/$hy_version/hysteria-linux-amd64" -o "$work/hysteria"
+  printf '%s  %s\n' "$hy_sha" "$work/hysteria" | sha256sum -c
+  install -m 0755 "$work/hysteria" "$hybin"
+  id hysteria >/dev/null 2>&1 || useradd --system --user-group hysteria
+  install -d -m 0750 -o root -g hysteria /etc/hysteria
+  install -m 0640 -o root -g hysteria "$work/tls.key" /etc/hysteria/fixture.key
+  cat >/etc/hysteria/config.yaml <<EOF
+listen: :$hy_port
+tls:
+  cert: /usr/local/share/ca-certificates/vertaflux-canary.crt
+  key: /etc/hysteria/fixture.key
+auth:
+  type: userpass
+  userpass:
+    bootstrap: fixture-bootstrap-secret
+trafficStats:
+  listen: 127.0.0.1:9999
+  secret: fixture-stats-secret
+EOF
+  chown root:hysteria /etc/hysteria/config.yaml
+  chmod 0640 /etc/hysteria/config.yaml
+  cat >/etc/systemd/system/hysteria-server.service <<EOF
+[Service]
+User=hysteria
+Group=hysteria
+ExecStart=$hybin server --config /etc/hysteria/config.yaml
+EOF
+  systemctl daemon-reload
+  systemctl start hysteria-server
+  jq --argjson port "$hy_port" '.stack.hy2 = true | .hy2Port = $port' "$config" > "$work/hy2-config.json"
+  cat "$work/hy2-config.json" > "$config"
+  pm2 restart panel-naive-mieru
+  login
+
+  children=()
+  trap 'for pid in "${children[@]}"; do kill "$pid" 2>/dev/null || true; done' EXIT
+  node - "$work" "$echo_port" <<'NODE' > "$work/hy2-origin.log" 2>&1 &
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const [work, port] = process.argv.slice(2);
+http.createServer((req, res) => {
+  if (req.url === '/ping') return res.end('pong');
+  const id = /^\/hold\/([a-z-]+)$/.exec(req.url)?.[1];
+  if (!id) { res.statusCode = 404; return res.end(); }
+  res.writeHead(200, { 'Content-Length': Buffer.byteLength('begin\nafter\n') });
+  res.write('begin\n');
+  const timer = setInterval(() => {
+    if (fs.existsSync(path.join(work, `hy2-release-${id}`))) res.end('after\n');
+  }, 50);
+  res.on('close', () => clearInterval(timer));
+}).listen(Number(port), '127.0.0.1');
+NODE
+  children+=("$!")
+  wait_apply() {
+    for _ in {1..120}; do
+      if curl -fsS --max-time 2 -b "$work/cookies" "$api/api/apply-status" |
+        jq -e '(.running == false) and .servicesReloaded' >/dev/null; then return; fi
+      sleep 0.25
+    done
+    echo 'Hysteria2 user apply did not complete successfully' >&2
+    return 1
+  }
+  add_hy2() {
+    jq -nc --arg user "$1" '{username:$user,password:"fixture-hy2-password",protocols:["hy2"]}' > "$work/hy2-user.json"
+    api_write --data-binary "@$work/hy2-user.json" "$api/api/users" > "$work/hy2-$1.json"
+    jq -e '.ok' "$work/hy2-$1.json" >/dev/null
+    wait_apply
+  }
+  hy_pid() { systemctl show hysteria-server -p MainPID --value; }
+  start_client() {
+    local name=$1 socks=$2
+    jq -nc --arg server "127.0.0.1:$hy_port" --arg auth "$name:fixture-hy2-password" \
+      --arg sni "$domain" --arg listen "127.0.0.1:$socks" \
+      '{$server,$auth,tls:{$sni},socks5:{$listen}}' > "$work/hy2-client-$socks.json"
+    "$hybin" client --config "$work/hy2-client-$socks.json" > "$work/hy2-client-$socks.log" 2>&1 &
+    children+=("$!")
+    for _ in {1..24}; do
+      if [[ $(curl -fs --noproxy '' --max-time 1 --socks5-hostname "127.0.0.1:$socks" "http://127.0.0.1:$echo_port/ping" || true) == pong ]]; then return; fi
+      sleep 0.25
+    done
+    tail -n 8 "$work/hy2-client-$socks.log" >&2
+    return 1
+  }
+  begin_stream() {
+    local id=$1 socks=$2
+    curl -fsS --noproxy '' --no-buffer --max-time 40 --socks5-hostname "127.0.0.1:$socks" \
+      "http://127.0.0.1:$echo_port/hold/$id" > "$work/hy2-stream-$id" 2> "$work/hy2-stream-$id.log" &
+    stream_pid=$!
+    children+=("$stream_pid")
+    for _ in {1..40}; do
+      if grep -qx begin "$work/hy2-stream-$id"; then return; fi
+      sleep 0.1
+    done
+    return 1
+  }
+
+  add_hy2 live-a
+  start_client live-a 19010
+  begin_stream legacy 19010
+  legacy_stream=$stream_pid
+  legacy_pid=$(hy_pid)
+  add_hy2 live-b
+  [[ $(hy_pid) != "$legacy_pid" ]]
+  touch "$work/hy2-release-legacy"
+  if wait "$legacy_stream" || grep -qx after "$work/hy2-stream-legacy"; then
+    echo 'Expected legacy userpass reload to break the active stream' >&2; exit 1
+  fi
+  echo 'Legacy userpass: adding a second user restarted Hysteria2 and interrupted an active stream'
+
+  api_write --data '{}' "$api/api/settings/hy2/live-auth" | jq -e '.ok and .changed' >/dev/null
+  live_pid=$(hy_pid)
+  [[ $live_pid != "$legacy_pid" && $live_pid -gt 0 ]]
+  api_write --data '{}' "$api/api/settings/hy2/live-auth" | jq -e '.ok and (.changed == false)' >/dev/null
+  start_client live-a 19011
+  begin_stream keep 19011
+  survivor=$stream_pid
+  add_hy2 live-c
+  [[ $(hy_pid) == "$live_pid" ]]
+  start_client live-c 19012
+  begin_stream revoke 19012
+  revoked=$stream_pid
+  id=$(jq -er '.id' "$work/hy2-live-c.json")
+  api_write -X PUT --data '{"expiry":"2000-01-01T00:00:00Z"}' "$api/api/users/$id" | jq -e '.ok' >/dev/null
+  wait_apply
+  touch "$work/hy2-release-revoke" "$work/hy2-release-keep"
+  if wait "$revoked" || grep -qx after "$work/hy2-stream-revoke"; then
+    echo 'Suspended client retained its active stream' >&2; exit 1
+  fi
+  wait "$survivor"
+  printf 'begin\nafter\n' | cmp - "$work/hy2-stream-keep"
+  [[ $(hy_pid) == "$live_pid" ]]
+  status=$(curl -sS --noproxy '' --max-time 12 --socks5-hostname 127.0.0.1:19012 -o /dev/null -w '%{http_code}' \
+    "http://127.0.0.1:$echo_port/ping" 2>/dev/null || true)
+  [[ $status == 000 ]]
+  echo 'Live auth: original stream survived add and suspension, the new user connected, and only the suspended user was disconnected'
+)

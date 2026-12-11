@@ -399,3 +399,5 @@ EOF
   unit_identity caddy-naive mita xray | cmp - "$work/old-port-pids"
   echo 'Rejected NaiveProxy port left the old settings, Caddyfile and all VPN PIDs intact'
 )
+
+source "$root/tests/hy2-live-auth-canary.sh"

@@ -794,6 +794,8 @@
                 <strong>✅</strong> <span data-i18n="settings.hy2Installed">Hysteria2 установлен.</span>
                 <span id="hy2-status-txt"></span>
               </div>
+              <button class="btn btn-secondary hidden mt-2" id="btn-hy2-live-auth" data-action="enable-hy2-live-auth" data-i18n="settings.hy2LiveAuth">Enable user updates without restarts</button>
+              <p class="card-desc hidden" id="hy2-live-auth-active" data-i18n="settings.hy2LiveAuthActive">User changes no longer restart Hysteria2.</p>
               <div class="form-group">
                 <label data-i18n="settings.hy2PortLabel">UDP-порт (1–65535)</label>
                 <input type="number" id="s-hy2-port-installed" min="1" max="65535" value="443" />

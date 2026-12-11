@@ -8,6 +8,7 @@ function redactLogText(value) {
   text = text.replace(/\b(vless:\/\/)[0-9a-f-]{36}(?=@)/gi, '$1[REDACTED_UUID]');
   text = text.replace(/\b(naive\+https?:\/\/[^\s:/@]+:)[^\s@]+@/gi, `$1${REDACTED}@`);
   text = text.replace(/(\/sub\/)[A-Za-z0-9_-]{16,}/gi, '$1[REDACTED_TOKEN]');
+  text = text.replace(/(\/_vertaflux\/hy2\/)[a-f0-9]{64}/gi, '$1[REDACTED_TOKEN]');
   text = text.replace(/([?&](?:password|passwd|token|secret|key|uuid|privateKey)=)[^&#\s]*/gi, `$1${REDACTED}`);
   text = text.replace(/((?:password|passwd|token|secret|private[_-]?key|probeSecret)\s*[=:]\s*)[^\s,;}]+/gi,
     `$1${REDACTED}`);

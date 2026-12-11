@@ -60,6 +60,8 @@ const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildCaddyXhttpRoute, normalizeXhttpSettings, validateXrayConfigFile } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
+const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
+  hy2ClientId, hy2Username, authenticateHy2 } = require('./hy2Auth');
 const { normalizeMieruTuning, recommendMieruTuning } = require('./mieruTuning');
 const { normalizeCaddyTuning, recommendCaddyTuning, renderCaddyTuning } = require('./caddyTuning');
 const { settingsDiff } = require('./tuningHistory');
@@ -1546,7 +1548,7 @@ function yamlQuote(s) {
 // A username maps to its plaintext password (Hy2 needs the plaintext to auth
 // the client; we store `password` alongside the bcrypt hash for exactly the
 // same reason Naive/Mieru links need it).
-function buildHy2AuthBlock(users) {
+function buildHy2AuthBlock(users, previous = '') {
   const lines = ['auth:', '  type: userpass', '  userpass:'];
   const seen = new Set();
   for (const u of users) {
@@ -1575,8 +1577,9 @@ function buildHy2AuthBlock(users) {
   // admitting zero real clients; it's silently replaced the moment a real Hy2
   // user is added.
   if (lines.length === 3) {
-    const rnd = crypto.randomBytes(24).toString('hex');
-    lines.push(`    ${yamlQuote('__disabled_no_hy2_users__')}: ${yamlQuote('disabled-' + rnd)}`);
+    const sentinel = previous.match(/^ {4}"__disabled_no_hy2_users__": "(disabled-[a-f0-9]{48})"[ \t]*$/m)?.[1]
+      || 'disabled-' + crypto.randomBytes(24).toString('hex');
+    lines.push(`    ${yamlQuote('__disabled_no_hy2_users__')}: ${yamlQuote(sentinel)}`);
   }
   return lines.join('\n') + '\n';
 }
@@ -1611,6 +1614,71 @@ function hy2ConfigLooksValid(text) {
   return true;
 }
 
+function localHy2Token() {
+  return hy2AuthToken(fs.readFileSync(path.join(path.dirname(resolvedDb), '.session_secret'), 'utf8').trim());
+}
+
+function installedHy2AuthMode() {
+  try { return hy2AuthMode(fs.readFileSync(HY2_CONFIG, 'utf8')); }
+  catch { return {}; }
+}
+
+function requestHy2Stats(access, pathname, options = []) {
+  return execFileSync('curl', ['-fsS', '--max-time', '4', '--noproxy', '*', '--header', '@-',
+    ...options, `http://${access.listen}/${pathname}`], {
+    input: `Authorization: ${access.secret}\n`, encoding: 'utf8', timeout: 5000,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+}
+
+function syncHy2LiveSessions(config) {
+  if (!unitIsActive('hysteria-server')) return { ok: true, active: false, changed: false, skipped: 'service-inactive' };
+  // The main HTTP process sees the old SQLite transaction until restore commits.
+  // Reconcile sessions only after a successful restore, leaving them intact on rollback.
+  if (applySnapshot?.operation === 'restorePanelBackup') return { ok: true, changed: false, active: true, skipped: 'live-auth' };
+  const access = hy2StatsAccess(config);
+  if (!access?.secret) return { ok: false, changed: false, active: true, error: 'Authenticated loopback Hysteria2 stats API is required' };
+  try {
+    const token = localHy2Token();
+    const allowed = new Set((cfg.stack?.hy2 ? getHy2Users() : [])
+      .filter(user => user.password).map(user => hy2ClientId(user, token)));
+    const online = JSON.parse(requestHy2Stats(access, 'online'));
+    if (!online || typeof online !== 'object' || Array.isArray(online)) throw new Error('Invalid Hysteria2 online sessions');
+    const revoked = Object.keys(online).filter(id => !allowed.has(id));
+    if (revoked.length) requestHy2Stats(access, 'kick', ['--header', 'Content-Type: application/json', '--data-binary', JSON.stringify(revoked)]);
+    return { ok: true, changed: false, active: true, skipped: 'live-auth', revoked: revoked.length };
+  } catch { return { ok: false, changed: false, active: true, error: 'Could not reconcile Hysteria2 sessions via its local stats API' }; }
+}
+
+function activateHy2LiveAuth() {
+  let current;
+  try { current = fs.readFileSync(HY2_CONFIG, 'utf8'); }
+  catch { return { ok: false, error: 'Hysteria2 configuration is unavailable' }; }
+  const mode = hy2AuthMode(current);
+  if (mode.type !== 'userpass' && !mode.url) return { ok: false, error: 'Only panel-managed userpass can be migrated' };
+  if (!cfg.stack?.hy2) return { ok: false, error: 'Hysteria2 must be enabled in the panel' };
+  const access = hy2StatsAccess(current);
+  if (!access?.secret) return { ok: false, error: 'Authenticated loopback Hysteria2 stats API is required' };
+  let url;
+  try {
+    const port = Number(process.env.PANEL_PORT || cfg.panelPort || 3000);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid panel port');
+    url = `http://127.0.0.1:${port}${HY2_AUTH_PATH}/${localHy2Token()}`;
+    const response = execFileSync('curl', ['-fsS', '--max-time', '3', '--noproxy', '*', '--config', '-',
+      '--header', 'Content-Type: application/json', '--data', '{}'], {
+      input: `url = "${url}"\n`, encoding: 'utf8', timeout: 4000, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    if (JSON.parse(response).ok !== false) throw new Error('Unexpected local auth response');
+  } catch { return { ok: false, error: 'Could not verify the local Hysteria2 auth endpoint' }; }
+  if (url === mode.url && unitIsActive('hysteria-server')) return { ok: true, changed: false };
+  const authBlock = `auth:\n  type: http\n  http:\n    url: "${url}"\n`;
+  const result = applyHysteriaCandidate(spliceHy2Auth(current, authBlock), () => {
+    try { JSON.parse(requestHy2Stats(access, 'online')); return { ok: true }; }
+    catch { return { ok: false, error: 'Could not verify the Hysteria2 stats API after enabling live auth' }; }
+  });
+  return { ...result, changed: result.ok };
+}
+
 // Rewrite /etc/hysteria/config.yaml's auth block from the DB and restart Hy2.
 // Atomic: validate candidate → backup known-good → rename → restart → verify;
 // on failure restore and restart the known-good file. Returns
@@ -1624,9 +1692,12 @@ function writeHysteriaConfig({ restart = true } = {}) {
   let current = '';
   try { current = fs.readFileSync(HY2_CONFIG, 'utf8'); }
   catch (e) { return { ok: false, changed: false, active: false, error: 'read failed: ' + e.message }; }
+  const auth = hy2AuthMode(current);
+  if (auth.url) return syncHy2LiveSessions(current);
+  if (auth.type && auth.type !== 'userpass') return { ok: true, changed: false, skipped: 'external-auth' };
 
   const users = getHy2Users();
-  const authBlock = buildHy2AuthBlock(users);
+  const authBlock = buildHy2AuthBlock(users, current);
   const next = spliceHy2Auth(current, authBlock);
 
   if (next === current) {
@@ -1964,6 +2035,7 @@ function offloadConfigOperation(handler) {
         memUsers.clear();
         for (const user of users) memUsers.set(user.id, user);
       }
+      if (handler === restorePanelBackup && response.status === 200 && installedHy2AuthMode().url) applyAllConfigsAsync();
       return response;
     });
     const settled = operation.catch(() => {});
@@ -2083,7 +2155,7 @@ if (applySnapshot) {
   if (applySnapshot.operation) {
     const operations = { restorePanelBackup, changePanelConfig, changeNaivePort, changeMieruPorts,
       changeXhttp, rebuildXray, tuneXray, tuneNaive, changeRealityTarget, installXray,
-      tuneHysteria, installHysteria, enrollHysteriaUsers, changeHysteriaPort, tuneMieru,
+      tuneHysteria, installHysteria, enrollHysteriaUsers, changeHysteriaPort, enableHy2LiveAuth, tuneMieru,
       changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService };
     if (!Object.hasOwn(operations, applySnapshot.operation)) throw new Error('Unsupported configuration operation');
     const response = { status: 200 };
@@ -2102,6 +2174,21 @@ if (applySnapshot) {
 
 const app    = express();
 const server = http.createServer(app);
+
+// The daemon connects directly to the panel listener. Do not send this URL or
+// its request body through the normal access logger, proxy or session middleware.
+app.post(`${HY2_AUTH_PATH}/:token`, (req, res, next) => {
+  try {
+    const local = ['127.0.0.1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+    if (!local || req.headers.forwarded || req.headers['x-forwarded-for'] ||
+        !equalHy2Secret(req.params.token, localHy2Token())) return res.sendStatus(404);
+    next();
+  } catch { res.sendStatus(404); }
+}, express.json({ limit: '16kb' }), (req, res) => {
+  if (!cfg.stack?.hy2) return res.json({ ok: false });
+  res.json(authenticateHy2(req.body?.auth, req.params.token, getUserByUsername,
+    user => parseUserRow(user).protocols.includes('hy2') && userAccessActive(user)));
+});
 
 app.use(helmet({
   contentSecurityPolicy: {
@@ -3640,6 +3727,7 @@ function installXray(req, res) {
 
 app.get('/api/settings/hy2', requireAuth, (req, res) => {
   const installed = hy2Installed();
+  const auth = installedHy2AuthMode();
   let active = false;
   if (installed) {
     try { active = execSync('systemctl is-active hysteria-server 2>/dev/null', { timeout: 5000 }).toString().trim() === 'active'; } catch {}
@@ -3650,9 +3738,16 @@ app.get('/api/settings/hy2', requireAuth, (req, res) => {
     port: parseInt(cfg.hy2Port, 10) || 443,
     stack: cfg.stack || { naive: true, mieru: true, hy2: false },
     hy2UserCount: (() => { try { return getHy2Users().length; } catch { return 0; } })(),
+    authMode: auth.url ? 'live' : auth.type || null,
     tuning: normalizeHy2Tuning(cfg.hy2Tuning),
   });
 });
+
+app.post('/api/settings/hy2/live-auth', requireAuth, offloadConfigOperation(enableHy2LiveAuth));
+function enableHy2LiveAuth(_req, res) {
+  const result = activateHy2LiveAuth();
+  return res.status(result.ok ? 200 : 409).json(result);
+}
 
 app.get('/api/settings/hy2/tuning/recommendation', requireAuth, (_req, res) => {
   const facts = collectXrayTuningFacts();
@@ -3688,13 +3783,13 @@ function tuneHysteria(req, res) {
     otherServicesRestarted: false });
 }
 
-function applyHysteriaCandidate(content) {
+function applyHysteriaCandidate(content, health) {
   try {
     return applyFileTransaction({ targetPath: HY2_CONFIG, content, mode: 0o640,
       validate: file => ({ ok: hy2ConfigLooksValid(fs.readFileSync(file, 'utf8')),
         error: 'invalid Hysteria2 config structure' }),
       afterWrite: () => hy2ChownConfig(HY2_CONFIG),
-      apply: reloadHysteria, rollbackApply: reloadHysteria,
+      apply: reloadHysteria, rollbackApply: reloadHysteria, health,
     });
   } catch (error) { return { ok: false, error: error.message, rolledBack: false }; }
 }
@@ -3736,8 +3831,11 @@ function installHysteria(req, res) {
   }
 
   // Push the shared-pool users into the userpass map right away.
-  let hy2Sync = { ok: true };
-  try { hy2Sync = writeHysteriaConfig(); } catch (e) { hy2Sync = { ok: false, error: e.message }; }
+  const liveAuth = activateHy2LiveAuth();
+  let hy2Sync = liveAuth;
+  if (!liveAuth.ok) {
+    try { hy2Sync = writeHysteriaConfig(); } catch (e) { hy2Sync = { ok: false, error: e.message }; }
+  }
 
   let active = false;
   try { active = execSync('systemctl is-active hysteria-server 2>/dev/null', { timeout: 5000 }).toString().trim() === 'active'; } catch {}
@@ -3748,6 +3846,7 @@ function installHysteria(req, res) {
     active,
     port: cfg.hy2Port,
     hy2Sync,
+    liveAuth: liveAuth.ok,
     enrolled,
     message: `Hysteria2 установлен на порт ${cfg.hy2Port}/udp.` +
              (enrolled ? ` Hy2 включён на ${enrolled} существующих ключах.` : ' Пользователи с протоколом hy2 добавлены.') +
@@ -6206,7 +6305,7 @@ async function readNaiveTotalMB() {
 // {} if Hy2 isn't installed / stats not enabled / API unreachable, so it can
 // NEVER zero the Naive/Mieru figures (same isolation contract as those).
 async function readHy2Traffic() {
-  const out = {};
+  const out = Object.create(null);
   try {
     if (!hy2Installed()) return out;
     let listen = '127.0.0.1:9999', secret = '';
@@ -6227,14 +6326,14 @@ async function readHy2Traffic() {
     if (!response.ok) return out;
     const obj = await response.json();
     if (!obj || typeof obj !== 'object') return out;
-    for (const [user, v] of Object.entries(obj)) {
+    for (const [clientId, v] of Object.entries(obj)) {
+      const user = hy2Username(clientId);
       const tx = (v && Number(v.tx)) || 0;   // client upload
       const rx = (v && Number(v.rx)) || 0;   // client download
-      out[user] = {
-        uploadMB:   tx / 1048576,
-        downloadMB: rx / 1048576,
-        usedMB:     (tx + rx) / 1048576,
-      };
+      const totals = out[user] ||= { uploadMB: 0, downloadMB: 0, usedMB: 0 };
+      totals.uploadMB += tx / 1048576;
+      totals.downloadMB += rx / 1048576;
+      totals.usedMB += (tx + rx) / 1048576;
     }
   } catch { return out; }
   return out;
@@ -6632,7 +6731,7 @@ cron.schedule('*/5 * * * *', () => {
   const next = new Set(allUsers.filter(user => !userAccessActive(user)).map(user => user.id));
   const changed = next.size !== _suspendedAccessIds.size ||
     [...next].some(id => !_suspendedAccessIds.has(id));
-  if (!changed) return;
+  if (!changed && (_lastApplyResult.hy2Ok || !installedHy2AuthMode().url)) return;
   for (const user of allUsers) {
     if (next.has(user.id) && !_suspendedAccessIds.has(user.id))
       console.log(`[CRON] Suspending user (${userAccessState(user).reason}):`, user.username);

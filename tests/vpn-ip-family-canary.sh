@@ -77,8 +77,11 @@ NODE
   admin off
   auto_https disable_redirects
   order forward_proxy first
+  servers {
+    protocols h1 h2
+  }
 }
-https://$domain:19103 {
+:19103, $domain:19103 {
   tls /usr/local/share/ca-certificates/vertaflux-canary.crt $work/tls.key
   forward_proxy {
     basic_auth $name $password
@@ -156,6 +159,7 @@ NODE
     done
     expect_family "$protocol" "$dual" 'IPv4|IPv6'
     expect_family "$protocol" "$v6only" IPv6
+    echo "VPN dual-stack check: $protocol reached both destination types"
   done
   echo 'VPN dual-stack: Hysteria2, Mieru, VLESS, NaiveProxy and OpenFlux reached IPv6-only and dual-stack origins'
 

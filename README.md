@@ -877,6 +877,12 @@ sudo bash uninstall.sh
 
 ## 🔧 Решение проблем
 
+### NaiveProxy и закрытие потока HTTP/2
+
+`http2: stream closed` и `ResponseWriter flush error` могут появиться, когда клиент закрыл CONNECT-поток до того, как Caddy закончил передавать данные. Сверьте время с журналом клиента. Если после закрытия другие потоки продолжают передавать данные, единичная запись со статусом `500` сама по себе не подтверждает сбой службы. Для повторяющихся обрывов проверьте журнал Caddy командой `journalctl -u caddy-naive --since "10 minutes ago"`. Ошибки открытия исходящего соединения указывают на отдельную проблему с доступом к назначению. [Обработка CONNECT в forwardproxy](https://github.com/klzgrad/forwardproxy/blob/v2.11.7-naive2/forwardproxy.go#L283-L334)
+
+При полном обновлении VertaFlux сохраняет процесс Caddy, если установленный бинарник совпадает с закреплённой сборкой. Если Caddyfile совпадает, перечитывание пропускается. Для изменившейся конфигурации updater запрашивает reload работающей службы. Общий объём трафика NaiveProxy берётся из счётчиков systemd. По ним нельзя разделить трафик отдельных CONNECT-туннелей по пользователям.
+
 ### IPv6 недоступен через VPN
 
 Проверьте `ip -6 route show default` и `sudo bash update.sh --doctor` на сервере. Маршрут по умолчанию показывает, куда система отправит пакеты. Для проверки связи с конкретным сайтом используйте `curl -6 --connect-timeout 5 https://example.com/`. Домены `ipv6.msftconnecttest.com` и `ipv6.msftncsi.com` служат проверками IPv6 в Windows. Если у назначения есть только запись AAAA, для доступа нужен работающий IPv6. [Диагностика NCSI](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/troubleshoot-ncsi-guidance)

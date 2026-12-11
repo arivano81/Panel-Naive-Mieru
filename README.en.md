@@ -520,6 +520,12 @@ sudo bash uninstall.sh
 
 ## 🔧 Troubleshooting
 
+### NaiveProxy and HTTP/2 stream closure
+
+`http2: stream closed` and `ResponseWriter flush error` can occur when a client closes its CONNECT stream while Caddy is still writing data. Compare the timestamp with the client log. An isolated `500` log entry is insufficient evidence of a service failure while other streams continue carrying traffic. For recurring interruptions, inspect `journalctl -u caddy-naive --since "10 minutes ago"`. An upstream dial error indicates a separate problem reaching the destination. [forwardproxy CONNECT handling](https://github.com/klzgrad/forwardproxy/blob/v2.11.7-naive2/forwardproxy.go#L283-L334)
+
+During a full update, VertaFlux keeps the running Caddy process when its binary matches the pinned build. It skips reloading an unchanged Caddyfile and requests a reload when the configuration changes. NaiveProxy's overall traffic comes from systemd counters. These counters do not attribute individual CONNECT tunnels to users.
+
 ### IPv6 is unavailable through the VPN
 
 Run `ip -6 route show default` and `sudo bash update.sh --doctor` on the server. A default route shows where the system will send packets. Test actual connectivity with `curl -6 --connect-timeout 5 https://example.com/`. Windows uses `ipv6.msftconnecttest.com` and `ipv6.msftncsi.com` as IPv6 probes. An AAAA-only destination needs working IPv6 connectivity. [NCSI troubleshooting](https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/troubleshoot-ncsi-guidance)

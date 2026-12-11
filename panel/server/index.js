@@ -905,14 +905,12 @@ function collectCaddyError(err) {
   return msg;
 }
 
-// ── reloadCaddy() — Bug 91: now a FULL restart + verify (no more silent reload).
-// Kept as a thin boolean wrapper so existing callers don't change behaviour.
+// Boolean wrapper for callers that only need acceptance of the apply request.
 function reloadCaddy() {
   const r = applyCaddyConfig();
   return r.ok;
 }
 
-// ── restartCaddy() — full restart (needed for port/domain changes) ───────────
 function restartCaddy() {
   return applyCaddyConfig().ok;
 }

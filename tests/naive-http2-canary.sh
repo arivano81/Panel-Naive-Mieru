@@ -14,6 +14,7 @@
   }
   trap cleanup_h2 EXIT
   ip addr add "$fixture_ip/32" dev lo
+  printf '127.0.0.1 %s\n' "$domain" >> /etc/hosts
   cat > "$caddy_config" <<EOF
 {
   admin off

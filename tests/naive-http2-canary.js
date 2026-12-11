@@ -24,7 +24,7 @@ function client() {
 
 async function tunnel(session, user, port = 19131) {
   const stream = session.request({ ':method': 'CONNECT', ':authority': `${origin}:${port}`,
-    'proxy-authorization': `Basic ${Buffer.from(`${user}:fixture-${user}-secret`).toString('base64')}` });
+    'proxy-authorization': `Basic ${Buffer.from(`${user}:fixture-${user}-secret`).toString('base64')}` }, { endStream: false });
   stream.on('error', () => {});
   const [headers] = await once(stream, 'response');
   assert.equal(headers[':status'], 200);
@@ -45,7 +45,7 @@ async function echo(stream, bytes) {
 }
 
 async function originServer(port, handle) {
-  const server = net.createServer(socket => {
+  const server = net.createServer({ allowHalfOpen: true }, socket => {
     sockets.add(socket);
     socket.on('error', () => {});
     socket.once('close', () => sockets.delete(socket));

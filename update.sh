@@ -2711,7 +2711,7 @@ do_update() {
 
   # Older installs could rely on the package reinstall to start Mita. Recover
   # an inactive unit with existing users without replacing a matching package.
-  if ! $DRY_RUN && ! systemctl is-active --quiet mita &&
+  if ! $DRY_RUN && [[ -f "$DB_PATH" ]] && ! systemctl is-active --quiet mita &&
       [[ $(sqlite3 "$DB_PATH" "SELECT EXISTS(SELECT 1 FROM users WHERE instr(COALESCE(protocols, ''), '\"mieru\"') > 0);" 2>/dev/null) == 1 ]]; then
     systemctl reset-failed mita 2>/dev/null || true
     systemctl start mita || log_warn "Installed Mita did not start — journalctl -u mita -n 50"

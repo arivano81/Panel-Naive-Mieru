@@ -33,9 +33,14 @@ for (const [name, source] of Object.entries({ install, update })) {
     `${name} fails explicitly on a checksum mismatch`);
 }
 
-const stopAt = update.indexOf('systemctl stop caddy-naive', update.indexOf('update_caddy_naive()'));
-const checksumAt = update.indexOf('actual_sha=$(sha256sum', update.indexOf('update_caddy_naive()'));
-ok(stopAt > checksumAt, 'updater leaves the running service untouched until verification succeeds');
+const binaryUpdate = update.slice(update.indexOf('\nupdate_caddy_naive() {'), update.indexOf('\nupdate_mieru() {'));
+const checksumAt = binaryUpdate.indexOf('actual_sha=$(sha256sum');
+const validateAt = binaryUpdate.indexOf('validate --config "$CADDY_FILE"');
+const replaceAt = binaryUpdate.indexOf('mv -f "$candidate" "$CADDY_BIN"');
+const startAt = binaryUpdate.indexOf('systemctl restart caddy-naive');
+ok(checksumAt >= 0 && validateAt > checksumAt && replaceAt > validateAt && startAt > replaceAt &&
+   !binaryUpdate.includes('systemctl stop caddy-naive'),
+  'updater verifies the artifact and live config before replacing or restarting Caddy');
 ok(!/\bcd "\$tmp_dir"/.test(update), 'updater does not change the caller working directory');
 
 console.log(`\nResult: ${passed} passed, ${failed} failed`);

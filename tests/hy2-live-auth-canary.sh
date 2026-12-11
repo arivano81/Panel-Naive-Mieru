@@ -51,6 +51,11 @@ const path = require('node:path');
 const [work, port] = process.argv.slice(2);
 http.createServer((req, res) => {
   if (req.url === '/ping') return res.end('pong');
+  if (req.url === '/download') return res.end(Buffer.alloc(2 * 1048576));
+  if (req.url === '/upload') {
+    req.resume();
+    return req.on('end', () => res.end('ok'));
+  }
   const id = /^\/hold\/([a-z-]+)$/.exec(req.url)?.[1];
   if (!id) { res.statusCode = 404; return res.end(); }
   res.writeHead(200, { 'Content-Length': Buffer.byteLength('begin\nafter\n') });
@@ -148,4 +153,23 @@ NODE
     "http://127.0.0.1:$echo_port/ping" 2>/dev/null || true)
   [[ $status == 000 ]]
   echo 'Live auth: original stream survived add and suspension, the new user connected, and only the suspended user was disconnected'
+
+  traffic_a() {
+    curl -fsS --max-time 10 -b "$work/cookies" "$api/api/stats/users" |
+      jq -ce '.users[] | select(.username == "live-a") | {hy2MB, uploadMB, downloadMB, usedMB}'
+  }
+  hy2_curl() {
+    curl -fsS --noproxy '' --max-time 10 --socks5-hostname "127.0.0.1:$1" "http://127.0.0.1:$echo_port/$2" "${@:3}"
+  }
+  head -c 262144 /dev/zero > "$work/hy2-upload"
+  hy2_curl 19011 upload --data-binary "@$work/hy2-upload" >/dev/null
+  hy2_curl 19011 download -o /dev/null
+  before=$(traffic_a)
+  jq -e '.uploadMB >= 0.25 and .uploadMB < 0.5 and .downloadMB >= 2' <<< "$before" >/dev/null
+  [[ $(traffic_a) == "$before" ]]
+  systemctl restart hysteria-server
+  after=$(traffic_a)
+  jq -e --argjson before "$before" '.hy2MB >= $before.hy2MB' <<< "$after" >/dev/null || {
+    echo "Hysteria2 counters discarded on restart: before=$before after=$after" >&2; exit 1;
+  }
 )

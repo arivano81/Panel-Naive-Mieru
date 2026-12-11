@@ -1720,6 +1720,9 @@ update_panel() {
     || ( cd "$PANEL_DIR" && npm install --production --silent ) \
     || log_warn "npm install reported a problem — continuing (deps may already be present)"
 
+  # The panel and its configuration workers must load the same version that
+  # the updater writes to disk. Otherwise a failed restore can write it back.
+  sync_config_version
   pm2 restart panel-naive-mieru --update-env 2>/dev/null \
     || pm2 start "$PANEL_DIR/server/index.js" --name panel-naive-mieru --time
   if [[ -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
@@ -2578,7 +2581,6 @@ do_panel_only() {
   else
     echo "panel_version=${TARGET_VERSION}" > "$VERSION_FILE"
   fi
-  sync_config_version
   write_component_registry
   after=$(proxy_snapshot | sha256sum | awk '{print $1}')
   [[ "$before" == "$after" ]] || die "a proxy service changed during panel-only update"
@@ -2697,9 +2699,6 @@ do_update() {
   fi
   log_info "Version file updated to $TARGET_VERSION ✓"
 
-  # Bug A (v1.3.1): keep config.json's "version" in sync so the UI / PM2 show
-  # the real version (centralised in sync_config_version — also used by --repair).
-  sync_config_version
   write_component_registry
 
   # Remove legacy naive paths if present (migration cleanup)

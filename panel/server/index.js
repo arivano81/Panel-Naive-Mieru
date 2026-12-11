@@ -1508,8 +1508,8 @@ function hy2ChownConfig(file) {
 }
 
 // Return the list of users (from the shared pool) that have Hy2 enabled.
-function getHy2Users() {
-  return getAllUsers()
+function getHy2Users(rows = getAllUsers()) {
+  return rows
     .map(parseUserRow)
     .filter(user => userAccessActive(user))
     .filter(u => Array.isArray(u.protocols) && u.protocols.includes('hy2'));
@@ -1631,6 +1631,13 @@ function requestHy2Stats(access, pathname, options = []) {
   });
 }
 
+function getCommittedHy2Users() {
+  if (!applySnapshot?.persisted || applySnapshot.operation) return getHy2Users();
+  const liveDb = new Database(resolvedDb, { readonly: true, fileMustExist: true });
+  try { return getHy2Users(liveDb.prepare('SELECT * FROM users').all()); }
+  finally { liveDb.close(); }
+}
+
 function syncHy2LiveSessions(config) {
   if (!unitIsActive('hysteria-server')) return { ok: true, active: false, changed: false, skipped: 'service-inactive' };
   // The main HTTP process sees the old SQLite transaction until restore commits.
@@ -1640,10 +1647,12 @@ function syncHy2LiveSessions(config) {
   if (!access?.secret) return { ok: false, changed: false, active: true, error: 'Authenticated loopback Hysteria2 stats API is required' };
   try {
     const token = localHy2Token();
-    const allowed = new Set((cfg.stack?.hy2 ? getHy2Users() : [])
-      .filter(user => user.password).map(user => hy2ClientId(user, token)));
     const online = JSON.parse(requestHy2Stats(access, 'online'));
     if (!online || typeof online !== 'object' || Array.isArray(online)) throw new Error('Invalid Hysteria2 online sessions');
+    // Read committed users after /online so a client admitted during apply
+    // is not revoked based on the older configuration worker snapshot.
+    const allowed = new Set((cfg.stack?.hy2 ? getCommittedHy2Users() : [])
+      .filter(user => user.password).map(user => hy2ClientId(user, token)));
     const revoked = Object.keys(online).filter(id => !allowed.has(id));
     if (revoked.length) requestHy2Stats(access, 'kick', ['--header', 'Content-Type: application/json', '--data-binary', JSON.stringify(revoked)]);
     return { ok: true, changed: false, active: true, skipped: 'live-auth', revoked: revoked.length };

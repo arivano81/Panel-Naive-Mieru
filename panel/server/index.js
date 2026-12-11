@@ -897,6 +897,20 @@ function applyCaddyTransaction(content) {
            backup: result.backup, previous: result.previous };
 }
 
+function saveAndApplyCaddySettings(previous, content) {
+  if (!saveConfig()) {
+    cfg = previous;
+    return { ok: false, error: 'Could not persist panel settings', rolledBack: true };
+  }
+  let result;
+  try { result = applyCaddyTransaction(content || buildCaddyfile(cfg, getAllUsers())); }
+  catch (error) { result = { ok: false, error: error.message, rolledBack: false }; }
+  if (result.ok) return result;
+  cfg = previous;
+  if (!saveConfig()) return { ...result, rolledBack: false, error: `${result.error}; panel config rollback failed` };
+  return result;
+}
+
 // Pull the real reason a (re)start failed: prefer the most recent journal lines,
 // fall back to the exception's stderr/stdout.
 function collectCaddyError(err) {
@@ -1305,14 +1319,17 @@ function restartMieru() {
     resetMitaFailed();
     clearMitaPersistedState();
     const file = buildMitaStateFile();
+    if (!JSON.parse(fs.readFileSync(file, 'utf8')).users.length) return true;
     execSync(`mita apply config ${file} 2>/dev/null`, { timeout: 10000 });
     try { execSync('mita start 2>/dev/null', { timeout: 15000 }); }
     catch {
       resetMitaFailed();
       execSync('systemctl restart mita 2>/dev/null || systemctl start mita 2>/dev/null || true', { timeout: 15000 });
     }
-    shredFile(file + '.last');
-    return true;
+    const active = execFileSync('mita', ['status'], { timeout: 5000, encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'] }).includes('"RUNNING"');
+    if (active) shredFile(file + '.last');
+    return active;
   } catch { return false; }
 }
 
@@ -2395,6 +2412,7 @@ app.get('/api/config', requireAuth, (req, res) => {
 
 app.post('/api/config', requireAuth, offloadConfigOperation(changePanelConfig));
 function changePanelConfig(req, res) {
+  const previous = { ...cfg };
   const prevSubBase = cfg.subBaseUrl  || '';
   const prevFake    = cfg.fakeSiteUrl || '';   // v1.9.3: watch the masquerade URL too
   const prevFedNodes = Array.isArray(cfg.federationNodes) ? cfg.federationNodes : []; // v1.9.5
@@ -2482,8 +2500,6 @@ function changePanelConfig(req, res) {
   if (typeof cfg.fakeSiteUrl === 'string') {
     cfg.fakeSiteUrl = cfg.fakeSiteUrl.trim().replace(/\/+$/, '');
   }
-  saveConfig();
-
   // v1.8.7 + v1.9.3: rebuild the Caddyfile if EITHER the sub domain OR the
   // masquerade (fake-site) URL changed. subBaseUrl affects the sub.<domain>
   // block + its TLS cert; fakeSiteUrl swaps the site block between file_server
@@ -2521,8 +2537,8 @@ function changePanelConfig(req, res) {
     try {
       // Reuse the already-rendered desiredCaddyfile when available to avoid a
       // second build; fall back to a fresh build if the drift check threw.
-      writeCaddyfileAtomic(desiredCaddyfile || buildCaddyfile(cfg, getAllUsers()));
-      reloadCaddy();
+      const result = saveAndApplyCaddySettings(previous, desiredCaddyfile);
+      if (!result.ok) return res.status(409).json(result);
       if (subChanged)
         console.log('[SUB] Caddy reloaded for subBaseUrl change ->', cfg.subBaseUrl || '(cleared)');
       if (fakeChanged)
@@ -2532,6 +2548,9 @@ function changePanelConfig(req, res) {
     } catch (e) {
       console.warn('[CONFIG] Caddy reload after config change failed:', e && e.message);
     }
+  } else if (!saveConfig()) {
+    cfg = previous;
+    return res.status(500).json({ error: 'Could not persist panel settings' });
   }
   // No caller consumes a config echo here. Returning cfg used to expose stored
   // Basic Auth, federation and cascade secrets after an otherwise harmless
@@ -3349,22 +3368,13 @@ function changeNaivePort(req, res) {
   const p = parseInt(req.body.port, 10);
   if (!p || p < 1 || p > 65535)
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
-  cfg.naivePort = p; saveConfig();
-  try {
-    const content = buildCaddyfile(cfg, getAllUsers());
-    writeCaddyfileAtomic(content);
-    restartCaddy();
-    // Bug 52: confirm the service is actually running after restart
-    let active = false;
-    try { execSync('systemctl is-active caddy-naive', { timeout: 8000 }); active = true; } catch {}
-    if (!active) {
-      return res.status(500).json({
-        ok: false,
-        error: 'caddy-naive failed to start after port change — run: journalctl -u caddy-naive -n 30'
-      });
-    }
-    res.json({ ok: true, message: `NaiveProxy port changed to ${p}. Clients must download new configs.` });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const previous = cfg;
+  cfg = { ...cfg, naivePort: p };
+  const result = saveAndApplyCaddySettings(previous);
+  if (!result.ok) return res.status(409).json(result);
+  const changed = Number(previous.naivePort) !== p;
+  res.json({ ok: true, changed, message: changed
+    ? `NaiveProxy port changed to ${p}. Clients must download new configs.` : 'NaiveProxy port unchanged.' });
 }
 
 // Mieru ports: UFW update + full restart
@@ -3377,8 +3387,18 @@ function changeMieruPorts(req, res) {
   if (!s || !e || s < 1025 || e > 65535 || e < s)
     return res.status(400).json({ error: 'Invalid port range (1025–65535, end ≥ start)' });
 
+  const previous = cfg;
   const oldS = cfg.mieruPortStart, oldE = cfg.mieruPortEnd;
-  cfg.mieruPortStart = s; cfg.mieruPortEnd = e; saveConfig();
+  if (s === Number(oldS) && e === Number(oldE)) return res.json({ ok: true, changed: false });
+  cfg = { ...cfg, mieruPortStart: s, mieruPortEnd: e };
+  if (!saveConfig()) {
+    cfg = previous;
+    return res.status(500).json({ error: 'Could not persist Mieru ports' });
+  }
+  if (!restartMieru()) {
+    cfg = previous;
+    return res.status(409).json({ error: 'Mieru failed to start on the new ports', rolledBack: saveConfig() && restartMieru() });
+  }
 
   try {
     // Bug 7: use single-port helper to avoid UFW crash when start===end
@@ -3388,10 +3408,7 @@ function changeMieruPorts(req, res) {
     if (cfg.udpEnabled) ufwMieruRule('', s, e, 'udp', 'Mieru UDP');
   } catch {}
 
-  try {
-    const ok = restartMieru();
-    res.json({ ok, message: `Mieru ports changed to ${s}–${e}. Service restarted. Clients must download new configs.` });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  res.json({ ok: true, message: `Mieru ports changed to ${s}–${e}. Service restarted. Clients must download new configs.` });
 }
 
 // ── Hy2 (Hysteria2) settings ─────────────────────────────────────────────────
@@ -3440,7 +3457,7 @@ function changeXhttp(req, res) {
     cfg.stack.vlessXhttp = enabled;
     cfg.vlessXhttpPort = Number(settings.port || cfg.vlessXhttpPort || 10443);
     cfg.vlessXhttp = { host: String(settings.host || ''), path: String(settings.path || '') };
-    saveConfig();
+    if (!saveConfig()) throw new Error('Could not persist XHTTP settings');
     const result = applyXhttpStackTransaction({ allowDisabled: true });
     if (!result.ok) {
       cfg = previous;
@@ -3561,7 +3578,9 @@ function tuneNaive(req, res) {
     cfg.caddyTuning = previous;
     return res.status(500).json({ error: 'Could not persist NaiveProxy tuning' });
   }
-  const result = applyCaddyTransaction(buildCaddyfile(cfg, getAllUsers()));
+  let result;
+  try { result = applyCaddyTransaction(buildCaddyfile(cfg, getAllUsers())); }
+  catch (error) { result = { ok: false, error: error.message, rolledBack: false }; }
   if (!result.ok) {
     cfg.caddyTuning = previous;
     try { saveConfig(); } catch {}
@@ -3658,12 +3677,7 @@ function tuneHysteria(req, res) {
   try { if (!saveConfig()) throw new Error('Could not persist Hysteria2 tuning'); }
   catch (error) { cfg.hy2Tuning = previous; return res.status(500).json({ error: error.message }); }
   const unchanged = configMatches(HY2_CONFIG, candidate) && unitIsActive('hysteria-server');
-  const result = unchanged ? { ok: true } : applyFileTransaction({ targetPath: HY2_CONFIG, content: candidate, mode: 0o640,
-    validate: file => ({ ok: hy2ConfigLooksValid(fs.readFileSync(file, 'utf8')),
-      error: 'invalid Hysteria2 config structure' }),
-    afterWrite: () => hy2ChownConfig(HY2_CONFIG),
-    apply: () => reloadHysteria(), rollbackApply: () => reloadHysteria(),
-  });
+  const result = unchanged ? { ok: true } : applyHysteriaCandidate(candidate);
   if (!result.ok) {
     cfg.hy2Tuning = previous;
     try { saveConfig(); } catch {}
@@ -3672,6 +3686,17 @@ function tuneHysteria(req, res) {
   recordTuning('hy2', 'applied', tuning, diff);
   return res.json({ ok: true, tuning, hysteriaRestarted: !unchanged,
     otherServicesRestarted: false });
+}
+
+function applyHysteriaCandidate(content) {
+  try {
+    return applyFileTransaction({ targetPath: HY2_CONFIG, content, mode: 0o640,
+      validate: file => ({ ok: hy2ConfigLooksValid(fs.readFileSync(file, 'utf8')),
+        error: 'invalid Hysteria2 config structure' }),
+      afterWrite: () => hy2ChownConfig(HY2_CONFIG),
+      apply: reloadHysteria, rollbackApply: reloadHysteria,
+    });
+  } catch (error) { return { ok: false, error: error.message, rolledBack: false }; }
 }
 
 // Install (or reinstall) the Hy2 server. Runs install_hysteria.sh with the
@@ -3752,47 +3777,37 @@ function changeHysteriaPort(req, res) {
   if (!p || p < 1 || p > 65535)
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
 
+  const previous = cfg;
   const oldPort = parseInt(cfg.hy2Port, 10) || 443;
-  cfg.hy2Port = p; saveConfig();
-
-  // If Hy2 isn't installed yet, just remember the port for the next install.
-  if (!hy2Installed()) {
-    return res.json({ ok: true, port: p, installed: false,
-      message: `Hy2 порт сохранён (${p}/udp). Применится при установке Hy2.` });
-  }
-
-  // Rewrite the `listen:` line in config.yaml atomically, then restart.
-  try {
-    let text = fs.readFileSync(HY2_CONFIG, 'utf8');
-    const before = text;
-    text = text.replace(/^listen:.*$/m, `listen: :${p}`);
-    if (text === before && !/^listen:/m.test(text)) {
-      // No listen line at all — prepend one.
-      text = `listen: :${p}\n` + text;
-    }
-    // Update firewall if UFW active (best-effort).
+  const installed = hy2Installed();
+  let candidate;
+  if (installed) {
     try {
-      execSync(`command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi 'Status: active' && ufw allow ${p}/udp >/dev/null 2>&1 || true`, { timeout: 8000 });
-      if (oldPort !== p) execSync(`command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi 'Status: active' && ufw delete allow ${oldPort}/udp >/dev/null 2>&1 || true`, { timeout: 8000 });
-    } catch {}
-
-    const tmp = HY2_CONFIG + '.new';
-    const last = HY2_CONFIG + '.last';
-    fs.writeFileSync(tmp, text, { mode: 0o600 });
-    try { fs.copyFileSync(HY2_CONFIG, last); } catch {}
-    fs.renameSync(tmp, HY2_CONFIG);
-    hy2ChownConfig(HY2_CONFIG);   // hand back to service user (else perm-denied)
-
-    const r = reloadHysteria();
-    if (!r.ok) {
-      // Roll back
-      try { if (fs.existsSync(last)) { fs.copyFileSync(last, HY2_CONFIG); hy2ChownConfig(HY2_CONFIG); reloadHysteria(); } } catch {}
-      cfg.hy2Port = oldPort; saveConfig();
-      return res.status(500).json({ ok: false, error: 'Hy2 failed to start on new port; rolled back. ' + (r.error || '') });
-    }
-    res.json({ ok: true, port: p, installed: true,
-      message: `Hy2 порт изменён на ${p}/udp. Сервис перезапущен. Клиенты должны обновить ссылки.` });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+      const current = fs.readFileSync(HY2_CONFIG, 'utf8');
+      candidate = /^listen:/m.test(current) ? current.replace(/^listen:.*$/m, `listen: :${p}`) : `listen: :${p}\n` + current;
+      if (oldPort === p && candidate === current && unitIsActive('hysteria-server'))
+        return res.json({ ok: true, port: p, installed, changed: false });
+    } catch (error) { return res.status(500).json({ error: error.message }); }
+  }
+  cfg = { ...cfg, hy2Port: p };
+  if (!saveConfig()) {
+    cfg = previous;
+    return res.status(500).json({ error: 'Could not persist Hysteria2 port' });
+  }
+  if (!installed) return res.json({ ok: true, port: p, installed });
+  const result = applyHysteriaCandidate(candidate);
+  if (!result.ok) {
+    cfg = previous;
+    const restored = saveConfig();
+    return res.status(409).json({ error: restored ? result.error : `${result.error}; panel config rollback failed`,
+      rolledBack: restored && result.rolledBack });
+  }
+  // Publish firewall changes only after the new listener passed its health check.
+  try {
+    execSync(`command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi 'Status: active' && ufw allow ${p}/udp >/dev/null 2>&1 || true`, { timeout: 8000 });
+    if (oldPort !== p) execSync(`command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi 'Status: active' && ufw delete allow ${oldPort}/udp >/dev/null 2>&1 || true`, { timeout: 8000 });
+  } catch {}
+  return res.json({ ok: true, port: p, installed });
 }
 
 function collectMieruTuningFacts() {
@@ -3861,19 +3876,26 @@ function changeMieruTrafficPattern(req, res) {
   const { pattern, mtu } = req.body;
   if (!validPatterns.includes(pattern))
     return res.status(400).json({ error: `Invalid pattern. Valid: ${validPatterns.join(', ')}` });
+  const previous = { ...cfg };
   if (mtu !== undefined) {
     const m = parseInt(mtu, 10);
-    if (m < 1280 || m > 1400) return res.status(400).json({ error: 'MTU must be 1280–1400' });
+    if (!Number.isInteger(m) || m < 1280 || m > 1400) return res.status(400).json({ error: 'MTU must be 1280–1400' });
     cfg.mtu = m;
   }
-  cfg.trafficPattern = pattern; saveConfig();
+  cfg.trafficPattern = pattern;
+  if (!saveConfig()) {
+    cfg = previous;
+    return res.status(500).json({ error: 'Could not persist Mieru traffic settings' });
+  }
+  let error;
   try {
-    const ok = applyMitaConfig();
-    // BUG-156: report a config/apply failure (e.g. an invalid trafficPattern)
-    // instead of silently returning ok:false with no reason.
-    const mitaError = getLastMitaError();
-    res.json({ ok, pattern, mtu: cfg.mtu, mitaError: mitaError || undefined });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+    if (applyMitaConfig()) return res.json({ ok: true, pattern, mtu: cfg.mtu });
+    error = getLastMitaError();
+  } catch (failure) { error = failure.message; }
+  cfg = previous;
+  const restored = saveConfig();
+  return res.status(409).json({ ok: false, error: restored ? error : `${error}; panel config rollback failed`,
+    mitaError: error, rolledBack: restored && !!lastMitaTransaction?.rolledBack });
 }
 
 // UDP toggle: requires full Mieru restart (port bindings change)
@@ -3882,7 +3904,17 @@ function toggleMieruUdp(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   const enable = req.body.enabled === true || req.body.enabled === 'true';
-  cfg.udpEnabled = enable; saveConfig();
+  const previous = cfg;
+  if (enable === !!cfg.udpEnabled) return res.json({ ok: true, udpEnabled: enable, changed: false });
+  cfg = { ...cfg, udpEnabled: enable };
+  if (!saveConfig()) {
+    cfg = previous;
+    return res.status(500).json({ error: 'Could not persist Mieru transport settings' });
+  }
+  if (!restartMieru()) {
+    cfg = previous;
+    return res.status(409).json({ error: 'Mieru failed to start with the requested transport', rolledBack: saveConfig() && restartMieru() });
+  }
   try {
     const s = cfg.mieruPortStart, e = cfg.mieruPortEnd;
     // Bug 7: use single-port helper to avoid UFW crash when start===end
@@ -3892,11 +3924,8 @@ function toggleMieruUdp(req, res) {
       ufwMieruRule('delete', s, e, 'udp', '');
     }
   } catch {}
-  try {
-    const ok = restartMieru();
-    res.json({ ok, udpEnabled: enable,
-      message: `UDP ${enable ? 'enabled' : 'disabled'}. Mieru restarted.` });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  res.json({ ok: true, udpEnabled: enable,
+    message: `UDP ${enable ? 'enabled' : 'disabled'}. Mieru restarted.` });
 }
 
 // Language setting
@@ -3916,19 +3945,7 @@ function changeProbeSecret(req, res) {
   const { probeSecret } = req.body;
   if (!probeSecret || probeSecret.length < 8)
     return res.status(400).json({ error: 'probe_secret must be at least 8 characters' });
-  cfg.probeSecret = probeSecret;
-  cfg.probeMode = 'secret';          // Bug 81: setting a secret implies secret mode
-  saveConfig();
-  // Persist to file for install.sh smoke tests
-  try {
-    fs.writeFileSync(path.join(resolvedCaddyCfgDir, 'probe_secret'), probeSecret, { mode: 0o600 });
-  } catch {}
-  try {
-    const content = buildCaddyfile(cfg, getAllUsers());
-    writeCaddyfileAtomic(content);
-    const ok = reloadCaddy();
-    res.json({ ok, message: 'Probe secret updated. Caddy reloaded.' });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  return changeProbeMode({ body: { probeMode: 'secret', probeSecret } }, res);
 }
 
 // Bug 81: probe_resistance mode toggle ('off' | 'bare' | 'secret').
@@ -3942,6 +3959,7 @@ function changeProbeMode(req, res) {
   if (!['off', 'bare', 'secret'].includes(mode))
     return res.status(400).json({ error: "probeMode must be one of: off, bare, secret" });
 
+  const previous = { ...cfg };
   if (mode === 'secret') {
     // A secret is required — either provided now or already stored.
     const newSecret = (probeSecret || '').trim();
@@ -3949,22 +3967,18 @@ function changeProbeMode(req, res) {
       if (newSecret.length < 8)
         return res.status(400).json({ error: 'probe_secret must be at least 8 characters' });
       cfg.probeSecret = newSecret;
-      try {
-        fs.writeFileSync(path.join(resolvedCaddyCfgDir, 'probe_secret'), newSecret, { mode: 0o600 });
-      } catch {}
     } else if (!(cfg.probeSecret || '').trim()) {
       return res.status(400).json({ error: "secret mode requires a probe_secret (>= 8 chars)" });
     }
   }
 
   cfg.probeMode = mode;
-  saveConfig();
-  try {
-    const content = buildCaddyfile(cfg, getAllUsers());
-    writeCaddyfileAtomic(content);
-    const ok = reloadCaddy();
-    res.json({ ok, probeMode: mode, message: `probe_resistance mode set to '${mode}'. Caddy reloaded.` });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  const result = saveAndApplyCaddySettings(previous);
+  if (!result.ok) return res.status(409).json(result);
+  if (mode === 'secret' && cfg.probeSecret !== previous.probeSecret) {
+    try { fs.writeFileSync(path.join(resolvedCaddyCfgDir, 'probe_secret'), cfg.probeSecret, { mode: 0o600 }); } catch {}
+  }
+  res.json({ ok: true, probeMode: mode, changed: result.skipped !== 'unchanged' });
 }
 
 // Bug 15: /api/services/rebuild-all — used by update.sh --repair

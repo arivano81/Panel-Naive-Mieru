@@ -291,6 +291,14 @@ EOF
         protocols:"[\"vless\"]",quotaMB:500,expiry:"2099-01-01T00:00:00Z",usedMB:3,
         sub_token:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",vless_uuid:"11111111-1111-4111-8111-111111111111"})]},domainMode:"current"}
   ' > "$work/restore-request.json"
+  node - "$panel/server/backupCrypto.js" "$work/restore-request.json" "$work/restore-encrypted.json" <<'NODE'
+const fs = require('node:fs');
+const [, , modulePath, sourcePath, outputPath] = process.argv;
+const { encryptBackup } = require(modulePath);
+const { backup, domainMode } = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
+const passphrase = 'disposable-fixture-passphrase';
+fs.writeFileSync(outputPath, JSON.stringify({ backup: encryptBackup(backup, passphrase), domainMode, passphrase }), { mode: 0o600 });
+NODE
   identities "$db" > "$work/before-restore-identities"
   jq -S . "$config" > "$work/before-restore-settings"
   cp /etc/xray/config.json "$work/before-restore-xray"
@@ -306,17 +314,18 @@ EOF
     kill -0 "$operation_pid"
   }
   start_restore() {
+    local request=$2
     rm -f -- "$marker"
     printf '%s\n' "$1" > "$mode"
     curl -sS --max-time 60 -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
-      --data-binary "@$work/restore-request.json" -o "$work/restore-response.json" -w '%{http_code}' \
+      --data-binary "@$request" -o "$work/restore-response.json" -w '%{http_code}' \
       "$api/api/backup/import" > "$work/restore-status" &
     operation_pid=$!
     assert_waiting_operation
     curl -fsS --max-time 1 -b "$work/cookies" "$api/api/users" |
       jq -e 'all(.[]; .username != "restore-fixture")' >/dev/null
   }
-  start_restore reject
+  start_restore reject "$work/restore-request.json"
   wait "$operation_pid"
   [[ $(cat "$work/restore-status") == 500 ]]
   jq -e '.previousStateRestored and (.error | contains("fixture rejected Xray configuration"))' \
@@ -326,7 +335,7 @@ EOF
   cmp /etc/xray/config.json "$work/before-restore-xray"
   echo 'Failed backup restore rolled back SQLite, panel settings and generated Xray configuration'
 
-  start_restore allow
+  start_restore allow "$work/restore-encrypted.json"
   api_write --data '{"language":"en"}' "$api/api/settings/language" > "$work/language-response.json" &
   language_pid=$!
   wait "$operation_pid" "$language_pid"
@@ -337,7 +346,7 @@ EOF
   identities "$db" | awk -F'|' '$2 != "restore-fixture"' | cmp - "$work/before-restore-identities"
   [[ $(sqlite3 "$db" "SELECT count(*) FROM users WHERE username='restore-fixture' AND quotaMB=500 AND expiry='2099-01-01T00:00:00Z' AND usedMB=3;") == 1 ]]
   curl -fsS "$api/sub/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" | base64 -d | grep -q '11111111-1111-4111-8111-111111111111@'
-  echo 'Successful restore preserved existing identities and served the restored subscription while HTTP stayed responsive'
+  echo 'Encrypted restore preserved existing identities and served the restored subscription while HTTP stayed responsive'
 
   identities "$db" > "$work/before-tuning-identities"
   jq -S . "$config" > "$work/before-tuning-settings"
@@ -364,4 +373,29 @@ EOF
   identities "$db" | cmp - "$work/before-tuning-identities"
   unit_identity caddy-naive mita | cmp - "$work/before-exclusive-other-pids"
   echo 'Targeted tuning kept HTTP responsive, rolled back startup failure and skipped restart on a repeated setting'
+)
+
+(
+  caddy=/usr/local/bin/caddy-naive
+  original="$caddy.vertaflux-canary-real"
+  [[ ! -e $original ]]
+  mv -- "$caddy" "$original"
+  trap 'mv -f -- "$original" "$caddy"' EXIT
+  cat > "$caddy" <<EOF
+#!/bin/bash
+if [[ \${1:-} == validate ]]; then echo 'fixture rejected NaiveProxy port'; exit 1; fi
+exec '$original' "\$@"
+EOF
+  chmod 0755 "$caddy"
+  cp /etc/caddy-naive/Caddyfile "$work/old-port-Caddyfile"
+  jq -S . "$config" > "$work/old-port-settings"
+  unit_identity caddy-naive mita xray > "$work/old-port-pids"
+  status=$(curl -sS --max-time 15 -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+    --data '{"port":18444}' -o "$work/port-response.json" -w '%{http_code}' "$api/api/settings/naive-port")
+  [[ $status == 409 ]]
+  jq -e '.error | contains("fixture rejected NaiveProxy port")' "$work/port-response.json" >/dev/null
+  cmp /etc/caddy-naive/Caddyfile "$work/old-port-Caddyfile"
+  jq -S . "$config" | cmp - "$work/old-port-settings"
+  unit_identity caddy-naive mita xray | cmp - "$work/old-port-pids"
+  echo 'Rejected NaiveProxy port left the old settings, Caddyfile and all VPN PIDs intact'
 )

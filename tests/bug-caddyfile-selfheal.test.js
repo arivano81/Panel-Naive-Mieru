@@ -111,7 +111,7 @@ ok(/readFileSync\(\s*resolvedCaddyFile/.test(cfgSlice),
    'on-disk Caddyfile is read for the drift comparison');
 ok(/if\s*\(\s*subChanged\s*\|\|\s*fakeChanged\s*\|\|\s*driftHeal\s*\)/.test(cfgSlice),
    'rebuild guard is subChanged || fakeChanged || driftHeal');
-ok(/writeCaddyfileAtomic\(\s*desiredCaddyfile\s*\|\|/.test(cfgSlice),
+ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile\)/.test(cfgSlice),
    'rebuild reuses the already-rendered desiredCaddyfile (no double build)');
 ok(/\[HEAL\]/.test(cfgSlice),
    'self-heal path logs a distinct [HEAL] marker');

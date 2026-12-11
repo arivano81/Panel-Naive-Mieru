@@ -26,7 +26,7 @@ const app = fs.readFileSync(path.join(__dirname, '../panel/public/app.js'), 'utf
 ok(server.includes("app.get('/api/settings/hy2/tuning/recommendation'") &&
    server.includes("app.post('/api/settings/hy2/tuning'"), 'authenticated recommendation and apply routes exist');
 const route = server.match(/function tuneHysteria\(req, res\) \{[\s\S]*?\n\}/u)?.[0] || '';
-ok(route.includes('applyFileTransaction') && route.includes('reloadHysteria()') &&
+ok(route.includes('applyHysteriaCandidate(candidate)') && server.includes('apply: reloadHysteria, rollbackApply: reloadHysteria') &&
    !route.includes('applyXrayConfig') && !route.includes('reloadCaddy'),
   'activation is isolated to transactional Hysteria2 restart');
 ok(route.includes('cfg.hy2Tuning = previous') && route.includes('rolledBack: result.rolledBack'),

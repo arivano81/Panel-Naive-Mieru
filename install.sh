@@ -102,6 +102,7 @@ REPO_RAW="https://raw.githubusercontent.com/arivano81/Panel-Naive-Mieru/main"
 CADDY_NAIVE_VERSION="v2.11.7-naive2"
 CADDY_NAIVE_URL="https://github.com/klzgrad/forwardproxy/releases/download/${CADDY_NAIVE_VERSION}/caddy-forwardproxy-naive.tar.xz"
 CADDY_NAIVE_SHA256="c273dc07dd79c5919f97639cbdcb559d40ce90475dbd8aac80641b0a8c8065ff"
+CADDY_NAIVE_BINARY_SHA256="ee571de2ed6d68dd29c1f83e5dbc62d043982c65d73ea230b78389253743527c"
 MIERU_VERSION="3.38.0"
 MIERU_RELEASE_BASE="https://github.com/enfein/mieru/releases/download/v${MIERU_VERSION}"
 MIERU_MITA_SHA256_AMD64="5170555aace38f76862541587b632d61848bba12f2e845b057977c9f9257e59a"
@@ -340,6 +341,8 @@ install_caddy_naive() {
 
   [[ -z "$caddy_found" ]] && \
     die "$(t 'caddy бинарный файл не найден в архиве' 'caddy binary not found in archive')"
+  printf '%s  %s\n' "$CADDY_NAIVE_BINARY_SHA256" "$caddy_found" | sha256sum -c --status - \
+    || die "Caddy executable SHA-256 mismatch"
 
   install -m 755 "$caddy_found" "$CADDY_BIN"
   rm -rf "$tmp_dir"
@@ -1640,38 +1643,11 @@ maybe_ufw() {
 }
 
 write_component_registry() {
-  local tmp="${COMPONENT_REGISTRY}.new"
-  local hy2_v="" hy2_installed=false xray_v="" xray_installed=false openflux_installed=false
-  if [[ -x /usr/local/bin/hysteria ]]; then
-    hy2_installed=true
-    hy2_v=$(/usr/local/bin/hysteria version 2>/dev/null | head -n1 || true)
-  fi
-  if [[ -x /usr/local/bin/xray && -f /etc/xray/config.json ]]; then
-    xray_installed=true
-    xray_v=$(/usr/local/bin/xray version 2>/dev/null | head -n1 || true)
-  fi
-  [[ ! -x /usr/local/bin/openflux ]] || openflux_installed=true
-  jq -n \
-    --arg generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --arg source "$REPO_URL" --arg branch "main" \
-    --arg panel "$CURRENT_VERSION" \
-    --arg caddy "${CADDY_VERSION:-unknown}" \
-    --arg mieru "${MIERU_VERSION:-unknown}" \
-    --arg hy2 "$hy2_v" --argjson hy2Installed "$hy2_installed" \
-    --arg xray "$xray_v" --argjson xrayInstalled "$xray_installed" \
-    --arg openflux "v0.17.1" --argjson openfluxInstalled "$openflux_installed" \
-    '{schema:1,generatedAt:$generated,source:{repository:$source,branch:$branch},components:{
-      panel:{installed:true,version:$panel,path:"/opt/panel-naive-mieru"},
-      caddyNaive:{installed:true,version:$caddy,path:"/usr/local/bin/caddy-naive"},
-      mieru:{installed:true,version:$mieru,path:"/usr/local/bin/mita"},
-      hysteria2:{installed:$hy2Installed,version:$hy2,path:"/usr/local/bin/hysteria"},
-      vless:{installed:$xrayInstalled,version:$xray,path:"/usr/local/bin/xray",service:"xray.service"},
-      openflux:{installed:$openfluxInstalled,version:(if $openfluxInstalled then $openflux else "" end),path:"/usr/local/bin/openflux",service:"openflux-exit@.service",enabled:false}
-    }}' > "$tmp"
-  chmod 644 "$tmp"
-  mv "$tmp" "$COMPONENT_REGISTRY"
-  log_info "$(t "Реестр компонентов записан → $COMPONENT_REGISTRY ✓" \
-    "Component registry written → $COMPONENT_REGISTRY ✓")"
+  local mita_bin=/usr/bin/mita
+  [[ -x "$mita_bin" ]] || mita_bin=$(command -v mita || printf '%s' /usr/bin/mita)
+  node "$PANEL_DIR/server/componentRegistry.js" "$COMPONENT_REGISTRY" "$PANEL_DIR" "$CURRENT_VERSION" \
+    "$REPO_URL" "$CADDY_BIN" "$mita_bin" "$CADDY_NAIVE_VERSION" "$CADDY_NAIVE_BINARY_SHA256"
+  log_info "Component registry updated → $COMPONENT_REGISTRY ✓"
 }
 
 # Save access details before service configuration starts. This intentionally

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Sourced with the real Caddy, Mita, Xray and Hysteria2 active on a disposable VM.
+(
+  set -euo pipefail
+  fake="$work/caddy-same-core"
+  printf '#!/bin/sh\nprintf "v2.11.7 from a different build\\n"\n' > "$fake"
+  chmod 0755 "$fake"
+  check_decision() (
+    export VERTAFLUX_UPDATE_LIBRARY_ONLY=1
+    source "$1"
+    CADDY_BIN="$fake"
+    DRY_RUN=true
+    FORCE=false
+    update_caddy_naive
+    update_mieru
+  )
+  check_decision "$baseline/update.sh" > "$work/old-caddy-decision"
+  grep -Fq 'already up-to-date' "$work/old-caddy-decision"
+  check_decision "$root/update.sh" > "$work/new-caddy-decision"
+  grep -Fq 'Would update caddy-naive' "$work/new-caddy-decision"
+  grep -Fq 'Would update mita' "$work/old-caddy-decision"
+  grep -Fq 'Mieru already up-to-date' "$work/new-caddy-decision"
+  echo 'Baseline accepted a different executable with the same Caddy core version; fixed updater requires the pinned executable SHA-256'
+  echo 'Baseline planned to reinstall pinned Mita because its CLI omits v; fixed updater accepts the matching binary and Debian package'
+
+  # Feed real Caddy bytes from the verified installation into the updater and
+  # simulate a failed activation. The rollback target is the fixture, never the active executable.
+  archive="$work/caddy-fixture.tar.xz"
+  tar -cJf "$archive" -C /usr/local/bin caddy-naive
+  cp "$fake" "$work/caddy-before-replacement"
+  if (
+    export VERTAFLUX_UPDATE_LIBRARY_ONLY=1
+    source "$root/update.sh"
+    CADDY_BIN="$fake"
+    CADDY_NAIVE_SHA256=$(sha256sum "$archive" | awk '{print $1}')
+    fix_caddy_perms() { :; }
+    wget() { cp "$archive" "${@: -2:1}"; }
+    systemctl() {
+      if [[ $1 == restart ]]; then
+        if [[ ! -f "$work/caddy-restart-tried" ]]; then
+          touch "$work/caddy-restart-tried"
+          return 1
+        fi
+        touch "$work/caddy-rollback-restarted"
+      fi
+    }
+    update_caddy_naive
+  ) > "$work/caddy-fixture-rollback" 2>&1; then
+    echo 'Caddy updater accepted a failed candidate activation' >&2
+    exit 1
+  fi
+  grep -Fq 'Pinned Caddy did not start; previous executable restored' "$work/caddy-fixture-rollback"
+  test -f "$work/caddy-rollback-restarted"
+  cmp "$fake" "$work/caddy-before-replacement"
+  echo 'Caddy rollback restored the previous executable after the candidate failed activation'
+
+  (
+    export VERTAFLUX_UPDATE_LIBRARY_ONLY=1
+    source "$baseline/update.sh"
+    COMPONENT_REGISTRY="$work/components-before.json"
+    write_component_registry
+  )
+  jq -e '.components.hysteria2.installed and
+    (.components.hysteria2.version | test("^v?2\\.12\\.3$") | not)' "$work/components-before.json" >/dev/null
+  units=(caddy-naive mita hysteria-server xray)
+  binaries=(/usr/local/bin/caddy-naive /usr/bin/mita /usr/local/bin/hysteria /usr/local/bin/xray)
+  for unit in "${units[@]}"; do systemctl is-active --quiet "$unit"; done
+  unit_identity "${units[@]}" > "$work/components-before-units"
+  sha256sum "${binaries[@]}" > "$work/components-before-sha"
+  identities "$db" > "$work/components-expected-identities"
+  bash "$root/update.sh" --panel-only -y > "$work/components-panel-update.log"
+  grep -Fq 'proxy processes, executables and configs unchanged' "$work/components-panel-update.log"
+  unit_identity "${units[@]}" | cmp - "$work/components-before-units"
+  sha256sum "${binaries[@]}" | cmp - "$work/components-before-sha"
+  identities "$db" | cmp - "$work/components-expected-identities"
+  jq -e '.components |
+    .caddyNaive.releaseVerified and (.caddyNaive.version == "v2.11.7-naive2") and
+    (.mieru.version | test("^v?3\\.38\\.0$")) and
+    (.vless.version | test("^v?26\\.11\\.9$")) and
+    (.hysteria2.version | test("^v?2\\.12\\.3$")) and
+    (.openflux.installed == false and .openflux.version == "")' /etc/vertaflux/components.json >/dev/null
+  login
+  while IFS='|' read -r id name uuid token; do
+    curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" |
+      jq -er '.link' | cmp - "$work/after/$name.link"
+  done < "$work/after/identities"
+  echo 'Panel-only update recorded actual binary versions and preserved VPN PIDs, hashes, UUIDs and subscription URLs'
+)

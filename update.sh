@@ -92,6 +92,7 @@ LEGACY_NAIVE_CONFIG_DIR="/etc/naive"
 CADDY_NAIVE_VERSION="v2.11.7-naive2"
 CADDY_NAIVE_URL="https://github.com/klzgrad/forwardproxy/releases/download/${CADDY_NAIVE_VERSION}/caddy-forwardproxy-naive.tar.xz"
 CADDY_NAIVE_SHA256="c273dc07dd79c5919f97639cbdcb559d40ce90475dbd8aac80641b0a8c8065ff"
+CADDY_NAIVE_BINARY_SHA256="ee571de2ed6d68dd29c1f83e5dbc62d043982c65d73ea230b78389253743527c"
 MIERU_VERSION="3.38.0"
 MIERU_RELEASE_BASE="https://github.com/enfein/mieru/releases/download/v${MIERU_VERSION}"
 MIERU_MITA_SHA256_AMD64="5170555aace38f76862541587b632d61848bba12f2e845b057977c9f9257e59a"
@@ -170,7 +171,7 @@ USAGE:
   bash update.sh [options]
 
 OPTIONS:
-  (no flag)              Update all components to latest versions
+  (no flag)              Update the panel and check pinned Caddy/Mita releases
   --dry-run              Show what would be done without making changes
   --force                Force update even if already on latest version
   -y / --yes             Non-interactive (auto-confirm all prompts)
@@ -636,37 +637,10 @@ get_caddy_version_file() {
 }
 
 write_component_registry() {
-  local tmp="${COMPONENT_REGISTRY}.new"
-  local caddy_v mieru_v hy2_v="" hy2_installed=false xray_v="" xray_installed=false openflux_installed=false
-  caddy_v=$("$CADDY_BIN" version 2>/dev/null | head -n1 || "$CADDY_BIN" --version 2>/dev/null | head -n1 || true)
-  mieru_v=$(mita version 2>/dev/null | head -n1 || true)
-  if [[ -x /usr/local/bin/hysteria ]]; then
-    hy2_installed=true
-    hy2_v=$(/usr/local/bin/hysteria version 2>/dev/null | head -n1 || true)
-  fi
-  if [[ -x /usr/local/bin/xray && -f /etc/xray/config.json ]]; then
-    xray_installed=true
-    xray_v=$(/usr/local/bin/xray version 2>/dev/null | head -n1 || true)
-  fi
-  [[ ! -x /usr/local/bin/openflux ]] || openflux_installed=true
-  jq -n \
-    --arg generated "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --arg source "$REPO_URL" --arg branch "main" \
-    --arg panel "$(get_current_version)" --arg caddy "$caddy_v" \
-    --arg mieru "$mieru_v" --arg hy2 "$hy2_v" \
-    --argjson hy2Installed "$hy2_installed" \
-    --arg xray "$xray_v" --argjson xrayInstalled "$xray_installed" \
-    --arg openflux "v0.17.1" --argjson openfluxInstalled "$openflux_installed" \
-    '{schema:1,generatedAt:$generated,source:{repository:$source,branch:$branch},components:{
-      panel:{installed:true,version:$panel,path:"/opt/panel-naive-mieru"},
-      caddyNaive:{installed:true,version:$caddy,path:"/usr/local/bin/caddy-naive"},
-      mieru:{installed:true,version:$mieru,path:"/usr/local/bin/mita"},
-      hysteria2:{installed:$hy2Installed,version:$hy2,path:"/usr/local/bin/hysteria"},
-      vless:{installed:$xrayInstalled,version:$xray,path:"/usr/local/bin/xray",service:"xray.service"},
-      openflux:{installed:$openfluxInstalled,version:(if $openfluxInstalled then $openflux else "" end),path:"/usr/local/bin/openflux",service:"openflux-exit@.service",enabled:false}
-    }}' > "$tmp"
-  chmod 644 "$tmp"
-  mv "$tmp" "$COMPONENT_REGISTRY"
+  local mita_bin=/usr/bin/mita
+  [[ -x "$mita_bin" ]] || mita_bin=$(command -v mita || printf '%s' /usr/bin/mita)
+  node "$PANEL_DIR/server/componentRegistry.js" "$COMPONENT_REGISTRY" "$PANEL_DIR" "$(get_current_version)" \
+    "$REPO_URL" "$CADDY_BIN" "$mita_bin" "$CADDY_NAIVE_VERSION" "$CADDY_NAIVE_BINARY_SHA256"
   log_info "Component registry updated → $COMPONENT_REGISTRY ✓"
 }
 
@@ -1565,7 +1539,9 @@ update_caddy_naive() {
                                    get_caddy_version_file)
   log_info "Current: $current_ver  |  Pinned: $remote_tag"
 
-  if ! $FORCE && echo "$current_ver" | grep -qF "${remote_tag#v}"; then
+  # Caddy's version line identifies its core. Two forwardproxy builds can report the same core.
+  if ! $FORCE && [[ -x "$CADDY_BIN" ]] &&
+      printf '%s  %s\n' "$CADDY_NAIVE_BINARY_SHA256" "$CADDY_BIN" | sha256sum -c --status -; then
     log_info "caddy-forwardproxy-naive already up-to-date ✓"
     return
   fi
@@ -1592,22 +1568,45 @@ update_caddy_naive() {
     ! -name "*.xz" ! -name "*.gz" ! -name "*.tar" | head -1)
 
   if [[ -n "$caddy_found" ]]; then
+    if ! printf '%s  %s\n' "$CADDY_NAIVE_BINARY_SHA256" "$caddy_found" | sha256sum -c --status -; then
+      rm -rf "$tmp_dir"
+      die "Caddy executable SHA-256 mismatch; existing installation was not changed"
+    fi
     if cmp -s "$caddy_found" "$CADDY_BIN"; then
       log_info "Caddy binary matches the pinned archive; skipped replacement"
       rm -rf "$tmp_dir"
       return 0
     fi
-    systemctl stop caddy-naive 2>/dev/null || true
-    install -m 755 "$caddy_found" "$CADDY_BIN"
-    if command -v setcap &>/dev/null; then
-      setcap 'cap_net_bind_service=+ep' "$CADDY_BIN" 2>/dev/null || true
+    if [[ -f "$CADDY_FILE" ]] && ! "$caddy_found" validate --config "$CADDY_FILE" --adapter caddyfile >/dev/null 2>&1; then
+      rm -rf "$tmp_dir"
+      log_warn "Pinned Caddy rejected the live Caddyfile; keeping the installed binary"
+      return
     fi
+    local was_active=false
+    if systemctl is-active --quiet caddy-naive; then was_active=true; fi
+    [[ ! -f "$CADDY_BIN" ]] || cp -a "$CADDY_BIN" "$tmp_dir/previous"
+    local candidate="${CADDY_BIN}.new"
+    install -m 755 "$caddy_found" "$candidate"
+    if command -v setcap &>/dev/null; then
+      setcap 'cap_net_bind_service=+ep' "$candidate"
+    fi
+    mv -f "$candidate" "$CADDY_BIN"
     # Bug 79b: fix config perms BEFORE starting, and clear any prior failure
     # storm — otherwise a broken-perms install hits "Start request repeated too
     # quickly" and never recovers even after the perms are fixed later.
     fix_caddy_perms
     systemctl reset-failed caddy-naive 2>/dev/null || true
-    systemctl start caddy-naive 2>/dev/null || true
+    if $was_active; then
+      if ! { systemctl restart caddy-naive && sleep 1 && systemctl is-active --quiet caddy-naive; }; then
+        if [[ -e "$tmp_dir/previous" ]]; then
+          mv -f "$tmp_dir/previous" "$CADDY_BIN"
+          systemctl restart caddy-naive || die "Previous Caddy executable restored but failed to start"
+          rm -rf "$tmp_dir"
+          die "Pinned Caddy did not start; previous executable restored"
+        fi
+        die "Pinned Caddy did not start and no previous executable was available"
+      fi
+    fi
     log_info "caddy-naive updated to $remote_tag ✓"
   else
     log_warn "caddy binary not found in archive — skipping"
@@ -1635,10 +1634,12 @@ update_mieru() {
   detect_arch
 
   local remote_tag="v${MIERU_VERSION}"
-  local current_ver; current_ver=$(mita version 2>/dev/null | grep -oP 'v[\d.]+' | head -1 || echo "none")
-  log_info "Current: $current_ver  |  Pinned: $remote_tag"
+  local current_ver package_ver
+  current_ver=$(/usr/bin/mita version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([-+][[:alnum:].-]+)?' | sed -n '1p' || true)
+  package_ver=$(dpkg-query -W -f='${Version}' mita 2>/dev/null || true)
+  log_info "Current: ${current_ver:-unknown}  |  Package: ${package_ver:-unknown}  |  Pinned: $remote_tag"
 
-  if ! $FORCE && [[ "$current_ver" == "$remote_tag" ]]; then
+  if ! $FORCE && [[ "$current_ver" == "$MIERU_VERSION" && "$package_ver" == "$MIERU_VERSION" ]]; then
     log_info "Mieru already up-to-date ✓"
     return
   fi
@@ -1879,7 +1880,15 @@ do_status() {
   echo "  Panel:          $(get_current_version) (target: $TARGET_VERSION)"
   echo "  caddy-naive:    $("$CADDY_BIN" version 2>/dev/null | head -1 || echo 'not installed')"
   echo "  mita:           $(mita version 2>/dev/null | head -1 || echo 'not installed')"
-  echo "  hysteria (Hy2): $([[ -x /usr/local/bin/hysteria ]] && /usr/local/bin/hysteria version 2>/dev/null | head -1 || echo 'not installed')"
+  local hy_version=''
+  if [[ -x /usr/local/bin/hysteria && -f "$PANEL_DIR/server/componentRegistry.js" ]]; then
+    hy_version=$(node "$PANEL_DIR/server/componentRegistry.js" --probe /usr/local/bin/hysteria)
+  fi
+  if [[ -x /usr/local/bin/hysteria ]]; then
+    echo "  hysteria (Hy2): ${hy_version:-unknown}"
+  else
+    echo "  hysteria (Hy2): not installed"
+  fi
   echo "  xray (VLESS):   $([[ -x /usr/local/bin/xray ]] && /usr/local/bin/xray version 2>/dev/null | head -1 || echo 'not installed')"
   echo "  Node.js:        $(node --version 2>/dev/null || echo 'not installed')"
   echo "  PM2:            $(pm2 --version 2>/dev/null || echo 'not installed')"
@@ -2613,9 +2622,14 @@ do_panel_only() {
   $DRY_RUN && { log_dry "Would update panel files and PM2 only; proxy services remain untouched"; return; }
   local before after
   proxy_snapshot() {
-    local unit
-    for unit in caddy-naive mita hysteria-server xray; do
-      systemctl show "$unit" --property=Id,LoadState,ActiveState,MainPID --no-pager 2>/dev/null || true
+    local unit file
+    for unit in caddy-naive mita hysteria-server xray 'openflux-exit@*.service'; do
+      systemctl show "$unit" --property=Id,LoadState,ActiveState,MainPID,InvocationID --no-pager 2>/dev/null || true
+    done
+    for file in "$CADDY_BIN" "$CADDY_FILE" /usr/bin/mita "$MITA_STATE_FILE" \
+        /usr/local/bin/hysteria /etc/hysteria/config.yaml /usr/local/bin/xray /etc/xray/config.json \
+        /usr/local/bin/openflux; do
+      if [[ -f "$file" ]]; then sha256sum "$file"; else printf 'absent %s\n' "$file"; fi
     done
   }
   before=$(proxy_snapshot | sha256sum | awk '{print $1}')
@@ -2629,8 +2643,8 @@ do_panel_only() {
   fi
   write_component_registry
   after=$(proxy_snapshot | sha256sum | awk '{print $1}')
-  [[ "$before" == "$after" ]] || die "a proxy service changed during panel-only update"
-  log_info "Panel-only update complete; Caddy/Naive, Mieru, Hy2 and Xray PIDs unchanged ✓"
+  [[ "$before" == "$after" ]] || die "a proxy service, executable or config changed during panel-only update"
+  log_info "Panel-only update complete; proxy processes, executables and configs unchanged ✓"
 }
 
 do_update() {

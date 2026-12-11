@@ -7,6 +7,7 @@ PIN_SOURCE="$SCRIPT_DIR/../../install.sh"
 read_pin() { sed -nE "s/^$1=\"([^\"]+)\"/\1/p" "$PIN_SOURCE" | head -n1; }
 VERSION=$(read_pin CADDY_NAIVE_VERSION)
 SHA256=$(read_pin CADDY_NAIVE_SHA256)
+BINARY_SHA256=$(read_pin CADDY_NAIVE_BINARY_SHA256)
 BASE_VERSION=${VERSION%%-naive*}
 BIN=/usr/local/bin/caddy-naive
 CONFIG=/etc/caddy-naive/Caddyfile
@@ -17,7 +18,7 @@ die() { echo "[CADDY UPDATE] ERROR: $*" >&2; exit 1; }
 [[ -x "$BIN" && -f "$CONFIG" ]] || die 'installed Caddy and Caddyfile are required'
 for command in curl sha256sum tar jq systemctl setcap ss; do command -v "$command" >/dev/null || die "missing $command"; done
 
-if [[ "$("$BIN" version 2>/dev/null | sed -n '1p')" == *"${BASE_VERSION#v}"* ]]; then
+if printf '%s  %s\n' "$BINARY_SHA256" "$BIN" | sha256sum -c --status -; then
   echo "[CADDY UPDATE] Caddy $VERSION is already installed"
   exit 0
 fi
@@ -36,6 +37,8 @@ tar -xJf "$ARCHIVE" -C "$WORK"
 CANDIDATE=$(find "$WORK" -type f \( -name caddy -o -name caddy-naive -o -name caddy-forwardproxy-naive \) -print -quit)
 [[ -n "$CANDIDATE" ]] || die 'candidate binary not found'
 chmod 755 "$CANDIDATE"
+printf '%s  %s\n' "$BINARY_SHA256" "$CANDIDATE" | sha256sum -c --status - \
+  || die 'candidate executable SHA-256 mismatch'
 [[ "$("$CANDIDATE" version 2>/dev/null | sed -n '1p')" == *"${BASE_VERSION#v}"* ]] \
   || die 'candidate version mismatch'
 "$CANDIDATE" list-modules | grep -Fx 'http.handlers.forward_proxy' >/dev/null \

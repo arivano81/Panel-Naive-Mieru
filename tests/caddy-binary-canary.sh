@@ -6,6 +6,7 @@ read_pin() { sed -nE "s/^$1=\"([^\"]+)\"/\1/p" "$ROOT/install.sh" | head -n1; }
 VERSION=$(read_pin CADDY_NAIVE_VERSION)
 BASE_VERSION=${VERSION%%-naive*}
 SHA256=$(read_pin CADDY_NAIVE_SHA256)
+BINARY_SHA256=$(read_pin CADDY_NAIVE_BINARY_SHA256)
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 ARCHIVE="$WORK/caddy.tar.xz"
@@ -17,6 +18,7 @@ tar -xJf "$ARCHIVE" -C "$WORK"
 BIN=$(find "$WORK" -type f \( -name caddy -o -name caddy-naive -o -name caddy-forwardproxy-naive \) -print -quit)
 [[ -n "$BIN" ]] || { echo 'Caddy binary not found in archive' >&2; exit 1; }
 chmod 755 "$BIN"
+printf '%s  %s\n' "$BINARY_SHA256" "$BIN" | sha256sum -c --status -
 "$BIN" version | grep -F "${BASE_VERSION#v}" >/dev/null
 "$BIN" list-modules | grep -Fx 'http.handlers.forward_proxy' >/dev/null
 cat > "$WORK/Caddyfile" <<'EOF'

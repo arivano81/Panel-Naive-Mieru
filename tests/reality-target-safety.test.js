@@ -48,8 +48,9 @@ const panelOnly = update.slice(update.indexOf('do_panel_only()'), update.indexOf
 ok(update.includes('--panel-only) MODE="panel-only"') && panelOnly.includes('update_panel') &&
    !/systemctl (?:restart|reload|stop|start)/.test(panelOnly),
   'panel-only updater cannot issue a proxy service restart');
-ok(panelOnly.includes('proxy_snapshot') && panelOnly.includes('PIDs unchanged'),
-  'panel-only update verifies every proxy PID before reporting success');
+ok(panelOnly.includes('proxy_snapshot') && panelOnly.includes('MainPID,InvocationID') &&
+   panelOnly.includes('sha256sum "$file"') && panelOnly.includes('executables and configs unchanged'),
+  'panel-only update verifies process identities and proxy files before reporting success');
 ok(css.includes('@media (max-width: 520px)') && css.includes('.page-header { align-items: stretch; flex-direction: column; }'),
   'narrow user-page header stacks the add button inside the viewport');
 

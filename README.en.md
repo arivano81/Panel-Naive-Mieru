@@ -145,6 +145,11 @@ The panel redacts secrets when it writes or displays logs. The system `logrotate
 panel, PM2, installer, and cascade watchdog files, keeping up to 14 archives. Caddy rolls its
 access log independently.
 
+The standard updater checks pinned Caddy and Mita releases. Xray, Hysteria2, and OpenFlux
+have separate installation or update actions. `--panel-only` checks VPN processes, executables,
+and configurations before and after the PM2 update. The installed inventory is recorded
+in `/etc/vertaflux/components.json`. [Versions and test matrix](docs/supply-chain.md#версии-и-совместимость)
+
 ### Server settings and adaptive tuning
 
 Check the primary VPN domain, Naive port, Mieru range, panel domain, subscription URL, and server

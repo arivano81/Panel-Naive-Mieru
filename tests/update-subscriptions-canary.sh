@@ -257,3 +257,111 @@ EOF
   ! grep -q 'fixture-b' /etc/caddy-naive/Caddyfile || exit 1
   echo 'HTTP stayed responsive during apply; parallel create, rename and delete reached all intended services'
 )
+
+# Hold actual restore and tuning requests in Xray validation, then inject two
+# different failures. All credentials below belong to disposable fixture users.
+(
+  xray=/usr/local/bin/xray
+  original="$xray.vertaflux-canary-real"
+  marker="$work/operation-validation"
+  mode="$work/operation-mode"
+  [[ ! -e $original ]]
+  mv -- "$xray" "$original"
+  trap 'mv -f -- "$original" "$xray"' EXIT
+  cat > "$xray" <<EOF
+#!/bin/bash
+if [[ \${1:-} == run && \${2:-} == -test && -s '$mode' ]]; then
+  mode=\$(cat '$mode')
+  rm -f '$mode'
+  touch '$marker'
+  sleep 4
+  if [[ \$mode == reject ]]; then echo 'fixture rejected Xray configuration'; exit 23; fi
+fi
+if [[ \${1:-} == run && \${2:-} == -config ]] && grep -q '"tcpKeepAliveIdle": 123' "\$3"; then
+  echo 'fixture rejected Xray startup' >&2
+  exit 1
+fi
+exec '$original' "\$@"
+EOF
+  chmod 0755 "$xray"
+  sqlite3 -json "$db" "SELECT * FROM users WHERE username = 'fixture-a';" > "$work/restore-source.json"
+  jq -n --slurpfile config "$config" --slurpfile source "$work/restore-source.json" '
+    {backup:{format:"vertaflux-backup",schema:5,config:($config[0] + {serverFlag:"restored-fixture"}),
+      users:[($source[0][0] + {id:"restore-fixture-id",username:"restore-fixture",email:null,
+        protocols:"[\"vless\"]",quotaMB:500,expiry:"2099-01-01T00:00:00Z",usedMB:3,
+        sub_token:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",vless_uuid:"11111111-1111-4111-8111-111111111111"})]},domainMode:"current"}
+  ' > "$work/restore-request.json"
+  identities "$db" > "$work/before-restore-identities"
+  jq -S . "$config" > "$work/before-restore-settings"
+  cp /etc/xray/config.json "$work/before-restore-xray"
+  unit_identity caddy-naive mita > "$work/before-exclusive-other-pids"
+
+  assert_waiting_operation() {
+    for _ in {1..100}; do
+      [[ -e $marker ]] && break
+      sleep 0.05
+    done
+    [[ -e $marker ]]
+    curl -fsS --max-time 1 -b "$work/cookies" "$api/api/me" | jq -e '.authenticated' >/dev/null
+    kill -0 "$operation_pid"
+  }
+  start_restore() {
+    rm -f -- "$marker"
+    printf '%s\n' "$1" > "$mode"
+    curl -sS --max-time 60 -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+      --data-binary "@$work/restore-request.json" -o "$work/restore-response.json" -w '%{http_code}' \
+      "$api/api/backup/import" > "$work/restore-status" &
+    operation_pid=$!
+    assert_waiting_operation
+    curl -fsS --max-time 1 -b "$work/cookies" "$api/api/users" |
+      jq -e 'all(.[]; .username != "restore-fixture")' >/dev/null
+  }
+  start_restore reject
+  wait "$operation_pid"
+  [[ $(cat "$work/restore-status") == 500 ]]
+  jq -e '.previousStateRestored and (.error | contains("fixture rejected Xray configuration"))' \
+    "$work/restore-response.json" >/dev/null
+  identities "$db" | cmp - "$work/before-restore-identities"
+  jq -S . "$config" | cmp - "$work/before-restore-settings"
+  cmp /etc/xray/config.json "$work/before-restore-xray"
+  echo 'Failed backup restore rolled back SQLite, panel settings and generated Xray configuration'
+
+  start_restore allow
+  api_write --data '{"language":"en"}' "$api/api/settings/language" > "$work/language-response.json" &
+  language_pid=$!
+  wait "$operation_pid" "$language_pid"
+  [[ $(cat "$work/restore-status") == 200 ]]
+  jq -e '.ok and .restoredUsers == 1' "$work/restore-response.json" >/dev/null
+  jq -e '.ok and .language == "en"' "$work/language-response.json" >/dev/null
+  jq -e '.language == "en" and .serverFlag == "restored-fixture"' "$config" >/dev/null
+  identities "$db" | awk -F'|' '$2 != "restore-fixture"' | cmp - "$work/before-restore-identities"
+  [[ $(sqlite3 "$db" "SELECT count(*) FROM users WHERE username='restore-fixture' AND quotaMB=500 AND expiry='2099-01-01T00:00:00Z' AND usedMB=3;") == 1 ]]
+  curl -fsS "$api/sub/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" | base64 -d | grep -q '11111111-1111-4111-8111-111111111111@'
+  echo 'Successful restore preserved existing identities and served the restored subscription while HTTP stayed responsive'
+
+  identities "$db" > "$work/before-tuning-identities"
+  jq -S . "$config" > "$work/before-tuning-settings"
+  cp /etc/xray/config.json "$work/before-tuning-xray"
+  rm -f -- "$marker"
+  printf 'allow\n' > "$mode"
+  curl -sS --max-time 40 -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+    --data '{"tcpKeepAliveIdle":123}' -o "$work/tune-response.json" -w '%{http_code}' \
+    "$api/api/settings/vless/tuning" > "$work/tune-status" &
+  operation_pid=$!
+  assert_waiting_operation
+  wait "$operation_pid"
+  [[ $(cat "$work/tune-status") == 409 ]]
+  jq -e '.rolledBack' "$work/tune-response.json" >/dev/null
+  cmp /etc/xray/config.json "$work/before-tuning-xray"
+  jq -S . "$config" | cmp - "$work/before-tuning-settings"
+  identities "$db" | cmp - "$work/before-tuning-identities"
+  systemctl is-active --quiet xray
+
+  api_write --data '{"tcpKeepAliveIdle":124}' "$api/api/settings/vless/tuning" |
+    jq -e '.ok and .xrayRestarted' >/dev/null
+  api_write --data '{"tcpKeepAliveIdle":124}' "$api/api/settings/vless/tuning" |
+    jq -e '.ok and (.xrayRestarted == false)' >/dev/null
+  identities "$db" | cmp - "$work/before-tuning-identities"
+  unit_identity caddy-naive mita | cmp - "$work/before-exclusive-other-pids"
+  echo 'Targeted tuning kept HTTP responsive, rolled back startup failure and skipped restart on a repeated setting'
+)

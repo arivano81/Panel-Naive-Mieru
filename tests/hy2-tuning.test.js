@@ -25,7 +25,7 @@ const html = fs.readFileSync(path.join(__dirname, '../panel/public/index.html'),
 const app = fs.readFileSync(path.join(__dirname, '../panel/public/app.js'), 'utf8');
 ok(server.includes("app.get('/api/settings/hy2/tuning/recommendation'") &&
    server.includes("app.post('/api/settings/hy2/tuning'"), 'authenticated recommendation and apply routes exist');
-const route = server.match(/app\.post\('\/api\/settings\/hy2\/tuning'[\s\S]*?\n\}\);/u)?.[0] || '';
+const route = server.match(/function tuneHysteria\(req, res\) \{[\s\S]*?\n\}/u)?.[0] || '';
 ok(route.includes('applyFileTransaction') && route.includes('reloadHysteria()') &&
    !route.includes('applyXrayConfig') && !route.includes('reloadCaddy'),
   'activation is isolated to transactional Hysteria2 restart');

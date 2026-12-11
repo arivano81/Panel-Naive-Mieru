@@ -70,7 +70,7 @@ function restoreBackupState({
       for (const user of backup.users) upsertUser(normalizeBackupUser(user, now));
       apply = applyAllConfigs();
       if (!apply || !apply.servicesReloaded) {
-        const details = [apply && apply.caddyError, apply && apply.mitaError, apply && apply.hy2Error]
+        const details = [apply && apply.caddyError, apply && apply.mitaError, apply && apply.hy2Error, apply && apply.xrayError]
           .filter(Boolean).join('; ');
         throw new Error('restored services failed health checks' + (details ? `: ${details}` : ''));
       }

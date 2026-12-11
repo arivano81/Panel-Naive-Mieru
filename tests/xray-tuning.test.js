@@ -69,7 +69,7 @@ ok(server.includes("app.get('/api/settings/vless/tuning/recommendation'") &&
   'authenticated recommendation and apply endpoints exist');
 ok(server.includes("readCommand('sysctl'") && server.includes("readCommand('ip'") &&
    server.includes("readCommand('ss'"), 'advisor uses bounded read-only host probes');
-const route = server.match(/app\.post\('\/api\/settings\/vless\/tuning'[\s\S]*?\n\}\);/u)?.[0] || '';
+const route = server.match(/function tuneXray\(req, res\) \{[\s\S]*?\n\}/u)?.[0] || '';
 ok(route.includes('applyXrayConfig()') && !route.includes('applyCaddyConfig') &&
    !route.includes('restartMita') && !route.includes('restartHy2'),
   'apply path is isolated to the transactional Xray restart');

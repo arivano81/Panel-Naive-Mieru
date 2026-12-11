@@ -38,7 +38,7 @@ const app = fs.readFileSync(path.join(__dirname, '../panel/public/app.js'), 'utf
 const update = fs.readFileSync(path.join(__dirname, '../update.sh'), 'utf8');
 ok(server.includes("app.get('/api/settings/naive/tuning/recommendation'") &&
    server.includes("app.post('/api/settings/naive/tuning'"), 'authenticated recommendation and apply routes exist');
-const route = server.match(/app\.post\('\/api\/settings\/naive\/tuning'[\s\S]*?\n\}\);/u)?.[0] || '';
+const route = server.match(/function tuneNaive\(req, res\) \{[\s\S]*?\n\}/u)?.[0] || '';
 ok(route.includes('applyCaddyTransaction') && !route.includes('restartMieru') &&
    !route.includes('applyXrayConfig') && !route.includes('reloadHysteria'), 'activation is isolated to Caddy');
 ok(route.includes('cfg.caddyTuning = previous') && route.includes('rolledBack'),

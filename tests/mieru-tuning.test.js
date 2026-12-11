@@ -22,7 +22,7 @@ const html = fs.readFileSync(path.join(__dirname, '../panel/public/index.html'),
 const app = fs.readFileSync(path.join(__dirname, '../panel/public/app.js'), 'utf8');
 ok(server.includes("app.get('/api/settings/mieru/tuning/recommendation'") &&
    server.includes("app.post('/api/settings/mieru/tuning'"), 'authenticated recommendation and apply routes exist');
-const route = server.match(/app\.post\('\/api\/settings\/mieru\/tuning'[\s\S]*?\n\}\);/u)?.[0] || '';
+const route = server.match(/function tuneMieru\(req, res\) \{[\s\S]*?\n\}/u)?.[0] || '';
 ok(route.includes('restartMieru()') && !route.includes('applyXrayConfig') && !route.includes('reloadCaddy') &&
    !route.includes('reloadHysteria'), 'activation is isolated to Mieru');
 ok(route.includes('cfg.mieruTuning = previous.tuning') && route.includes('rolledBack'),

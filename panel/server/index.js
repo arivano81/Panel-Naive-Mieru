@@ -209,7 +209,10 @@ const ADMIN_AUDIT_LIMIT = 10000;
 
 // ── SQLite (better-sqlite3) ───────────────────────────────────────────────────
 let db = null;
-if (!applySnapshot) try {
+if (applySnapshot?.operation && applySnapshot.persisted) {
+  const Database = require('better-sqlite3');
+  db = new Database(resolvedDb, { fileMustExist: true });
+} else if (!applySnapshot) try {
   const Database = require('better-sqlite3');
   fs.mkdirSync(path.dirname(resolvedDb), { recursive: true });
   db = new Database(resolvedDb);
@@ -261,7 +264,7 @@ if (!applySnapshot) try {
 }
 
 // In-memory fallback
-const memUsers = new Map();
+const memUsers = new Map((applySnapshot?.operation && !db ? applySnapshot.users : []).map(user => [user.id, user]));
 const TUNING_HISTORY_LIMIT = 200;
 
 function currentTuning(component) {
@@ -296,7 +299,7 @@ function recordTuning(component, event, settings, diff, facts = {}) {
 
 // ── User DB helpers ───────────────────────────────────────────────────────────
 function getAllUsers() {
-  if (applySnapshot) return applySnapshot.users;
+  if (applySnapshot && !applySnapshot.operation) return applySnapshot.users;
   if (db) return db.prepare('SELECT * FROM users ORDER BY createdAt DESC').all();
   return [...memUsers.values()];
 }
@@ -1907,13 +1910,22 @@ let _lastApplyResult = { caddyOk: true, mitaOk: true, hy2Ok: true, xrayOk: true,
                          at: null, running: false };
 let _applyQueued = false;
 let _applyDrain;
+let configOperationTail = Promise.resolve();
+let exclusiveConfigOperation;
 
-function runApplyWorker() {
-  if (cfg.trafficPattern && cfg.trafficPattern !== 'NOOP') getStableTrafficSeed();
+function enqueueConfigOperation(run) {
+  const result = configOperationTail.then(run);
+  configOperationTail = result.catch(() => {});
+  return result;
+}
+
+function runApplyWorker(operation, request) {
+  if (!operation && cfg.trafficPattern && cfg.trafficPattern !== 'NOOP') getStableTrafficSeed();
   return new Promise((resolve, reject) => {
     const worker = new Worker(__filename, { workerData: {
-      type: 'apply-configs', config: cfg, users: getAllUsers(),
-      adoptedMita: cfg.mieruAdoptionPending ? adoptedMitaState(db) : null,
+      type: 'apply-configs', config: cfg, operation, request, persisted: !!db,
+      users: operation && db ? [] : getAllUsers(),
+      adoptedMita: !operation && cfg.mieruAdoptionPending ? adoptedMitaState(db) : null,
     } });
     let result;
     let failure;
@@ -1926,6 +1938,29 @@ function runApplyWorker() {
   });
 }
 
+function offloadConfigOperation(handler) {
+  return async (req, res, next) => {
+    const operation = enqueueConfigOperation(async () => {
+      const { response, config, users } = await runApplyWorker(handler.name, { body: req.body, params: req.params });
+      cfg = config;
+      if (!db) {
+        memUsers.clear();
+        for (const user of users) memUsers.set(user.id, user);
+      }
+      return response;
+    });
+    const settled = operation.catch(() => {});
+    exclusiveConfigOperation = settled;
+    settled.then(() => {
+      if (exclusiveConfigOperation === settled) exclusiveConfigOperation = undefined;
+    });
+    try {
+      const { status, body } = await operation;
+      res.status(status).json(body);
+    } catch (error) { next(error); }
+  };
+}
+
 // Kick a background apply. Coalesces bursts (multiple CRUD ops in quick
 // succession) into a single trailing run so we never pile up restarts.
 function applyAllConfigsAsync() {
@@ -1936,7 +1971,7 @@ function applyAllConfigsAsync() {
       while (_applyQueued) {
         _applyQueued = false;
         let r;
-        try { r = await runApplyWorker(); }
+        try { r = await enqueueConfigOperation(() => runApplyWorker()); }
         catch (error) {
           const message = redactLogText(error.message);
           r = { caddyOk: false, mitaOk: false, hy2Ok: false, xrayOk: false,
@@ -2028,7 +2063,23 @@ function applyAllConfigs() {
 
 // ── Express app ───────────────────────────────────────────────────────────────
 if (applySnapshot) {
-  parentPort.postMessage(applyAllConfigs());
+  if (applySnapshot.operation) {
+    const operations = { restorePanelBackup, changePanelConfig, changeNaivePort, changeMieruPorts,
+      changeXhttp, rebuildXray, tuneXray, tuneNaive, changeRealityTarget, installXray,
+      tuneHysteria, installHysteria, enrollHysteriaUsers, changeHysteriaPort, tuneMieru,
+      changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService };
+    if (!Object.hasOwn(operations, applySnapshot.operation)) throw new Error('Unsupported configuration operation');
+    const response = { status: 200 };
+    const reply = {
+      status(code) { response.status = code; return this; },
+      json(body) { response.body = body; return this; },
+    };
+    operations[applySnapshot.operation](applySnapshot.request, reply);
+    if (!Object.hasOwn(response, 'body')) throw new Error('Configuration operation returned no response');
+    const users = db ? [] : getAllUsers();
+    if (db) db.close();
+    parentPort.postMessage({ response, config: cfg, users });
+  } else parentPort.postMessage(applyAllConfigs());
   return;
 }
 
@@ -2110,13 +2161,15 @@ app.use('/api/', (req, res, next) => {
     remoteAddress: String(req.ip || req.socket?.remoteAddress || '').slice(0, 128),
     started: Date.now(),
   };
-  res.once('finish', () => {
+  res.once('finish', async () => {
     if (!db) return;
+    const durationMs = Math.max(0, Date.now() - event.started);
     try {
+      while (exclusiveConfigOperation) await exclusiveConfigOperation;
       db.prepare(`INSERT INTO admin_audit
         (ts,username,method,path,status,remoteAddress,durationMs) VALUES (?,?,?,?,?,?,?)`)
         .run(event.ts, event.username, event.method, event.path, res.statusCode,
-          event.remoteAddress, Math.max(0, Date.now() - event.started));
+          event.remoteAddress, durationMs);
       db.prepare(`DELETE FROM admin_audit WHERE id NOT IN
         (SELECT id FROM admin_audit ORDER BY id DESC LIMIT ?)`)
         .run(ADMIN_AUDIT_LIMIT);
@@ -2131,9 +2184,14 @@ app.use('/api/', maintenanceProtection(() => cfg.maintenanceMode === true));
 app.use('/api/', async (req, res, next) => {
   // Direct operator changes use the same live files as the background worker.
   // Wait before mutation; ordinary user CRUD and all HTTP reads can keep running.
-  if (_applyDrain && req.session?.authenticated && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
-      /^\/(?:config(?:\/|$)|settings\/|service\/|backup\/import\/?$|panel\/external-access\/?$)/i.test(req.path)) {
-    try { while (_applyDrain) await _applyDrain; } catch (error) { return next(error); }
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    const changesFiles = req.session?.authenticated &&
+      /^\/(?:config(?:\/|$)|settings\/|service\/|backup\/import\/?$|panel\/external-access\/?$)/i.test(req.path);
+    try {
+      while (exclusiveConfigOperation || (changesFiles && _applyDrain)) {
+        await (exclusiveConfigOperation || _applyDrain);
+      }
+    } catch (error) { return next(error); }
   }
   if (!res.destroyed) next();
 });
@@ -2335,7 +2393,8 @@ app.get('/api/config', requireAuth, (req, res) => {
   res.json(safe);
 });
 
-app.post('/api/config', requireAuth, (req, res) => {
+app.post('/api/config', requireAuth, offloadConfigOperation(changePanelConfig));
+function changePanelConfig(req, res) {
   const prevSubBase = cfg.subBaseUrl  || '';
   const prevFake    = cfg.fakeSiteUrl || '';   // v1.9.3: watch the masquerade URL too
   const prevFedNodes = Array.isArray(cfg.federationNodes) ? cfg.federationNodes : []; // v1.9.5
@@ -2478,7 +2537,7 @@ app.post('/api/config', requireAuth, (req, res) => {
   // Basic Auth, federation and cascade secrets after an otherwise harmless
   // settings write. Keep mutation responses deliberately content-free.
   res.json({ ok: true });
-});
+}
 
 app.post('/api/config/password', requireAuth, (req, res) => {
   const { current, newPass } = req.body;
@@ -2603,7 +2662,8 @@ app.post('/api/backup/inspect', requireAuth, backupSecretLimiter, (req, res) => 
 // Import/restore. Body: { backup: <parsed backup object>, domainMode: 'backup'|'current' }
 //   domainMode 'backup'  → keep domains/IP/ports from the backup (same-DNS move; clients unaffected)
 //   domainMode 'current' → keep THIS server's current domain/IP/ports (new DNS; clients need new keys)
-app.post('/api/backup/import', requireAuth, backupSecretLimiter, (req, res) => {
+app.post('/api/backup/import', requireAuth, backupSecretLimiter, offloadConfigOperation(restorePanelBackup));
+function restorePanelBackup(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   let backup       = req.body && req.body.backup;
@@ -2661,7 +2721,7 @@ app.post('/api/backup/import', requireAuth, backupSecretLimiter, (req, res) => {
       previousStateRestored: validationError ? undefined : !!e.recoverySucceeded,
     });
   }
-});
+}
 
 // ── v1.4.0: external panel access (domain + TLS + basic auth + webBasePath) ───
 // All changes regenerate the Caddyfile (which now contains the panel subdomain
@@ -3284,7 +3344,8 @@ app.delete('/api/users/:id', requireAuth, (req, res) => {
 
 // Caddy port: rebuild Caddyfile + full restart (port binding change)
 // Bug 52: verify caddy-naive is active after restart; return HTTP 500 if not
-app.post('/api/settings/naive-port', requireAuth, (req, res) => {
+app.post('/api/settings/naive-port', requireAuth, offloadConfigOperation(changeNaivePort));
+function changeNaivePort(req, res) {
   const p = parseInt(req.body.port, 10);
   if (!p || p < 1 || p > 65535)
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
@@ -3304,10 +3365,11 @@ app.post('/api/settings/naive-port', requireAuth, (req, res) => {
     }
     res.json({ ok: true, message: `NaiveProxy port changed to ${p}. Clients must download new configs.` });
   } catch (e) { res.status(500).json({ error: e.message }); }
-});
+}
 
 // Mieru ports: UFW update + full restart
-app.post('/api/settings/mieru-ports', requireAuth, (req, res) => {
+app.post('/api/settings/mieru-ports', requireAuth, offloadConfigOperation(changeMieruPorts));
+function changeMieruPorts(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   const s = parseInt(req.body.portStart, 10);
@@ -3330,7 +3392,7 @@ app.post('/api/settings/mieru-ports', requireAuth, (req, res) => {
     const ok = restartMieru();
     res.json({ ok, message: `Mieru ports changed to ${s}–${e}. Service restarted. Clients must download new configs.` });
   } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}
 
 // ── Hy2 (Hysteria2) settings ─────────────────────────────────────────────────
 
@@ -3359,7 +3421,8 @@ app.get('/api/settings/vless', requireAuth, (_req, res) => {
   });
 });
 
-app.post('/api/settings/vless/xhttp', requireAuth, (req, res) => {
+app.post('/api/settings/vless/xhttp', requireAuth, offloadConfigOperation(changeXhttp));
+function changeXhttp(req, res) {
   if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless))
     return res.status(409).json({ error: 'VLESS REALITY must be installed before XHTTP' });
   const enabled = req.body && req.body.enabled === true;
@@ -3392,13 +3455,14 @@ app.post('/api/settings/vless/xhttp', requireAuth, (req, res) => {
     try { saveConfig(); } catch {}
     return res.status(400).json({ error: error.message });
   }
-});
+}
 
-app.post('/api/settings/vless/rebuild', requireAuth, (_req, res) => {
+app.post('/api/settings/vless/rebuild', requireAuth, offloadConfigOperation(rebuildXray));
+function rebuildXray(_req, res) {
   if (!xrayInstalled()) return res.status(409).json({ error: 'Xray is not installed' });
   const result = applyXrayConfig();
   res.status(result.ok ? 200 : 409).json(result);
-});
+}
 
 function collectXrayTuningFacts() {
   const readCommand = (command, args) => {
@@ -3440,7 +3504,8 @@ app.get('/api/settings/vless/tuning/recommendation', requireAuth, (_req, res) =>
   res.json({ facts, ...recommendation, diff });
 });
 
-app.post('/api/settings/vless/tuning', requireAuth, (req, res) => {
+app.post('/api/settings/vless/tuning', requireAuth, offloadConfigOperation(tuneXray));
+function tuneXray(req, res) {
   if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless))
     return res.status(409).json({ error: 'VLESS REALITY is not installed or enabled' });
   let tuning;
@@ -3452,7 +3517,7 @@ app.post('/api/settings/vless/tuning', requireAuth, (req, res) => {
   const diff = settingsDiff(currentTuning('xray'), tuning);
   const previous = cfg.xrayTuning;
   cfg.xrayTuning = tuning;
-  try { saveConfig(); }
+  try { if (!saveConfig()) throw new Error('Could not persist Xray tuning'); }
   catch (error) { cfg.xrayTuning = previous; return res.status(500).json({ error: error.message }); }
   const result = applyXrayConfig();
   if (!result.ok) {
@@ -3463,7 +3528,7 @@ app.post('/api/settings/vless/tuning', requireAuth, (req, res) => {
   recordTuning('xray', 'applied', tuning, diff);
   return res.json({ ok: true, tuning, xrayRestarted: result.changed === true,
     otherServicesRestarted: false });
-});
+}
 
 function collectCaddyTuningFacts() {
   const facts = collectXrayTuningFacts();
@@ -3484,7 +3549,8 @@ app.get('/api/settings/naive/tuning/recommendation', requireAuth, (_req, res) =>
   res.json({ facts, ...recommendation, diff });
 });
 
-app.post('/api/settings/naive/tuning', requireAuth, (req, res) => {
+app.post('/api/settings/naive/tuning', requireAuth, offloadConfigOperation(tuneNaive));
+function tuneNaive(req, res) {
   let tuning;
   try { tuning = normalizeCaddyTuning({ ...(req.body || {}), enabled: true }); }
   catch (error) { return res.status(400).json({ error: error.message }); }
@@ -3502,13 +3568,14 @@ app.post('/api/settings/naive/tuning', requireAuth, (req, res) => {
     return res.status(409).json({ error: result.error, rolledBack: result.rolledBack });
   }
   recordTuning('naive', 'applied', tuning, diff);
-  return res.json({ ok: true, tuning, caddyReloaded: true, otherServicesRestarted: false });
-});
+  return res.json({ ok: true, tuning, caddyReloaded: result.skipped !== 'unchanged', otherServicesRestarted: false });
+}
 
 // Change only the REALITY camouflage target. The isolated script validates the
 // primary domain's local TLS certificate, preserves every key/UUID, restarts
 // Xray only, and refuses success if caddy-naive's PID changes.
-app.post('/api/settings/vless/reality-target', requireAuth, (req, res) => {
+app.post('/api/settings/vless/reality-target', requireAuth, offloadConfigOperation(changeRealityTarget));
+function changeRealityTarget(req, res) {
   if (!xrayInstalled()) return res.status(409).json({ error: 'Xray is not installed' });
   const serverName = String(req.body?.serverName || cfg.domain || '').trim().toLowerCase();
   if (!serverName || serverName !== String(cfg.domain || '').trim().toLowerCase())
@@ -3523,9 +3590,10 @@ app.post('/api/settings/vless/reality-target', requireAuth, (req, res) => {
     const detail = String(error.stderr || error.stdout || error.message).trim().split('\n').slice(-2).join(' ');
     return res.status(409).json({ error: `REALITY target change failed: ${detail}` });
   }
-});
+}
 
-app.post('/api/settings/vless/install', requireAuth, (req, res) => {
+app.post('/api/settings/vless/install', requireAuth, offloadConfigOperation(installXray));
+function installXray(req, res) {
   if (xrayInstalled()) return res.status(409).json({ error: 'Xray is already installed' });
   const port = Number(req.body && req.body.port || 8443);
   const serverName = String(req.body && req.body.serverName || cfg.domain || '').trim().toLowerCase();
@@ -3549,7 +3617,7 @@ app.post('/api/settings/vless/install', requireAuth, (req, res) => {
     const detail = String(error.stderr || error.stdout || error.message).trim().split('\n').slice(-3).join(' ');
     return res.status(500).json({ error: `Xray installation failed: ${detail}` });
   }
-});
+}
 
 app.get('/api/settings/hy2', requireAuth, (req, res) => {
   const installed = hy2Installed();
@@ -3575,7 +3643,8 @@ app.get('/api/settings/hy2/tuning/recommendation', requireAuth, (_req, res) => {
   res.json({ facts, ...recommendation, diff });
 });
 
-app.post('/api/settings/hy2/tuning', requireAuth, (req, res) => {
+app.post('/api/settings/hy2/tuning', requireAuth, offloadConfigOperation(tuneHysteria));
+function tuneHysteria(req, res) {
   if (!hy2Installed() || !(cfg.stack && cfg.stack.hy2))
     return res.status(409).json({ error: 'Hysteria2 is not installed or enabled' });
   let tuning, candidate;
@@ -3586,9 +3655,10 @@ app.post('/api/settings/hy2/tuning', requireAuth, (req, res) => {
   const diff = settingsDiff(currentTuning('hy2'), tuning);
   const previous = cfg.hy2Tuning;
   cfg.hy2Tuning = tuning;
-  try { saveConfig(); }
+  try { if (!saveConfig()) throw new Error('Could not persist Hysteria2 tuning'); }
   catch (error) { cfg.hy2Tuning = previous; return res.status(500).json({ error: error.message }); }
-  const result = applyFileTransaction({ targetPath: HY2_CONFIG, content: candidate, mode: 0o640,
+  const unchanged = configMatches(HY2_CONFIG, candidate) && unitIsActive('hysteria-server');
+  const result = unchanged ? { ok: true } : applyFileTransaction({ targetPath: HY2_CONFIG, content: candidate, mode: 0o640,
     validate: file => ({ ok: hy2ConfigLooksValid(fs.readFileSync(file, 'utf8')),
       error: 'invalid Hysteria2 config structure' }),
     afterWrite: () => hy2ChownConfig(HY2_CONFIG),
@@ -3600,14 +3670,15 @@ app.post('/api/settings/hy2/tuning', requireAuth, (req, res) => {
     return res.status(409).json({ error: result.error, rolledBack: result.rolledBack });
   }
   recordTuning('hy2', 'applied', tuning, diff);
-  return res.json({ ok: true, tuning, hysteriaRestarted: result.changed === true,
+  return res.json({ ok: true, tuning, hysteriaRestarted: !unchanged,
     otherServicesRestarted: false });
-});
+}
 
 // Install (or reinstall) the Hy2 server. Runs install_hysteria.sh with the
 // configured domain/port and USE_CADDY_CERT=1 (reuse Caddy cert, no 2nd email),
 // then immediately writes the userpass map from the shared pool.
-app.post('/api/settings/hy2/install', requireAuth, (req, res) => {
+app.post('/api/settings/hy2/install', requireAuth, offloadConfigOperation(installHysteria));
+function installHysteria(req, res) {
   if (!cfg.domain || cfg.domain === 'localhost')
     return res.status(400).json({ error: 'A real domain must be configured before installing Hy2 (TLS/SNI required).' });
 
@@ -3658,11 +3729,12 @@ app.post('/api/settings/hy2/install', requireAuth, (req, res) => {
              ' Клиенты могут скачать hy2-ссылку.',
     output: r.output
   });
-});
+}
 
 // Enroll all existing keys into Hy2 on demand (operator button), without
 // re-running the installer. Only meaningful once Hy2 is installed.
-app.post('/api/settings/hy2/enroll-all', requireAuth, (req, res) => {
+app.post('/api/settings/hy2/enroll-all', requireAuth, offloadConfigOperation(enrollHysteriaUsers));
+function enrollHysteriaUsers(req, res) {
   if (!hy2Installed())
     return res.status(400).json({ error: 'Hysteria2 не установлен на этом сервере.' });
   let enrolled = 0;
@@ -3671,10 +3743,11 @@ app.post('/api/settings/hy2/enroll-all', requireAuth, (req, res) => {
   try { hy2Sync = writeHysteriaConfig(); } catch (e) { hy2Sync = { ok: false, error: e.message }; }
   res.json({ ok: true, enrolled, hy2Sync,
     message: enrolled ? `Hy2 включён на ${enrolled} ключах.` : 'Все ключи уже используют Hy2.' });
-});
+}
 
 // Change the Hy2 UDP port: update config.yaml's listen directive + restart.
-app.post('/api/settings/hy2-port', requireAuth, (req, res) => {
+app.post('/api/settings/hy2-port', requireAuth, offloadConfigOperation(changeHysteriaPort));
+function changeHysteriaPort(req, res) {
   const p = parseInt(req.body.port, 10);
   if (!p || p < 1 || p > 65535)
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
@@ -3720,7 +3793,7 @@ app.post('/api/settings/hy2-port', requireAuth, (req, res) => {
     res.json({ ok: true, port: p, installed: true,
       message: `Hy2 порт изменён на ${p}/udp. Сервис перезапущен. Клиенты должны обновить ссылки.` });
   } catch (e) { res.status(500).json({ error: e.message }); }
-});
+}
 
 function collectMieruTuningFacts() {
   const facts = collectXrayTuningFacts();
@@ -3744,7 +3817,8 @@ app.get('/api/settings/mieru/tuning/recommendation', requireAuth, (_req, res) =>
   res.json({ facts, ...recommendation, diff });
 });
 
-app.post('/api/settings/mieru/tuning', requireAuth, (req, res) => {
+app.post('/api/settings/mieru/tuning', requireAuth, offloadConfigOperation(tuneMieru));
+function tuneMieru(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   let tuning;
@@ -3757,13 +3831,14 @@ app.post('/api/settings/mieru/tuning', requireAuth, (req, res) => {
   cfg.mtu = tuning.mtu;
   cfg.udpEnabled = tuning.transport === 'TCP_UDP';
   cfg.trafficPattern = tuning.trafficPattern;
-  try { saveConfig(); }
+  try { if (!saveConfig()) throw new Error('Could not persist Mieru tuning'); }
   catch (error) {
     cfg.mieruTuning = previous.tuning; cfg.mtu = previous.mtu;
     cfg.udpEnabled = previous.udpEnabled; cfg.trafficPattern = previous.trafficPattern;
     return res.status(500).json({ error: error.message });
   }
-  const ok = restartMieru();
+  const unchanged = configMatches(resolvedMitaFile, buildMitaStateContent(), true) && unitIsActive('mita');
+  const ok = unchanged || restartMieru();
   if (!ok) {
     cfg.mieruTuning = previous.tuning; cfg.mtu = previous.mtu;
     cfg.udpEnabled = previous.udpEnabled; cfg.trafficPattern = previous.trafficPattern;
@@ -3776,11 +3851,12 @@ app.post('/api/settings/mieru/tuning', requireAuth, (req, res) => {
     ufwMieruRule(action, cfg.mieruPortStart, cfg.mieruPortEnd, 'udp', cfg.udpEnabled ? 'Mieru UDP' : '');
   } catch {}
   recordTuning('mieru', 'applied', tuning, diff);
-  return res.json({ ok: true, tuning, mieruRestarted: true, otherServicesRestarted: false });
-});
+  return res.json({ ok: true, tuning, mieruRestarted: !unchanged, otherServicesRestarted: false });
+}
 
 // Traffic pattern + MTU: mita reload
-app.post('/api/settings/traffic-pattern', requireAuth, (req, res) => {
+app.post('/api/settings/traffic-pattern', requireAuth, offloadConfigOperation(changeMieruTrafficPattern));
+function changeMieruTrafficPattern(req, res) {
   const validPatterns = ['NOOP', 'RANDOM_PADDING', 'RANDOM_PADDING_AGGRESSIVE'];
   const { pattern, mtu } = req.body;
   if (!validPatterns.includes(pattern))
@@ -3798,10 +3874,11 @@ app.post('/api/settings/traffic-pattern', requireAuth, (req, res) => {
     const mitaError = getLastMitaError();
     res.json({ ok, pattern, mtu: cfg.mtu, mitaError: mitaError || undefined });
   } catch (e) { res.status(500).json({ error: e.message }); }
-});
+}
 
 // UDP toggle: requires full Mieru restart (port bindings change)
-app.post('/api/settings/udp-toggle', requireAuth, (req, res) => {
+app.post('/api/settings/udp-toggle', requireAuth, offloadConfigOperation(toggleMieruUdp));
+function toggleMieruUdp(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   const enable = req.body.enabled === true || req.body.enabled === 'true';
@@ -3820,7 +3897,7 @@ app.post('/api/settings/udp-toggle', requireAuth, (req, res) => {
     res.json({ ok, udpEnabled: enable,
       message: `UDP ${enable ? 'enabled' : 'disabled'}. Mieru restarted.` });
   } catch (err) { res.status(500).json({ error: err.message }); }
-});
+}
 
 // Language setting
 app.post('/api/settings/language', requireAuth, (req, res) => {
@@ -3834,7 +3911,8 @@ app.post('/api/settings/language', requireAuth, (req, res) => {
 
 // Probe secret update — rebuilds Caddyfile and reloads Caddy.
 // Setting a secret also switches probeMode to 'secret'.
-app.post('/api/settings/probe-secret', requireAuth, (req, res) => {
+app.post('/api/settings/probe-secret', requireAuth, offloadConfigOperation(changeProbeSecret));
+function changeProbeSecret(req, res) {
   const { probeSecret } = req.body;
   if (!probeSecret || probeSecret.length < 8)
     return res.status(400).json({ error: 'probe_secret must be at least 8 characters' });
@@ -3851,13 +3929,14 @@ app.post('/api/settings/probe-secret', requireAuth, (req, res) => {
     const ok = reloadCaddy();
     res.json({ ok, message: 'Probe secret updated. Caddy reloaded.' });
   } catch (e) { res.status(500).json({ error: e.message }); }
-});
+}
 
 // Bug 81: probe_resistance mode toggle ('off' | 'bare' | 'secret').
 //   'off'    → remove probe_resistance entirely
 //   'bare'   → bare  probe_resistance  (no secret) — matches known-good ref server
 //   'secret' → probe_resistance <secret>  (requires an existing/provided secret)
-app.post('/api/settings/probe-mode', requireAuth, (req, res) => {
+app.post('/api/settings/probe-mode', requireAuth, offloadConfigOperation(changeProbeMode));
+function changeProbeMode(req, res) {
   const { probeMode, probeSecret } = req.body || {};
   const mode = String(probeMode || '').trim().toLowerCase();
   if (!['off', 'bare', 'secret'].includes(mode))
@@ -3886,7 +3965,7 @@ app.post('/api/settings/probe-mode', requireAuth, (req, res) => {
     const ok = reloadCaddy();
     res.json({ ok, probeMode: mode, message: `probe_resistance mode set to '${mode}'. Caddy reloaded.` });
   } catch (e) { res.status(500).json({ error: e.message }); }
-});
+}
 
 // Bug 15: /api/services/rebuild-all — used by update.sh --repair
 app.post('/api/services/rebuild-all', requireAuth, async (req, res) => {
@@ -5963,7 +6042,7 @@ async function readXrayTraffic() {
       'api', 'statsquery', '--server=127.0.0.1:10085', '-pattern', 'user>>>',
     ], { timeout: 7000 });
     const live = parseXrayStats(stdout);
-    return db ? accumulateXrayStats(db, live, getAllUsers()) : live;
+    return db && !exclusiveConfigOperation ? accumulateXrayStats(db, live, getAllUsers()) : live;
   } catch { return {}; }
 }
 
@@ -6467,7 +6546,8 @@ app.get('/api/diagnostics/export', requireAuth, async (_req, res) => {
 });
 
 // ── Service control ───────────────────────────────────────────────────────────
-app.post('/api/service/:name/:action', requireAuth, (req, res) => {
+app.post('/api/service/:name/:action', requireAuth, offloadConfigOperation(controlVpnService));
+function controlVpnService(req, res) {
   const { name, action } = req.params;
   // Map legacy 'naive' name to 'caddy-naive'; keep 'mita' as-is
   const svcMap = { 'naive': 'caddy-naive', 'caddy-naive': 'caddy-naive', 'mita': 'mita',
@@ -6496,7 +6576,7 @@ app.post('/api/service/:name/:action', requireAuth, (req, res) => {
     execSync(`systemctl ${action} ${svcName} 2>&1`, { timeout: 15000 });
     res.json({ ok: true, service: svcName, action });
   } catch (e) { res.status(500).json({ error: e.stdout?.toString() || e.message }); }
-});
+}
 
 // ── WebSocket — real-time metrics ─────────────────────────────────────────────
 const wss = new WebSocketServer({ server, path: '/ws' });
@@ -6551,11 +6631,12 @@ cron.schedule('*/5 * * * *', () => {
 
 // ── Traffic snapshot cron — every 60 s ───────────────────────────────────────
 cron.schedule('* * * * *', async () => {
-  if (!db) return;
+  if (!db || exclusiveConfigOperation) return;
   try {
     // Snapshot Xray independently of dashboard visits. accumulateXrayStats()
     // detects service restarts and carries the completed generation forward.
     const [live, hy2] = await readUserTraffic();
+    if (exclusiveConfigOperation) return;
     // Bug 97: also fold in NaiveProxy traffic from the Caddy access log so
     //   naive-only users are persisted with non-zero usage.
     const naive = parseCaddyTraffic(LOG_CADDY);

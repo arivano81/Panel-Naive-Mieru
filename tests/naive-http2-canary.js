@@ -77,7 +77,10 @@ async function main() {
   const aborted = await tunnel(first, 'alpha', 19132);
   aborted.write('abort this stream');
   await delay(50);
+  const abortedClosed = once(aborted, 'close');
   aborted.close(http2.constants.NGHTTP2_CANCEL);
+  await abortedClosed;
+  assert.equal(aborted.rstCode, http2.constants.NGHTTP2_CANCEL);
   await delay(300);
   await echo(keep, 65536);
 

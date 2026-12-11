@@ -139,6 +139,12 @@ tokens, or query strings. Login, subscriptions, federation, backup secrets, and 
 exports have separate rate limits. Sessions rotate after login and password changes, and all
 browser mutations carry a session-bound CSRF token.
 
+**Logs** shows panel and systemd timestamps in ISO 8601 UTC. Any original timestamp embedded by
+a service keeps its offset. Configuration failures retain the failed stage and diagnostic output.
+The panel redacts secrets when it writes or displays logs. The system `logrotate` policy covers
+panel, PM2, installer, and cascade watchdog files, keeping up to 14 archives. Caddy rolls its
+access log independently.
+
 ### Server settings and adaptive tuning
 
 Check the primary VPN domain, Naive port, Mieru range, panel domain, subscription URL, and server

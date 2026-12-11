@@ -71,11 +71,16 @@ const { parseXrayStats, accumulateXrayStats } = require('./xrayStats');
 const { createOpenFluxService } = require('./openfluxService');
 const { registerOpenFluxRoutes } = require('./openfluxRoutes');
 const { redactLogText, installConsoleRedaction } = require('./logRedaction');
+const { commandLogError, unitLogError, readUnitLog, formatCaddyAccessLog } = require('./serviceLogs');
 
 // Treat every runtime message as potentially tainted by a client URL or an
 // external command. This is installed before configuration/database startup so
 // even early failures cannot print credentials, subscription tokens or UUIDs.
-installConsoleRedaction();
+const LOG_PANEL = '/var/log/panel-naive-mieru.log';
+function writePanelLog(line) {
+  try { fs.appendFileSync(LOG_PANEL, redactLogText(line), { mode: 0o640 }); } catch {}
+}
+installConsoleRedaction(console, writePanelLog);
 
 // ── Paths ─────────────────────────────────────────────────────────────────────
 const PANEL_CONFIG    = '/etc/vertaflux/config.json';
@@ -93,7 +98,6 @@ const CADDY_CONFIG_DIR  = '/etc/caddy-naive';
 const CADDY_FILE        = '/etc/caddy-naive/Caddyfile';
 const FAKE_SITE_DIR     = '/var/www/fake-site';
 const LOG_CADDY         = '/var/log/caddy-naive/access.log';
-const LOG_PANEL         = '/var/log/panel-naive-mieru.log';
 const XRAY_BIN          = '/usr/local/bin/xray';
 const XRAY_CONFIG       = '/etc/xray/config.json';
 const XRAY_INSTALL_SCRIPT = path.join(__dirname, '../scripts/install_xray.sh');
@@ -801,7 +805,7 @@ function validateCaddyfile(file = resolvedCaddyFile) {
       { timeout: 15000 });
     return { ok: true, error: '' };
   } catch (e) {
-    const out = ((e.stdout && e.stdout.toString()) || (e.stderr && e.stderr.toString()) || e.message || '').trim();
+    const out = commandLogError(e).trim();
     return { ok: false, error: out.split('\n').slice(-4).join('\n').trim() };
   }
 }
@@ -832,7 +836,7 @@ function applyCaddyConfig() {
       execSync('systemctl reload caddy-naive', { timeout: 20000 });
       reloaded = true;
     } catch (e) {
-      lastCaddyError = 'Caddy reload failed: ' + e.message;
+      lastCaddyError = 'Caddy reload failed: ' + collectCaddyError(e);
       return { ok: false, error: lastCaddyError };
     }
   }
@@ -905,14 +909,16 @@ function saveAndApplyCaddySettings(previous, content) {
 function collectCaddyError(err) {
   let msg = '';
   try {
-    const j = execSync('journalctl -u caddy-naive -n 20 --no-pager 2>/dev/null', { timeout: 5000 }).toString();
+    const j = readUnitLog('caddy-naive', 20);
     // Surface the lines that actually explain the failure.
     const hot = j.split('\n').filter(l =>
       /permission denied|error|insecure schemes|repeated too quickly|invalid|adapt|loading/i.test(l));
     msg = (hot.length ? hot.slice(-6) : j.trim().split('\n').slice(-6)).join('\n').trim();
   } catch {}
   if (!msg && err) {
-    msg = ((err.stderr && err.stderr.toString()) || (err.stdout && err.stdout.toString()) || err.message || '').trim();
+    msg = commandLogError(err).trim();
+  } else if (msg && (err?.stderr?.length || err?.stdout?.length)) {
+    msg = `${commandLogError(err).trim()}\n${msg}`;
   }
   return msg;
 }
@@ -1179,8 +1185,7 @@ function activateMitaConfig(file) {
       write();
       verifyStored(state);
     } catch (e) {
-      lastMitaError = cfg.mieruAdoptionPending ? 'Mita rejected the managed configuration' : 'mita apply config failed: ' +
-        (((e.stderr && e.stderr.toString()) || e.message || '').trim().split('\n').slice(-3).join(' '));
+      lastMitaError = 'mita apply config failed: ' + commandLogError(e).trim().split('\n').slice(-3).join(' ');
       return false;
     }
 
@@ -1758,13 +1763,13 @@ function reloadHysteria() {
   try {
     execSync('systemctl restart hysteria-server', { timeout: 20000 });
   } catch (e) {
-    return { ok: false, active: false, error: (e.stderr ? e.stderr.toString() : e.message) };
+    return { ok: false, active: false, error: unitLogError(e, 'hysteria-server') };
   }
   let active = false;
   try { active = execSync('systemctl is-active hysteria-server 2>/dev/null', { timeout: 8000 }).toString().trim() === 'active'; } catch {}
   if (!active) {
     let j = '';
-    try { j = execSync('journalctl -u hysteria-server -n 15 --no-pager 2>/dev/null', { timeout: 5000 }).toString(); } catch {}
+    try { j = readUnitLog('hysteria-server', 15); } catch {}
     return { ok: false, active: false, error: 'hysteria-server not active after restart. ' + j.slice(-500) };
   }
   return { ok: true, active: true, error: null };
@@ -1941,7 +1946,7 @@ function applyXrayService() {
       .toString().trim();
     if (state !== 'active') throw new Error(`xray.service is ${state || 'not active'}`);
     return { ok: true };
-  } catch (error) { return { ok: false, error: error.message }; }
+  } catch (error) { return { ok: false, error: unitLogError(error, 'xray') }; }
 }
 
 function applyXrayConfig() {
@@ -2116,7 +2121,8 @@ function applyAllConfigs() {
     } catch (e) { caddyError = e.message; console.error('[CADDY]', e.message); }
   }
   try { mitaOk = applyMitaConfig(); mitaError = mitaOk ? '' : getLastMitaError(); }
-  catch (e) { mitaError = e.message; console.error('[MITA]', e.message); }
+  catch (e) { mitaError = commandLogError(e); }
+  if (!mitaOk) console.error('[MITA] apply failed:', mitaError);
   // Hy2: only acts when installed (config file present); otherwise it's a
   // no-op success so user CRUD never fails just because Hy2 isn't deployed.
   try {
@@ -2128,7 +2134,7 @@ function applyAllConfigs() {
     try {
       const x = applyXrayConfig(); xrayResult = x;
       xrayOk = x.ok;
-      if (!x.ok) { xrayError = x.error || ''; console.error('[XRAY] apply failed:', x.error); }
+      if (!x.ok) { xrayError = x.error || ''; console.error('[XRAY] config phase=%s:', x.phase || 'apply', xrayError); }
     } catch (e) { xrayOk = false; xrayError = e.message; console.error('[XRAY]', e.message); }
   }
   return { caddyOk, mitaOk, hy2Ok, xrayOk, caddyError, mitaError, hy2Error, xrayError,
@@ -2215,8 +2221,8 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false
 }));
 
-app.use(morgan('combined', {
-  stream: { write: m => { try { fs.appendFileSync(LOG_PANEL, redactLogText(m)); } catch {} } }
+app.use(morgan(':date[iso] [HTTP] :method :url :status :response-time ms', {
+  stream: { write: writePanelLog }
 }));
 // v1.6.0: backup import can be a large JSON (many users + full config), so lift
 // the default 100kb body cap to 25mb. All other endpoints send tiny bodies, so
@@ -6508,28 +6514,29 @@ app.get('/api/logs/:service', requireAuth, (req, res) => {
     ).reverse().join('\n');
     return res.json({ logs: redactLogText(logs) || '(empty)' });
   }
-  let cmd;
-  switch (service) {
-    // v1.2.3: caddy-naive logs (supports legacy 'naive' and 'caddy' aliases)
-    case 'naive':
-    case 'caddy':
-      cmd = `journalctl -u caddy-naive -n ${lines} --no-pager 2>/dev/null || tail -n ${lines} ${LOG_CADDY} 2>/dev/null`;
-      break;
-    case 'mieru': cmd = `journalctl -u mita -n ${lines} --no-pager 2>/dev/null || mita describe log 2>/dev/null`; break;
-    // Hy2 (Hysteria2) service logs — same journalctl treatment as the others.
-    case 'hy2':
-    case 'hysteria':
-      cmd = `journalctl -u hysteria-server -n ${lines} --no-pager 2>/dev/null`;
-      break;
-    case 'vless':
-    case 'xray':
-      cmd = `journalctl -u xray -n ${lines} --no-pager 2>/dev/null`;
-      break;
-    case 'panel': cmd = `tail -n ${lines} ${LOG_PANEL} 2>/dev/null`; break;
-    default: return res.status(400).json({ error: 'Unknown service' });
+  const units = { naive: 'caddy-naive', caddy: 'caddy-naive', mieru: 'mita',
+    hy2: 'hysteria-server', hysteria: 'hysteria-server', vless: 'xray', xray: 'xray' };
+  if (service !== 'panel' && !Object.hasOwn(units, service))
+    return res.status(400).json({ error: 'Unknown service' });
+  const tail = file => execFileSync('tail', ['-n', String(lines), file], { timeout: 6000, encoding: 'utf8' });
+  if (service === 'panel') {
+    try { return res.json({ logs: redactLogText(tail(LOG_PANEL)) }); }
+    catch (error) {
+      if (error.code === 'ENOENT' || !fs.existsSync(LOG_PANEL)) return res.json({ logs: '(no logs available)' });
+      return res.status(503).json({ error: commandLogError(error) });
+    }
   }
-  try { res.json({ logs: redactLogText(execSync(cmd, { timeout: 6000 }).toString()) }); }
-  catch { res.json({ logs: '(no logs available)' }); }
+  try { return res.json({ logs: readUnitLog(units[service], lines) }); }
+  catch (error) {
+    try {
+      if (units[service] === 'caddy-naive') return res.json({ logs: formatCaddyAccessLog(tail(LOG_CADDY)) });
+      if (service === 'mieru') {
+        const output = execFileSync('mita', ['describe', 'log'], { timeout: 6000, encoding: 'utf8' });
+        return res.json({ logs: redactLogText(output).trimEnd().split('\n').slice(-lines).join('\n') });
+      }
+    } catch {}
+    return res.status(503).json({ error: commandLogError(error) });
+  }
 });
 
 // ── Diagnostics ───────────────────────────────────────────────────────────────

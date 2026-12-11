@@ -52,10 +52,11 @@ trap 'on_error $? $LINENO' ERR
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
 
-log_info()  { echo -e "${GREEN}[INFO]${NC}  $*"; }
-log_warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-log_step()  { echo -e "\n${CYAN}${BOLD}▶ $*${NC}"; }
+log_time()  { date -u +%Y-%m-%dT%H:%M:%SZ; }
+log_info()  { echo -e "$(log_time) ${GREEN}[INFO]${NC}  $*"; }
+log_warn()  { echo -e "$(log_time) ${YELLOW}[WARN]${NC}  $*"; }
+log_error() { echo -e "$(log_time) ${RED}[ERROR]${NC} $*" >&2; }
+log_step()  { echo -e "\n$(log_time) ${CYAN}${BOLD}▶ $*${NC}"; }
 # Secrets may be shown to the attached administrator terminal, but must never
 # enter the persistent installer log. The root-only report remains canonical.
 secret_info() { echo -e "${GREEN}[INFO]${NC}  $*" >&3; }
@@ -843,7 +844,9 @@ write_caddyfile() {
   log {
     output stderr
     format filter {
-      wrap console
+      wrap console {
+        time_format rfc3339_nano
+      }
       fields {
         request>uri delete
         request>headers>Referer delete
@@ -935,7 +938,9 @@ ${probe_line}"
     log_info "$(t "Caddyfile проверен и записан → $CADDY_FILE ✓" "Caddyfile validated and written → $CADDY_FILE ✓")"
   else
     log_error "$(t "caddy validate вернул ошибку:" "caddy validate returned error:")"
-    echo "$validate_out"
+    printf '%s\n' "$validate_out" | node -e 'const fs = require("node:fs");
+      process.stdout.write(require(process.argv[1]).redactLogText(fs.readFileSync(0, "utf8")));' \
+      "$PANEL_DIR/server/logRedaction.js"
     die "$(t "Caddyfile невалиден — установка прервана. Проверьте $CADDY_FILE" \
               "Caddyfile is invalid — install aborted. Check $CADDY_FILE")"
   fi

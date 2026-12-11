@@ -455,7 +455,8 @@ console.log('\n[13] Hy2 traffic / enroll / async-apply / logs');
   ok(/function applyAllConfigsAsync\(/.test(serverSrc), 'server: background applyAllConfigsAsync() defined');
   ok(/app\.get\('\/api\/apply-status'/.test(serverSrc), 'server: /api/apply-status route present');
   ok(/servicesReloading:\s*true/.test(serverSrc), 'server: CRUD returns servicesReloading:true (async apply)');
-  ok(/case 'hy2':/.test(serverSrc) && /journalctl -u hysteria-server/.test(serverSrc), 'server: logs API serves hysteria-server');
+  ok(/hy2: 'hysteria-server'/.test(serverSrc) && /readUnitLog\(units\[service\], lines\)/.test(serverSrc),
+    'server: logs API serves hysteria-server through the shared UTC formatter');
   ok(/trafficStats:/.test(hy2Src) && /listen: 127\.0\.0\.1:9999/.test(hy2Src), 'install: config enables the Traffic Stats API');
   ok(/migrate_hy2_traffic_stats\(\)/.test(upSrc), 'update: migrate_hy2_traffic_stats() defined');
   ok(/grep -qE '\^\\s\*trafficStats\\s\*:' "\$cfg" && return 0/.test(upSrc), 'update: trafficStats migration is idempotent');

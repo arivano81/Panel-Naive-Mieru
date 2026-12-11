@@ -30,6 +30,9 @@ ok(script.includes('/var/log/panel-naive-mieru.log') &&
 ok(script.includes('maxsize 10M') && script.includes('rotate 14') &&
    script.includes('compress') && script.includes('copytruncate'),
   'policy bounds size and generations without requiring process restarts');
+ok(script.includes('/root/.pm2/logs/panel-naive-mieru-out.log') &&
+   script.includes('/root/.pm2/logs/panel-naive-mieru-error.log'),
+  'PM2 copies of runtime stdout and stderr rotate as well');
 ok(!script.includes('/var/log/caddy-naive/access.log'),
   'Caddy internal rolling log is not double-rotated');
 ok(install.includes('logrotate') && install.includes('bash "$PANEL_DIR/scripts/install_logrotate.sh"'),

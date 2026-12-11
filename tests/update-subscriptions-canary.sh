@@ -154,6 +154,11 @@ install -m 0600 "$work/original.sqlite" "$db"
 pm2 restart panel-naive-mieru
 login
 capture "$work/before"
+curl -fsS -b "$work/cookies" "$api/api/logs/panel?lines=20" | jq -er '.logs' > "$work/logs-before-panel"
+curl -fsS -b "$work/cookies" "$api/api/logs/xray?lines=20" | jq -er '.logs' > "$work/logs-before-xray"
+grep -qE '\[[0-9]{2}/[A-Za-z]{3}/[0-9]{4}:' "$work/logs-before-panel"
+grep -qE '^[A-Za-z]{3} +[0-9]+ [0-9]{2}:[0-9]{2}:[0-9]{2} ' "$work/logs-before-xray"
+echo 'Baseline used Common Log Format for the panel and local timestamps without offsets for systemd'
 before_token=$(cut -d'|' -f4 "$work/before/identities" | head -n 1)
 curl -fsS -A TelegramBot/1.0 "$api/sub/$before_token" | base64 -d | cmp - "$work/before/fixture-a.uris"
 echo 'Baseline returned the subscription profile to a Telegram link preview'
@@ -195,6 +200,7 @@ capture "$work/after"
 diff -qr "$work/before" "$work/after"
 source "$root/tests/subscription-cache-canary.sh"
 source "$root/tests/subscription-privacy-canary.sh"
+source "$root/tests/journal-canary.sh"
 check_slow_stats responsive
 curl -fsS -b "$work/cookies" "$api/api/status?servicesOnly=1" | jq -e '
   (.serviceCheckedAt | type == "string") and
@@ -408,7 +414,11 @@ NODE
   trap 'mv -f -- "$original" "$caddy"' EXIT
   cat > "$caddy" <<EOF
 #!/bin/bash
-if [[ \${1:-} == validate ]]; then echo 'fixture rejected NaiveProxy port'; exit 1; fi
+if [[ \${1:-} == validate ]]; then
+  echo 'fixture rejected NaiveProxy port'
+  echo 'unknown directive password=fixture-validator-secret' >&2
+  exit 1
+fi
 exec '$original' "\$@"
 EOF
   chmod 0755 "$caddy"
@@ -419,10 +429,12 @@ EOF
     --data '{"port":18444}' -o "$work/port-response.json" -w '%{http_code}' "$api/api/settings/naive-port")
   [[ $status == 409 ]]
   jq -e '.error | contains("fixture rejected NaiveProxy port")' "$work/port-response.json" >/dev/null
+  jq -e '.error | contains("unknown directive password=[REDACTED]") and
+    (contains("fixture-validator-secret") | not)' "$work/port-response.json" >/dev/null
   cmp /etc/caddy-naive/Caddyfile "$work/old-port-Caddyfile"
   jq -S . "$config" | cmp - "$work/old-port-settings"
   unit_identity caddy-naive mita xray | cmp - "$work/old-port-pids"
-  echo 'Rejected NaiveProxy port left the old settings, Caddyfile and all VPN PIDs intact'
+  echo 'Rejected NaiveProxy port preserved useful stderr, masked credentials and kept the old Caddyfile and all VPN PIDs'
 )
 
 source "$root/tests/hy2-live-auth-canary.sh"

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { OPENFLUX_RELEASE } = require('./openfluxAdapter');
+const { commandLogError, readUnitLog } = require('./serviceLogs');
 
 const DEFAULTS = Object.freeze({
   binary: '/usr/local/bin/openflux',
@@ -14,7 +15,7 @@ const DEFAULTS = Object.freeze({
 const PROFILE_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 
 function safeFailure(error) {
-  const raw = String(error && (error.stderr || error.stdout || error.message) || 'operation failed');
+  const raw = commandLogError(error) || 'operation failed';
   return raw.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ').slice(0, 500);
 }
 
@@ -71,10 +72,7 @@ function createOpenFluxService(options = {}) {
       const lines = Math.max(1, Math.min(Number.parseInt(requestedLines, 10) || 100, 500));
       let output = '';
       try {
-        output = String(runFile('journalctl', ['-u', `openflux-exit@${id}.service`, '-n', String(lines),
-          '--no-pager', '--output=short-iso'], {
-          timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-        }));
+        output = readUnitLog(`openflux-exit@${id}.service`, lines, runFile);
       } catch { return '(no logs available)'; }
       return output.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).map(line =>
         /encryption.?key|password|secret|token/i.test(line) ? '[redacted sensitive line]' : line

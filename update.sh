@@ -28,11 +28,12 @@ export PYTHONIOENCODING=utf-8
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
 
-log_info()  { echo -e "${GREEN}[INFO]${NC}  $*"; }
-log_warn()  { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
-log_step()  { echo -e "\n${CYAN}${BOLD}▶ $*${NC}"; }
-log_dry()   { echo -e "${YELLOW}[DRY-RUN]${NC} $*"; }
+log_time()  { date -u +%Y-%m-%dT%H:%M:%SZ; }
+log_info()  { echo -e "$(log_time) ${GREEN}[INFO]${NC}  $*"; }
+log_warn()  { echo -e "$(log_time) ${YELLOW}[WARN]${NC}  $*"; }
+log_error() { echo -e "$(log_time) ${RED}[ERROR]${NC} $*" >&2; }
+log_step()  { echo -e "\n$(log_time) ${CYAN}${BOLD}▶ $*${NC}"; }
+log_dry()   { echo -e "$(log_time) ${YELLOW}[DRY-RUN]${NC} $*"; }
 die()       { log_error "$*"; exit 1; }
 
 # Bug 76: never fail silently. With `set -e`, any un-handled non-zero command
@@ -882,7 +883,9 @@ if (fs.existsSync(TEMPLATE_JS)) {
     '  log {',
     '    output stderr',
     '    format filter {',
-    '      wrap console',
+    '      wrap console {',
+    '        time_format rfc3339_nano',
+    '      }',
     '      fields {',
     '        request>uri delete',
     '        request>headers>Referer delete',
@@ -963,8 +966,14 @@ NODE_EOF
   fi
 
   local caddy_bin; caddy_bin=$(jq -r '.caddyBin // "/usr/local/bin/caddy-naive"' "$PANEL_CONFIG" 2>/dev/null || echo '/usr/local/bin/caddy-naive')
-  if ! [[ -x "$caddy_bin" ]] || ! "$caddy_bin" validate --config "$candidate" --adapter caddyfile; then
+  local validation_output=''
+  if ! [[ -x "$caddy_bin" ]] || ! validation_output=$("$caddy_bin" validate --config "$candidate" --adapter caddyfile 2>&1); then
     log_error "Caddyfile candidate failed validation; keeping the installed configuration"
+    if [[ -n "$validation_output" ]]; then
+      printf '%s\n' "$validation_output" | node -e 'const fs = require("node:fs");
+        process.stdout.write(require(process.argv[1]).redactLogText(fs.readFileSync(0, "utf8")));' \
+        "$PANEL_DIR/server/logRedaction.js"
+    fi
     rm -f "$candidate"
     return 1
   fi

@@ -45,9 +45,18 @@ installConsoleRedaction(fakeConsole);
 fakeConsole.log(`token=${token}`, { privateKey: 'do-not-print' });
 ok(!JSON.stringify(captured).includes(token) && !JSON.stringify(captured).includes('do-not-print'),
   'console wrapper redacts every argument before writing');
+ok(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[INFO\]/.test(captured[0][0]),
+  'panel runtime messages include an explicit UTC timestamp and severity');
+const configError = redactLogText('unknown directive\n  basic_auth alice fixture-naive\n' +
+  '  "privateKey": "fixture-xray", "password": "quote\\"fixture-password"\n' +
+  '  auth: fixture-hy2\n  https://fixture-user:fixture-http@vpn.example/\n' +
+  '  -----BEGIN PRIVATE KEY-----\nfixture-pem\n-----END PRIVATE KEY-----');
+ok(configError.includes('unknown directive') && !configError.includes('fixture-'),
+  'validation diagnostics keep the cause and redact sensitive config fragments');
 
-ok(server.includes('installConsoleRedaction();') &&
-   server.includes('fs.appendFileSync(LOG_PANEL, redactLogText(m))'),
+ok(server.includes('installConsoleRedaction(console, writePanelLog);') &&
+   server.includes('fs.appendFileSync(LOG_PANEL, redactLogText(line)') &&
+   server.includes('stream: { write: writePanelLog }'),
   'runtime console and Morgan access log both use centralized redaction');
 ok(install.includes('exec 3>&1') && install.includes('print_banner >&3') &&
    install.includes('secret_info()'),

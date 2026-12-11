@@ -382,7 +382,9 @@ function render(cfg, naiveUsers) {
   log {
     output stderr
     format filter {
-      wrap console
+      wrap console {
+        time_format rfc3339_nano
+      }
       fields {
         request>uri delete
         request>headers>Referer delete

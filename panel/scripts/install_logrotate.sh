@@ -16,7 +16,7 @@ DEST="$ROOT/etc/logrotate.d/vertaflux"
 mkdir -p "$(dirname "$DEST")"
 TMP="${DEST}.new"
 cat > "$TMP" <<'EOF'
-/var/log/panel-naive-mieru.log /var/log/vertaflux-install.log /var/log/cascade-watchdog.log {
+/var/log/panel-naive-mieru.log /var/log/vertaflux-install.log /var/log/cascade-watchdog.log /root/.pm2/logs/panel-naive-mieru-out.log /root/.pm2/logs/panel-naive-mieru-error.log {
     daily
     maxsize 10M
     rotate 14
@@ -26,7 +26,6 @@ cat > "$TMP" <<'EOF'
     delaycompress
     copytruncate
     su root root
-    create 0640 root root
 }
 EOF
 chmod 0644 "$TMP"

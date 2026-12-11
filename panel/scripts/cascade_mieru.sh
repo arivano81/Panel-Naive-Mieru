@@ -447,14 +447,14 @@ if socks_ok; then
   # mieru tunnel is alive but the full chain is broken → redsocks is wedged
   # (the classic libevent deadlock). Restarting redsocks alone clears it.
   systemctl restart redsocks
-  echo "[$(date '+%F %T')] cascade watchdog: chain DOWN but SOCKS5 up → redsocks deadlock, restarted redsocks" >> "$LOG"
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [WARN] cascade watchdog: chain DOWN but SOCKS5 up → redsocks deadlock, restarted redsocks" >> "$LOG"
 else
   # mieru tunnel itself is down → restart mieru, then redsocks so it re-dials
   # the freshly-restarted SOCKS5 listener.
   systemctl restart mieru
   sleep 2
   systemctl restart redsocks
-  echo "[$(date '+%F %T')] cascade watchdog: chain+SOCKS5 DOWN → restarted mieru + redsocks" >> "$LOG"
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [WARN] cascade watchdog: chain+SOCKS5 DOWN → restarted mieru + redsocks" >> "$LOG"
 fi
 WDEOF
   chmod +x "$WATCHDOG_BIN"

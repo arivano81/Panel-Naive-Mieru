@@ -190,6 +190,7 @@ curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -X POST "$api/api/settings
   jq -e '.ok and .active' >/dev/null
 capture "$work/after"
 diff -qr "$work/before" "$work/after"
+source "$root/tests/subscription-cache-canary.sh"
 check_slow_stats responsive
 curl -fsS -b "$work/cookies" "$api/api/status?servicesOnly=1" | jq -e '
   (.serviceCheckedAt | type == "string") and

@@ -1673,10 +1673,13 @@ function activateHy2LiveAuth() {
   if (url === mode.url && unitIsActive('hysteria-server')) return { ok: true, changed: false };
   const authBlock = `auth:\n  type: http\n  http:\n    url: "${url}"\n`;
   const result = applyHysteriaCandidate(spliceHy2Auth(current, authBlock), () => {
-    try { JSON.parse(requestHy2Stats(access, 'online')); return { ok: true }; }
+    try {
+      JSON.parse(requestHy2Stats(access, 'online', ['--retry', '3', '--retry-delay', '1', '--retry-connrefused']));
+      return { ok: true };
+    }
     catch { return { ok: false, error: 'Could not verify the Hysteria2 stats API after enabling live auth' }; }
   });
-  return { ...result, changed: result.ok };
+  return { ...result, changed: result.ok, error: redactLogText(result.error), rollbackError: redactLogText(result.rollbackError) };
 }
 
 // Rewrite /etc/hysteria/config.yaml's auth block from the DB and restart Hy2.

@@ -118,7 +118,11 @@ NODE
   fi
   echo 'Legacy userpass: adding a second user restarted Hysteria2 and interrupted an active stream'
 
-  api_write --data '{}' "$api/api/settings/hy2/live-auth" | jq -e '.ok and .changed' >/dev/null
+  if ! api_write --no-fail --data '{}' "$api/api/settings/hy2/live-auth" > "$work/hy2-activation.json" ||
+      ! jq -e '.ok and .changed' "$work/hy2-activation.json" >/dev/null; then
+    jq '{error, phase, rolledBack, rollbackError}' "$work/hy2-activation.json" >&2
+    exit 1
+  fi
   live_pid=$(hy_pid)
   [[ $live_pid != "$legacy_pid" && $live_pid -gt 0 ]]
   api_write --data '{}' "$api/api/settings/hy2/live-auth" | jq -e '.ok and (.changed == false)' >/dev/null

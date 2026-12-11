@@ -526,6 +526,12 @@ This is the QUIC connection close code sent by the client. sing-box 1.14.2 also 
 
 For unexpected interruptions, check `journalctl -u hysteria-server --since "10 minutes ago"`. A `timeout: no recent network activity` entry indicates that QUIC packet exchange stopped. The systemd stop and start entries show when the service process changed. If interruptions recur, correlate timestamps from both devices, the client core version, and what happened immediately before the interruption.
 
+### Hysteria2 logs `reqAddr: ":0"`
+
+`reqAddr` is the destination requested by the client inside an established tunnel. `:0` means the request contained an empty host and port zero. Hysteria2 reads this value from the TCP stream request, and the lookup error occurs when it attempts to resolve the empty host. [Hysteria2 TCP request handling](https://github.com/apernet/hysteria/blob/app/v2.12.3/core/server/server.go#L250-L299)
+
+If the error recurs, compare timestamps with the Karing log. Test regular browsing, latency checks, and TUN mode separately to see which action produces the empty address. Include the app and core versions, the active mode, and the timestamp in a report. A subscription URL contains an access token.
+
 ### Top 5 Common Issues
 
 **1. Time sync error (Mieru won't connect)**

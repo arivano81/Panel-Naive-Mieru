@@ -447,7 +447,7 @@ console.log('\n[12] Hy2 config stays readable by the non-root service user');
 console.log('\n[13] Hy2 traffic / enroll / async-apply / logs');
 {
   ok(/function readHy2Traffic\(/.test(serverSrc), 'server: readHy2Traffic() helper defined');
-  ok(/http:\/\/\$\{listen\}\/traffic/.test(serverSrc), 'server: reads the Hy2 Traffic Stats API /traffic');
+  ok(/sample = await collectHy2Sample\(\)/.test(serverSrc), 'server: requests a sample from the Hysteria2 traffic collector');
   ok(/hy2MB:\s+hy2Up \+ hy2Down/.test(serverSrc), 'server: stats endpoint returns per-user hy2MB');
   ok(/function enrollAllHy2\(/.test(serverSrc), 'server: enrollAllHy2() helper defined');
   ok(/if \(protocols\.includes\('hy2'\)\) continue;/.test(serverSrc), 'server: enroll is idempotent (skips users already on hy2)');

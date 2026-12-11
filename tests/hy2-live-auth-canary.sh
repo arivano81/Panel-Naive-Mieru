@@ -193,8 +193,10 @@ NODE
     echo 'Hysteria2 client retained its stream after exceeding its quota' >&2; exit 1
   fi
   systemctl restart hysteria-server
-  [[ $(traffic_a) == "$after_quota" ]] || traffic_a | jq -e '.usedMB >= 5' >/dev/null
-  status=$(hy2_curl 19013 ping -o /dev/null -w '%{http_code}' 2>/dev/null || true)
-  [[ $status == 000 ]]
+  traffic_a | jq -e --argjson before "$after_quota" '.hy2MB >= $before.hy2MB and .usedMB >= 5' >/dev/null
+  start_client live-b 19014
+  jq '.socks5.listen = "127.0.0.1:19015"' "$work/hy2-client-19013.json" > "$work/hy2-client-19015.json"
+  timeout 8 "$hybin" client --config "$work/hy2-client-19015.json" > "$work/hy2-quota-rejected.log" 2>&1 || true
+  grep -F 'authentication error, HTTP status code:' "$work/hy2-quota-rejected.log"
   echo 'Hysteria2 traffic: upload/download counted once, unsampled bytes saved during stop, quota enforced after both restarts'
 )

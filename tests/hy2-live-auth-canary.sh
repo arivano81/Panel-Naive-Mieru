@@ -199,4 +199,6 @@ NODE
   timeout 8 "$hybin" client --config "$work/hy2-client-19015.json" > "$work/hy2-quota-rejected.log" 2>&1 || true
   grep -F 'authentication error, HTTP status code:' "$work/hy2-quota-rejected.log"
   echo 'Hysteria2 traffic: upload/download counted once, unsampled bytes saved during stop, quota enforced after both restarts'
+
+  source "$root/tests/hy2-quic-close-canary.sh"
 )

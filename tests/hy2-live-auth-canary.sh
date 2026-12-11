@@ -37,6 +37,7 @@ ExecStart=$hybin server --config /etc/hysteria/config.yaml
 EOF
   systemctl daemon-reload
   systemctl start hysteria-server
+  bash "$panel/scripts/hy2-traffic-stop.sh"
   jq --argjson port "$hy_port" '.stack.hy2 = true | .hy2Port = $port' "$config" > "$work/hy2-config.json"
   cat "$work/hy2-config.json" > "$config"
   pm2 restart panel-naive-mieru
@@ -167,9 +168,33 @@ NODE
   before=$(traffic_a)
   jq -e '.uploadMB >= 0.25 and .uploadMB < 0.5 and .downloadMB >= 2' <<< "$before" >/dev/null
   [[ $(traffic_a) == "$before" ]]
+  id_a=$(jq -er '.id' "$work/hy2-live-a.json")
+  api_write -X PUT --data '{"quotaMB":5}' "$api/api/users/$id_a" | jq -e '.ok' >/dev/null
+  wait_apply
+  # Pause the panel so the second download can only be saved by ExecStop.
+  pm2 stop panel-naive-mieru
+  hy2_curl 19011 download -o /dev/null
   systemctl restart hysteria-server
+  pm2 restart panel-naive-mieru
+  login
   after=$(traffic_a)
-  jq -e --argjson before "$before" '.hy2MB >= $before.hy2MB' <<< "$after" >/dev/null || {
+  jq -e --argjson before "$before" '.hy2MB >= ($before.hy2MB + 2) and .usedMB < 5' <<< "$after" >/dev/null || {
     echo "Hysteria2 counters discarded on restart: before=$before after=$after" >&2; exit 1;
   }
+  start_client live-a 19013
+  begin_stream quota 19013
+  quota_stream=$stream_pid
+  hy2_curl 19013 download -o /dev/null
+  after_quota=$(traffic_a)
+  jq -e --argjson after "$after" '.hy2MB >= ($after.hy2MB + 2) and .usedMB >= 5' <<< "$after_quota" >/dev/null
+  wait_apply
+  touch "$work/hy2-release-quota"
+  if wait "$quota_stream" || grep -qx after "$work/hy2-stream-quota"; then
+    echo 'Hysteria2 client retained its stream after exceeding its quota' >&2; exit 1
+  fi
+  systemctl restart hysteria-server
+  [[ $(traffic_a) == "$after_quota" ]] || traffic_a | jq -e '.usedMB >= 5' >/dev/null
+  status=$(hy2_curl 19013 ping -o /dev/null -w '%{http_code}' 2>/dev/null || true)
+  [[ $status == 000 ]]
+  echo 'Hysteria2 traffic: upload/download counted once, unsampled bytes saved during stop, quota enforced after both restarts'
 )

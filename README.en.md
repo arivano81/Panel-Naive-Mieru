@@ -6,7 +6,7 @@
 
 # ◈ VertaFlux
 
-**v1.21.1** — Universal control panel for a personal proxy server on Ubuntu or Debian
+**v1.22.0** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux — one control plane, multiple routes](docs/assets/vertaflux-banner.svg)
 
@@ -59,7 +59,7 @@ Read the changelog and make a backup before updating a production server.
 | 5 | Monitoring dashboard: WebSocket live metrics, traffic snapshots, quota alerts |
 | 6 | `update.sh`: `--dry-run`, `--force`, `--panel-only`, `--expose`, `--ssh-only`, `--status`, `--doctor`, `--rollback`, `--repair`, `--help` |
 | 7 | **Cascade / Relay**: `client → Entry → Exit → internet` for Naive, Mieru, and Hysteria2 |
-| 8 | **Optional Hysteria2**: opt-in installation, userpass authentication, systemd, per-user traffic, and cascade |
+| 8 | **Optional Hysteria2**: per-user traffic and quotas, account changes without a service restart in live authorization mode, and cascade |
 | 9 | **One smart Sub-link**: `/sub/:token` selects base64 URIs for Shadowrocket or sing-box JSON for Karing |
 | 10 | **VLESS REALITY and XHTTP**: pinned Xray, per-user UUIDs, client links, statistics, and transactional configuration |
 | 11 | **OpenFlux**: isolated L4/Direct profiles with their own key, TCP port, systemd unit, UFW rule, and client bundle |
@@ -150,7 +150,11 @@ NaiveProxy/Caddy, Mieru, Hysteria2, and Xray use one safe tuning workflow:
 
 Recommendations are editable and stored in a bounded, secret-free history. Applying one protocol
 does not restart unrelated VPN services. Hysteria2 remains opt-in and is installed from Settings;
-existing users receive it only when the administrator enables the protocol for them.
+existing users receive it when the administrator enables the protocol for them.
+
+In the Hysteria2 card, choose **Enable user updates without restarting Hysteria2** to switch existing installations to live authorization. The switch restarts Hysteria2 once. Subsequent user changes apply while other sessions remain connected, and existing client profiles remain valid. Live authorization requires a running panel for new connections.
+
+VertaFlux stores per-user Hysteria2 upload and download totals in SQLite and includes them in the shared quota. It samples when the statistics page is viewed and every minute in the background. During a normal stop, systemd takes a final sample even if the panel is offline. After a crash, data from the most recent successful sample survives. Traffic lost to a restart before the upgrade cannot be recovered.
 
 ### VLESS REALITY and XHTTP
 

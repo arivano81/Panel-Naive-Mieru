@@ -61,7 +61,8 @@ const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
-  hy2ClientId, hy2Username, authenticateHy2 } = require('./hy2Auth');
+  hy2ClientId, authenticateHy2 } = require('./hy2Auth');
+const { accumulateHy2Traffic, collectHy2Sample } = require('./hy2Traffic');
 const { normalizeMieruTuning, recommendMieruTuning } = require('./mieruTuning');
 const { normalizeCaddyTuning, recommendCaddyTuning, renderCaddyTuning } = require('./caddyTuning');
 const { settingsDiff } = require('./tuningHistory');
@@ -353,21 +354,22 @@ function describeDbError(e) {
   return { status: 500, error: 'Could not save user (database error)' };
 }
 
-function upsertUser(u) {
+function upsertUser(u, restoreTraffic = false) {
   if (db) {
     // Bug 149: never persist an empty-string email — UNIQUE treats '' as a real
     // value and collides across email-less users. Always store NULL instead.
     const email = (u.email && String(u.email).trim()) ? String(u.email).trim() : null;
     db.prepare(`
       INSERT INTO users
-        (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes,mieruAllowLoopbackIP,mieruAllowPrivateIP,mieruHashedPassword)
+        (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes,mieruAllowLoopbackIP,mieruAllowPrivateIP,mieruHashedPassword,hy2Traffic)
       VALUES
-        (@id,@email,@username,@passHash,@password,@expiry,@protocols,@quotaMB,@usedMB,@createdAt,@updatedAt,@lastSeen,@sub_token,@bonus_links,@vless_uuid,@vlessUploadBytes,@vlessDownloadBytes,@vlessLastUploadBytes,@vlessLastDownloadBytes,@mieruAllowLoopbackIP,@mieruAllowPrivateIP,@mieruHashedPassword)
+        (@id,@email,@username,@passHash,@password,@expiry,@protocols,@quotaMB,@usedMB,@createdAt,@updatedAt,@lastSeen,@sub_token,@bonus_links,@vless_uuid,@vlessUploadBytes,@vlessDownloadBytes,@vlessLastUploadBytes,@vlessLastDownloadBytes,@mieruAllowLoopbackIP,@mieruAllowPrivateIP,@mieruHashedPassword,@hy2Traffic)
       ON CONFLICT(id) DO UPDATE SET
         email=excluded.email, username=excluded.username,
         passHash=excluded.passHash, password=excluded.password,
         expiry=excluded.expiry, protocols=excluded.protocols,
-        quotaMB=excluded.quotaMB, usedMB=excluded.usedMB,
+        quotaMB=excluded.quotaMB,
+        usedMB=CASE WHEN @restoreTraffic THEN excluded.usedMB ELSE MAX(COALESCE(users.usedMB,0), excluded.usedMB) END,
         updatedAt=excluded.updatedAt, lastSeen=excluded.lastSeen,
         sub_token=COALESCE(excluded.sub_token, users.sub_token),
         bonus_links=excluded.bonus_links,
@@ -378,11 +380,14 @@ function upsertUser(u) {
         vlessLastDownloadBytes=excluded.vlessLastDownloadBytes,
         mieruAllowLoopbackIP=excluded.mieruAllowLoopbackIP,
         mieruAllowPrivateIP=excluded.mieruAllowPrivateIP,
-        mieruHashedPassword=excluded.mieruHashedPassword
+        mieruHashedPassword=excluded.mieruHashedPassword,
+        hy2Traffic=COALESCE(excluded.hy2Traffic, users.hy2Traffic)
     `).run({ vlessUploadBytes: 0, vlessDownloadBytes: 0, vlessLastUploadBytes: 0,
              vlessLastDownloadBytes: 0, mieruAllowLoopbackIP: 0, mieruAllowPrivateIP: 0,
              ...u, email, password: u.password || '', bonus_links: u.bonus_links || null,
              mieruHashedPassword: u.mieruHashedPassword ?? null,
+             hy2Traffic: restoreTraffic ? u.hy2Traffic ?? null : null,
+             restoreTraffic: Number(restoreTraffic),
              sub_token: u.sub_token || crypto.randomBytes(16).toString('hex'),
              vless_uuid: u.vless_uuid || uuidv4() });
   } else {
@@ -2717,6 +2722,7 @@ function buildPortableBackup() {
       vlessDownloadBytes: u.vlessDownloadBytes || 0,
       vlessLastUploadBytes: u.vlessLastUploadBytes || 0,
       vlessLastDownloadBytes: u.vlessLastDownloadBytes || 0,
+      hy2Traffic: u.hy2Traffic || null,
       mieruAllowLoopbackIP: u.mieruAllowLoopbackIP ? 1 : 0,
       mieruAllowPrivateIP: u.mieruAllowPrivateIP ? 1 : 0,
       mieruHashedPassword: u.mieruHashedPassword ?? null
@@ -2811,7 +2817,7 @@ function restorePanelBackup(req, res) {
       backup, domainMode, currentConfig: cfg,
       setConfig: value => { cfg = value; },
       saveConfig: () => { if (!saveConfig()) throw new Error('could not persist restored config'); },
-      upsertUser, applyAllConfigs, transaction,
+      upsertUser: user => upsertUser(user, true), applyAllConfigs, transaction,
     });
     const apply = restored.apply;
 
@@ -3180,7 +3186,7 @@ function validateUserInput({ email, username, password, protocols, quotaMB, quot
  * Bug 7: parse all TEXT JSON columns back to JS types when returning user rows.
  */
 function parseUserRow(u) {
-  const { mieruHashedPassword, ...safe } = u;
+  const { mieruHashedPassword, hy2Traffic, ...safe } = u;
   return {
     ...safe,
     protocols: typeof u.protocols === 'string'
@@ -6183,6 +6189,10 @@ function readUserTraffic() {
     // Share reads between HTTP clients and the snapshot job so slow commands
     // do not pile up or reorder the accumulated Xray counter samples.
     userTrafficInFlight = Promise.all([readMitaTraffic().catch(() => []), readHy2Traffic(), readXrayTraffic()])
+      .then(result => {
+        if (!exclusiveConfigOperation) reconcileAccessPolicies();
+        return result;
+      })
       .finally(() => { userTrafficInFlight = null; });
   }
   return userTrafficInFlight;
@@ -6248,13 +6258,8 @@ function sendUserTraffic(res, live, naiveServerTotalMB, hy2, vless) {
     const naiveDown = n.downloadMB || 0;
     const uploadMB   = mieruUp   + naiveUp   + hy2Up   + vlessUp;
     const downloadMB = mieruDown + naiveDown + hy2Down + vlessDown;
-    // Combined used: prefer live mita "usedMB" when present, plus naive + hy2
-    //   bytes; fall back to the stored cumulative value when no source reports.
-    const liveUsed = (s.usedMB != null ? s.usedMB : 0) + (n.usedMB || 0) +
-      (hy.usedMB || 0) + (xv.usedMB || 0);
-    const usedMB   = (s.usedMB != null || n.usedMB != null || hy.usedMB != null || xv.usedMB != null)
-      ? liveUsed
-      : (u.usedMB || 0);
+    const observed = (s.usedMB || 0) + (n.usedMB || 0) + (hy.usedMB || 0);
+    const usedMB = Math.max(measuredUsageMB(u), observed + (xv.usedMB || 0));
     // Most recent activity across all protocols.
     const seenCandidates = [s.lastSeen, n.lastSeen, u.lastSeen].filter(Boolean);
     const lastSeen = seenCandidates.length
@@ -6310,46 +6315,14 @@ async function readNaiveTotalMB() {
   return bytes / 1048576;
 }
 
-// Read per-user Hysteria2 traffic from the Traffic Stats API (loopback).
-// Returns a map { username: { uploadMB, downloadMB, usedMB } }. The stats API
-// reports cumulative tx/rx bytes since the server started (tx = client upload,
-// rx = client download). Works identically whether Hy2 is direct OR cascaded —
-// it accounts what actually passed through the Hy2 server. Best-effort: returns
-// {} if Hy2 isn't installed / stats not enabled / API unreachable, so it can
-// NEVER zero the Naive/Mieru figures (same isolation contract as those).
 async function readHy2Traffic() {
-  const out = Object.create(null);
+  let sample;
   try {
-    if (!hy2Installed()) return out;
-    let listen = '127.0.0.1:9999', secret = '';
-    try {
-      const cfgTxt = fs.readFileSync(HY2_CONFIG, 'utf8');
-      // trafficStats:\n  listen: <host:port>\n  secret: "<secret>"
-      const block = cfgTxt.split(/^trafficStats:\s*$/m)[1] || '';
-      const lm = block.match(/^\s*listen:\s*(\S+)/m);
-      const sm = block.match(/^\s*secret:\s*"?([^"\n]+)"?/m);
-      if (lm) listen = lm[1].trim();
-      if (sm) secret = sm[1].trim();
-    } catch { return out; }
-    if (!listen) return out;
-    const response = await fetch(`http://${listen}/traffic`, {
-      headers: secret ? { Authorization: secret } : undefined,
-      signal: AbortSignal.timeout(5000), redirect: 'error',
-    });
-    if (!response.ok) return out;
-    const obj = await response.json();
-    if (!obj || typeof obj !== 'object') return out;
-    for (const [clientId, v] of Object.entries(obj)) {
-      const user = hy2Username(clientId);
-      const tx = (v && Number(v.tx)) || 0;   // client upload
-      const rx = (v && Number(v.rx)) || 0;   // client download
-      const totals = out[user] ||= { uploadMB: 0, downloadMB: 0, usedMB: 0 };
-      totals.uploadMB += tx / 1048576;
-      totals.downloadMB += rx / 1048576;
-      totals.usedMB += (tx + rx) / 1048576;
-    }
-  } catch { return out; }
-  return out;
+    if (db && hy2Installed() && !exclusiveConfigOperation) sample = await collectHy2Sample();
+  } catch { /* Reuse the last committed sample while Hysteria2 is unavailable. */ }
+  if (!db) return {};
+  try { return accumulateHy2Traffic(db, exclusiveConfigOperation ? null : sample); }
+  catch { return {}; }
 }
 
 // Bug 78: parse the `mita get users` table.
@@ -6739,12 +6712,12 @@ wss.on('connection', ws => {
 // Keeping the row lets an administrator extend/increase the limit and restore
 // every protocol, password, UUID, subscription URL, and traffic history.
 let _suspendedAccessIds = new Set();
-cron.schedule('*/5 * * * *', () => {
+function reconcileAccessPolicies(retryHy2 = false) {
   const allUsers = getAllUsers();
   const next = new Set(allUsers.filter(user => !userAccessActive(user)).map(user => user.id));
   const changed = next.size !== _suspendedAccessIds.size ||
     [...next].some(id => !_suspendedAccessIds.has(id));
-  if (!changed && (_lastApplyResult.hy2Ok || !installedHy2AuthMode().url)) return;
+  if (!changed && (!retryHy2 || _lastApplyResult.hy2Ok || !installedHy2AuthMode().url)) return;
   for (const user of allUsers) {
     if (next.has(user.id) && !_suspendedAccessIds.has(user.id))
       console.log(`[CRON] Suspending user (${userAccessState(user).reason}):`, user.username);
@@ -6753,7 +6726,8 @@ cron.schedule('*/5 * * * *', () => {
   }
   _suspendedAccessIds = next;
   applyAllConfigsAsync();
-});
+}
+cron.schedule('*/5 * * * *', () => reconcileAccessPolicies(true));
 
 // ── Traffic snapshot cron — every 60 s ───────────────────────────────────────
 cron.schedule('* * * * *', async () => {

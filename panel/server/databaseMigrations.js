@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 
-const LATEST_DB_SCHEMA = 10;
+const LATEST_DB_SCHEMA = 11;
 
 function ensureAdminAuditTable(db) {
   db.exec(`
@@ -157,6 +157,11 @@ const MIGRATIONS = [
     name: 'independent Mieru credential',
     up(db) { addColumn(db, 'users', 'mieruHashedPassword TEXT'); },
   },
+  {
+    version: 11,
+    name: 'durable Hysteria2 traffic counters',
+    up(db) { addColumn(db, 'users', 'hy2Traffic TEXT'); },
+  },
 ];
 
 function runDatabaseMigrations(db, {
@@ -192,6 +197,7 @@ function runDatabaseMigrations(db, {
     addColumn(db, 'users', 'vlessDownloadBytes INTEGER DEFAULT 0');
     addColumn(db, 'users', 'vlessLastUploadBytes INTEGER DEFAULT 0');
     addColumn(db, 'users', 'vlessLastDownloadBytes INTEGER DEFAULT 0');
+    addColumn(db, 'users', 'hy2Traffic TEXT');
     addColumn(db, 'users', 'mieruAllowLoopbackIP INTEGER NOT NULL DEFAULT 0');
     addColumn(db, 'users', 'mieruAllowPrivateIP INTEGER NOT NULL DEFAULT 0');
     ensureAdminAuditTable(db);

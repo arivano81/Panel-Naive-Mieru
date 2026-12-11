@@ -1722,6 +1722,9 @@ update_panel() {
 
   pm2 restart panel-naive-mieru --update-env 2>/dev/null \
     || pm2 start "$PANEL_DIR/server/index.js" --name panel-naive-mieru --time
+  if [[ -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
+    bash "$PANEL_DIR/scripts/hy2-traffic-stop.sh" || log_warn "Hy2: could not install the traffic checkpoint hook"
+  fi
 
   # Bug 99: verify the new code actually landed by checking the version-agnostic
   # sentinel — the password generator endpoint added in this release. (The old

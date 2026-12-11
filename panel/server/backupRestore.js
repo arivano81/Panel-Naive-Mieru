@@ -49,6 +49,7 @@ function normalizeBackupUser(user, now = new Date().toISOString()) {
     vlessDownloadBytes: user.vlessDownloadBytes || 0,
     vlessLastUploadBytes: user.vlessLastUploadBytes || 0,
     vlessLastDownloadBytes: user.vlessLastDownloadBytes || 0,
+    hy2Traffic: typeof user.hy2Traffic === 'string' ? user.hy2Traffic : null,
     mieruAllowLoopbackIP: user.mieruAllowLoopbackIP ? 1 : 0,
     mieruAllowPrivateIP: user.mieruAllowPrivateIP ? 1 : 0,
     mieruHashedPassword: user.mieruHashedPassword ?? null,

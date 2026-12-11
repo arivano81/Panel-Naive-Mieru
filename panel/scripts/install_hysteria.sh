@@ -566,6 +566,9 @@ WantedBy=multi-user.target
 HYSVCEOF
 
 bash "$TLS_ACCESS_SOURCE" --install || exit 1
+if [[ -f ${TLS_ACCESS_SOURCE%/*}/hy2-traffic-stop.sh ]]; then
+  bash "${TLS_ACCESS_SOURCE%/*}/hy2-traffic-stop.sh" || log '⚠ Не удалось установить сохранение трафика при остановке Hysteria2'
+fi
 systemctl daemon-reload
 systemctl enable hysteria-server >/dev/null 2>&1 || true
 

@@ -1006,7 +1006,8 @@ write_mita_state() {
     const end   = parseInt(E.MITA_PORT_END, 10);
     const portBindings = [];
     for (let p = start; p <= end; p++) portBindings.push({ port: p, protocol: "TCP" });
-    const cfg = { portBindings, users: [], loggingLevel: "INFO", mtu: 1400 };
+    const cfg = { portBindings, users: [], loggingLevel: "INFO", mtu: 1400,
+      dns: { dualStack: "PREFER_IPv4" } };
     fs.writeFileSync(E.MITA_OUT, JSON.stringify(cfg, null, 2), { encoding: "utf8" });
   ' || die "$(t 'Не удалось записать mita state' 'Failed to write mita state')"
   chmod 600 "$MITA_STATE_FILE"
@@ -1751,29 +1752,8 @@ tune_network() {
   fi
 }
 
-# ── Bug 103: IPv4 preference on VPS without working IPv6 ──────────────────────
-# Symptom: mieru/mita pile up NetworkUnreachableErrors because traffic to sites
-# with AAAA records is routed over IPv6, but the VPS has no IPv6 route (only a
-# link-local fe80::/64). Sites like google/youtube then never load through the
-# tunnel. Most cheap VPS have no IPv6 — detect it and force IPv4 preference.
-#
-# Returns 0 if a working (non-link-local) global IPv6 route exists, 1 otherwise.
-has_working_ipv6() {
-  # A default route or any non-link-local global route counts as "working".
-  local routes
-  routes=$(ip -6 route show default 2>/dev/null; ip -6 route show 2>/dev/null \
-            | grep -vE '^(fe80|ff00|::1|unreachable)' | grep -E '::/|/[0-9]')
-  [[ -n "$(echo "$routes" | grep -E 'default|::/0|/[0-9]')" ]]
-}
-
-ensure_ipv4_preference() {
-  log_step "$(t 'Проверка IPv6-маршрута' 'Checking IPv6 connectivity')"
-  if has_working_ipv6; then
-    log_info "$(t 'IPv6-маршрут найден — оставляем как есть' 'Working IPv6 route present — leaving as-is')"
-    return 0
-  fi
-  log_warn "$(t 'IPv6-маршрут наружу отсутствует. Система не изменена; helper предложит IPv4-стратегию отдельно' \
-               'No outbound IPv6 route. The system was not changed; the helper will offer an IPv4 strategy separately')"
+has_ipv6_default_route() {
+  [[ -n "$(ip -6 route show type unicast default 2>/dev/null)" ]]
 }
 
 # ── Bug 103: outbound connectivity smoke test (IPv4 + optional IPv6) ──────────
@@ -1784,16 +1764,15 @@ smoke_test_outbound() {
   else
     log_warn "$(t 'IPv4 выход наружу не прошёл (проверьте firewall/DNS)' 'IPv4 outbound check failed (check firewall/DNS)')"
   fi
-  # Only test IPv6 if the host actually claims a working route; otherwise it is
-  # expected to fail and we already disabled it above.
-  if has_working_ipv6; then
+  if has_ipv6_default_route; then
     if curl -6 -fsS --max-time 8 -o /dev/null https://www.google.com 2>/dev/null; then
       log_info "$(t 'IPv6 выход наружу работает ✓' 'IPv6 outbound OK ✓')"
     else
-      log_warn "$(t 'IPv6 заявлен, но выход не прошёл — включаю предпочтение IPv4' \
-                   'IPv6 advertised but unreachable — enforcing IPv4 preference')"
-      ensure_ipv4_preference
+      log_warn "$(t 'Маршрут IPv6 по умолчанию есть, но проверка связи не прошла' \
+                   'IPv6 default route exists, but the outbound probe failed')"
     fi
+  else
+    log_warn "$(t 'Нет маршрута IPv6 по умолчанию для выхода в интернет' 'No IPv6 default route for Internet egress')"
   fi
 }
 
@@ -1841,7 +1820,6 @@ main() {
   write_version
   write_component_registry
   tune_network      # read-only preview; administrator applies later in the panel
-  ensure_ipv4_preference   # read-only IPv6 route assessment
   if ! $PRESERVE_MIERU; then maybe_ufw; fi
   start_services
   smoke_test

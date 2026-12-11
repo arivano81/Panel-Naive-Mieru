@@ -158,11 +158,19 @@ check_slow_stats blocked
 check_caddy_reload
 
 cd "$root"
+system_ipv6_policy() {
+  sysctl -n net.ipv6.conf.all.disable_ipv6 net.ipv6.conf.default.disable_ipv6 net.ipv6.conf.lo.disable_ipv6
+  if [[ -f /etc/gai.conf ]]; then sha256sum /etc/gai.conf; fi
+  if [[ -f /etc/sysctl.d/99-vertaflux-disable-ipv6.conf ]]; then sha256sum /etc/sysctl.d/99-vertaflux-disable-ipv6.conf; fi
+}
+system_ipv6_policy > "$work/before-ipv6-policy"
 # Force the updater's local-source fallback so the installed files come from this SHA.
 env -u PANEL_GITHUB_TOKEN -u GITHUB_TOKEN -u GH_TOKEN \
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$work/no-remote.insteadOf" \
   GIT_CONFIG_VALUE_0=https://github.com/arivano81/Panel-Naive-Mieru.git \
   bash update.sh -y
+system_ipv6_policy | cmp - "$work/before-ipv6-policy"
+echo 'Full update preserved system IPv6 and address-selection settings'
 
 cmp "$panel/server/xrayConfig.js" "$root/panel/server/xrayConfig.js"
 [[ $(node -p "require('$panel/node_modules/ws/package.json').version") == 8.23.0 ]]
@@ -196,6 +204,8 @@ api_write() {
 rebuild() { api_write -X POST "$api/api/services/rebuild-all"; }
 unit_identity() { systemctl show "$@" -p MainPID -p ExecMainStartTimestampMonotonic; }
 
+rebuild | jq -e '.servicesReloaded' >/dev/null
+# Bring the managed Mita configuration to the current schema before the no-op check.
 rebuild | jq -e '.servicesReloaded' >/dev/null
 unit_identity caddy-naive mita xray > "$work/pids.before-noop"
 rebuild | jq -e '.servicesReloaded and ([.skipped.caddy,.skipped.mieru,.skipped.xray] | all(. == "unchanged"))' >/dev/null

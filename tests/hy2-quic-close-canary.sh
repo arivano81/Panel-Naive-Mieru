@@ -85,4 +85,5 @@
   echo 'QUIC service restart: systemd replaced the PID, the old stream ended and a fresh client recovered'
 
   source "$root/tests/hy2-karing-canary.sh"
+  source "$root/tests/vpn-ip-family-canary.sh"
 )

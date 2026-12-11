@@ -1035,6 +1035,7 @@ function buildMitaStateContent() {
       allowPrivateIP: !!u.mieruAllowPrivateIP
     })),
     loggingLevel: 'INFO',
+    dns: { dualStack: 'PREFER_IPv4' }, // Mita dials one selected address for each hostname.
     mtu: cfg.mtu || 1400
   };
 

@@ -243,49 +243,8 @@ load_config() {
   PANEL_STUB_PAGE=$(jq -r '.panelStubPage // "/var/www/panel-stub/index.html"' "$PANEL_CONFIG")
 }
 
-# ── Bug 103: IPv4 preference when no working IPv6 route (update.sh) ───────────
-# mieru/mita pile up NetworkUnreachableErrors when AAAA traffic is routed over a
-# non-existent IPv6 path. Detect a missing outbound IPv6 route and force IPv4.
-has_working_ipv6() {
-  local routes
-  routes=$(ip -6 route show default 2>/dev/null; ip -6 route show 2>/dev/null \
-            | grep -vE '^(fe80|ff00|::1|unreachable)' | grep -E '::/|/[0-9]')
-  [[ -n "$(echo "$routes" | grep -E 'default|::/0|/[0-9]')" ]]
-}
-
-ensure_ipv4_preference() {
-  log_step "Checking IPv6 connectivity"
-  if has_working_ipv6; then
-    log_info "Working IPv6 route present — leaving as-is"
-    return 0
-  fi
-  log_warn "No outbound IPv6 route — enabling IPv4 preference (prevents mieru/mita NetworkUnreachableErrors on AAAA sites)"
-
-  if ! grep -qE '^\s*precedence\s+::ffff:0:0/96\s+100' /etc/gai.conf 2>/dev/null; then
-    {
-      echo ''
-      echo '# Added by Panel Naive+Mieru (Bug 103): prefer IPv4 — no working IPv6 route.'
-      echo 'precedence ::ffff:0:0/96  100'
-    } >> /etc/gai.conf 2>/dev/null \
-      && log_info "/etc/gai.conf: IPv4 preference set ✓" \
-      || log_warn "Could not write /etc/gai.conf"
-  fi
-
-  local sc=/etc/sysctl.d/99-vertaflux-disable-ipv6.conf
-  cat > "$sc" <<'SYSCTL'
-# Added by Panel Naive+Mieru (Bug 103): no working outbound IPv6 route → disable
-# IPv6 so mieru/mita stop routing AAAA traffic into a black hole. Remove this
-# file and run `sysctl --system` to re-enable IPv6.
-net.ipv6.conf.all.disable_ipv6 = 1
-net.ipv6.conf.default.disable_ipv6 = 1
-net.ipv6.conf.lo.disable_ipv6 = 0
-SYSCTL
-  sysctl -p "$sc" >/dev/null 2>&1 \
-    && log_info "IPv6 disabled (sysctl, survives reboot) ✓" \
-    || log_warn "Could not apply IPv6 sysctl"
-
-  # Restart mita so it re-resolves over IPv4 and drops the error backlog.
-  systemctl restart mita 2>/dev/null || true
+has_ipv6_default_route() {
+  [[ -n "$(ip -6 route show type unicast default 2>/dev/null)" ]]
 }
 
 # Bug A (v1.3.1) / Bug 104 (v1.4.2): the panel UI shows cfg.version read from
@@ -1021,7 +980,8 @@ rebuild_mita_state_direct() {
       if (cfg.udpEnabled) portBindings.push({ port: p, protocol: 'UDP' });
     }
 
-    const state = { portBindings, users, loggingLevel: 'INFO', mtu: cfg.mtu || 1400 };
+    const state = { portBindings, users, loggingLevel: 'INFO', mtu: cfg.mtu || 1400,
+      dns: { dualStack: 'PREFER_IPv4' } };
     const pat = cfg.trafficPattern || 'NOOP';
     if (pat !== 'NOOP') {
       // BUG-156: emit the proto-correct trafficPattern. `seed` is an INT32 (NOT
@@ -1814,13 +1774,17 @@ smoke_test() {
   else
     echo -e "  ${YELLOW}⚠${NC}  IPv4 outbound check failed (firewall/DNS?)"
   fi
-  if has_working_ipv6; then
+  if has_ipv6_default_route; then
     if curl -6 -fsS --max-time 8 -o /dev/null https://www.google.com 2>/dev/null; then
       echo -e "  ${GREEN}✓${NC} IPv6 outbound OK"; (( ++pass ))
     else
-      echo -e "  ${YELLOW}⚠${NC}  IPv6 advertised but unreachable — enforcing IPv4 preference"
-      ensure_ipv4_preference
+      echo -e "  ${YELLOW}⚠${NC}  IPv6 default route exists, but the outbound probe failed"
     fi
+  else
+    echo -e "  ${YELLOW}⚠${NC}  No IPv6 default route for Internet egress"
+  fi
+  if [[ -f /etc/sysctl.d/99-vertaflux-disable-ipv6.conf ]]; then
+    echo -e "  ${YELLOW}⚠${NC}  Review the legacy /etc/sysctl.d/99-vertaflux-disable-ipv6.conf before enabling IPv6"
   fi
 
   echo ""
@@ -2516,9 +2480,6 @@ FAKEHTML
 
   pm2 restart panel-naive-mieru 2>/dev/null || true
 
-  # Bug 103: repair must also fix a missing-IPv6 black hole.
-  ensure_ipv4_preference
-
   smoke_test || log_warn "Some smoke tests failed — check above"
   log_info "Repair complete ✓"
 }
@@ -2710,10 +2671,6 @@ do_update() {
     rm -rf "$LEGACY_NAIVE_CONFIG_DIR"
     log_info "Legacy /etc/naive directory removed ✓"
   fi
-
-  # Bug 103: on existing installs without a working IPv6 route, force IPv4 so
-  # mieru/mita stop black-holing AAAA traffic (google/youtube via the tunnel).
-  ensure_ipv4_preference
 
   smoke_test && log_info "Update completed successfully ✓" || \
     log_warn "Update completed with warnings — check services"

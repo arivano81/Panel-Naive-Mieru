@@ -52,8 +52,9 @@ NODE
     echo 'Subscription token leaked into a log' >&2
     exit 1
   fi
-  jq -es 'any(.status == 404) and any(.status == 200) and
-    all(.request; (has("uri") or (.headers | has("Referer"))) | not)' "$access" >/dev/null
+  jq -es 'any(.[]; .status == 404) and any(.[]; .status == 200) and
+    all(.[].request; (has("uri") or (.headers | has("Referer"))) | not)' "$access" >/dev/null
+  echo 'Caddy served the existing HTTPS links and wrote access entries without the subscription token'
   curl -fsS -b "$work/cookies" "$api/api/users" | jq -e 'all(.[]; has("sub_token") | not)' >/dev/null
   rotate_url="$api/api/users/$rotate_id/sub-link/rotate"
   [[ $(curl -sS -X POST -o /dev/null -w '%{http_code}' "$rotate_url") == 401 ]]

@@ -72,6 +72,16 @@
   unit_identity "${units[@]}" > "$work/components-before-units"
   sha256sum "${binaries[@]}" > "$work/components-before-sha"
   identities "$db" > "$work/components-expected-identities"
+  # Earlier scenarios add and delete users. Compare links for the users present
+  # immediately before this update, including the surviving original fixture.
+  links() {
+    while IFS='|' read -r id name uuid token; do
+      curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" |
+        jq -er '.link'
+    done < "$work/components-expected-identities"
+  }
+  login
+  links > "$work/components-before-links"
   bash "$root/update.sh" --panel-only -y > "$work/components-panel-update.log" ||
     { cat "$work/components-panel-update.log" >&2; exit 1; }
   grep -Fq 'proxy processes, executables and configs unchanged' "$work/components-panel-update.log"
@@ -85,9 +95,7 @@
     (.hysteria2.version | test("^v?2\\.12\\.3$")) and
     (.openflux.installed == false and .openflux.version == "")' /etc/vertaflux/components.json >/dev/null
   login
-  while IFS='|' read -r id name uuid token; do
-    curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" |
-      jq -er '.link' | cmp - "$work/after/$name.link"
-  done < "$work/after/identities"
+  links | cmp - "$work/components-before-links"
+  grep -Fxq "$(cat "$work/after/fixture-a.link")" "$work/components-before-links"
   echo 'Panel-only update recorded actual binary versions and preserved VPN PIDs, hashes, UUIDs and subscription URLs'
 )

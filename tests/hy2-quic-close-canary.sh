@@ -10,12 +10,14 @@
   tar -xzf "$work/sing-box.tar.gz" -C "$work" "$sing_release/sing-box"
   sing="$work/$sing_release/sing-box"
   sing_pid=
+  children=()
   firewall_rule=(-o lo -p udp -d 127.0.0.1 --dport "$hy_port" -j DROP)
   blocked=false
   cleanup_close_test() {
-    local status=$?
+    local status=$? pid
     if $blocked; then iptables -D OUTPUT "${firewall_rule[@]}"; fi
     if [[ -n $sing_pid ]]; then kill "$sing_pid" 2>/dev/null || true; fi
+    for pid in "${children[@]}"; do kill "$pid" 2>/dev/null || true; done
     if ((status)); then journalctl -u hysteria-server -n 25 --no-pager -o cat >&2; fi
   }
   trap cleanup_close_test EXIT
@@ -56,7 +58,7 @@
   wait "$sing_pid"
   sing_pid=
   if wait "$sing_stream"; then echo 'Open stream survived a client shutdown' >&2; exit 1; fi
-  wait_hy2_log "$before_close" 'client disconnected.*Application error 0x0 \(remote\)' 20
+  wait_hy2_log "$before_close" 'client disconnected.*"id":[[:space:]]*"live-b~.*Application error 0x0 \(remote\)' 20
   [[ $(hy_pid) == "$stable_pid" && $(hy2_curl 19014 ping) == pong ]]
   echo 'QUIC close: sing-box shutdown sent remote 0x0 and the healthy peer kept working'
 
@@ -65,7 +67,7 @@
   before_loss=$(cursor)
   iptables -I OUTPUT "${firewall_rule[@]}"
   blocked=true
-  wait_hy2_log "$before_loss" 'client disconnected.*timeout: no recent network activity' 95
+  wait_hy2_log "$before_loss" 'client disconnected.*"id":[[:space:]]*"live-b~.*timeout: no recent network activity' 95
   if wait "$dropped_stream"; then echo 'Open stream survived the UDP outage' >&2; exit 1; fi
   iptables -D OUTPUT "${firewall_rule[@]}"
   blocked=false

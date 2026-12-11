@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { redactLogText, redactLogArgument, installConsoleRedaction } =
   require('../panel/server/logRedaction');
+const { commandLogError, readUnitLog, formatCaddyAccessLog } = require('../panel/server/serviceLogs');
 
 const root = path.resolve(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'panel/server/index.js'), 'utf8');
@@ -53,6 +54,17 @@ const configError = redactLogText('unknown directive\n  basic_auth alice fixture
   '  -----BEGIN PRIVATE KEY-----\nfixture-pem\n-----END PRIVATE KEY-----');
 ok(configError.includes('unknown directive') && !configError.includes('fixture-'),
   'validation diagnostics keep the cause and redact sensitive config fragments');
+const reason = commandLogError({ stdout: Buffer.from('invalid config'), stderr: 'unknown field password=fixture' });
+ok(reason === 'invalid config\nunknown field password=[REDACTED]', 'stdout and stderr both survive redaction');
+const journal = readUnitLog('xray', 4, (command, args, options) => {
+  ok(command === 'journalctl' && args.includes('--utc') && args.includes('--output=short-iso-precise') &&
+    options.stdio[2] === 'pipe', 'journal reader captures diagnostics and explicitly requests UTC');
+  return '2026-07-01T08:00:00.123456+0000 host xray[1]: 2026-07-01T10:00:00+02:00 [WARN] auth=fixture\n';
+});
+ok(journal === '2026-07-01T08:00:00.123456Z host xray[1]: 2026-07-01T10:00:00+02:00 [WARN] auth=[REDACTED]',
+  'journal display retains the original service timestamp and severity');
+ok(formatCaddyAccessLog('{"ts":1782892800.125,"request":{"method":"GET","uri":"/sub/fixture"},"status":200,"duration":0.1}') ===
+  '2026-07-01T08:00:00.125Z [HTTP] GET 200 0.1s', 'Caddy fallback formats the timestamp and omits the request URI');
 
 ok(server.includes('installConsoleRedaction(console, writePanelLog);') &&
    server.includes('fs.appendFileSync(LOG_PANEL, redactLogText(line)') &&

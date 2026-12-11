@@ -163,7 +163,7 @@ function validateXrayConfigFile(binary, file) {
   } catch (error) {
     const stderr = error.stderr?.toString().trim();
     const stdout = error.stdout?.toString().trim();
-    const lines = [stdout, stderr].filter(Boolean).join('\n').split(/\r?\n/).filter(Boolean);
+    const lines = redactLogText([stdout, stderr].filter(Boolean).join('\n')).split(/\r?\n/).filter(Boolean);
     const reason = (lines.find(line => /^Failed to start:/i.test(line)) ||
       lines.slice(-3).join(' ') || error.message).slice(0, 1000);
     const status = Number.isInteger(error.status) ? `exit ${error.status}` : (error.code || 'error');

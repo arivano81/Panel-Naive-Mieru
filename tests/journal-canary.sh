@@ -39,7 +39,7 @@ NODE
   grep -Fq '/root/.pm2/logs/panel-naive-mieru-out.log' "$policy"
   grep -Fq '/root/.pm2/logs/panel-naive-mieru-error.log' "$policy"
   log="$work/rotation.log"
-  sed "1c\$log {" "$policy" > "$work/rotation.conf"
+  { printf '%s {\n' "$log"; tail -n +2 "$policy"; } > "$work/rotation.conf"
   truncate -s 11M "$log"
   chmod 0640 "$log"
   printf 'fixture-rotation\n' >> "$log"

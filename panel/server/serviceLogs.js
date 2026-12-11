@@ -11,7 +11,9 @@ function commandLogError(error) {
 
 function readUnitLog(unit, lines, runFile = execFileSync) {
   const output = runFile('journalctl', ['-u', unit, '-n', String(lines), '--no-pager',
-    '--utc', '--output=short-iso-precise'], { timeout: 6000, encoding: 'utf8' });
+    '--utc', '--output=short-iso-precise'], {
+    timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
   return redactLogText(output).replace(/^(\d{4}-\d{2}-\d{2}T[\d:.]+)\+00:?00(?=\s)/gm, '$1Z').trimEnd();
 }
 

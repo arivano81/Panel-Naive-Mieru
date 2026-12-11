@@ -82,7 +82,7 @@ ok(identity && identity(managed) === identity(bonusCopy),
   'de-duplication identity ignores tag and normalizes VLESS case');
 ok(identity && identity(managed) !== identity({ ...bonusCopy, uuid: 'bb' }),
   'different VLESS UUID remains a distinct bonus node');
-ok(source.includes("case 'vless':") && html.includes('id="log-btn-vless"') &&
+ok(source.includes("vless: 'xray'") && html.includes('id="log-btn-vless"') &&
    /\[[^\]]*'vless'[^\]]*\]\.forEach\(s =>/.test(app),
   'Xray journal is available from the Logs page');
 

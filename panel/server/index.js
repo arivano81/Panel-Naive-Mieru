@@ -833,7 +833,7 @@ function applyCaddyConfig() {
   if (isActive() === 'active') {
     try {
       // Graceful in-place reload — no listener teardown, no cert re-provision.
-      execSync('systemctl reload caddy-naive', { timeout: 20000 });
+      execSync('systemctl reload caddy-naive', { timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
       reloaded = true;
     } catch (e) {
       lastCaddyError = 'Caddy reload failed: ' + collectCaddyError(e);
@@ -846,7 +846,7 @@ function applyCaddyConfig() {
       // Clear any prior failure storm so the restart isn't blocked by
       // "Start request repeated too quickly".
       try { execSync('systemctl reset-failed caddy-naive 2>/dev/null || true', { timeout: 5000 }); } catch {}
-      execSync('systemctl restart caddy-naive', { timeout: 20000 });
+      execSync('systemctl restart caddy-naive', { timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       lastCaddyError = collectCaddyError(e);
       return { ok: false, error: lastCaddyError };
@@ -1149,7 +1149,7 @@ function activateMitaConfig(file) {
     try { verb = mitaWriteVerb(execFileSync('mita', ['version'], { encoding: 'utf8', timeout: 5000 })); }
     catch (error) { if (cfg.mieruAdoptionPending) throw error; }
     const write = () => execFileSync('mita', [verb, 'config', file], {
-      timeout: 15000, stdio: ['ignore', 'ignore', 'pipe'],
+      timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'],
     });
     const verifyStored = desired => {
       if (!cfg.mieruAdoptionPending) return;
@@ -1761,7 +1761,7 @@ function probeXrayEgress() {
 function reloadHysteria() {
   try { execSync('systemctl reset-failed hysteria-server 2>/dev/null || true', { timeout: 5000 }); } catch {}
   try {
-    execSync('systemctl restart hysteria-server', { timeout: 20000 });
+    execSync('systemctl restart hysteria-server', { timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) {
     return { ok: false, active: false, error: unitLogError(e, 'hysteria-server') };
   }
@@ -1938,11 +1938,11 @@ function unitIsActive(unit) {
 
 function applyXrayService() {
   try {
-    execFileSync('systemctl', ['restart', 'xray'], { timeout: 20000 });
+    execFileSync('systemctl', ['restart', 'xray'], { timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
     // A process that crashes immediately can briefly be reported as active
     // before systemd enters its restart loop. Require an exact, stable state.
     execFileSync('sleep', ['1'], { timeout: 2000 });
-    const state = execFileSync('systemctl', ['is-active', 'xray'], { timeout: 5000 })
+    const state = execFileSync('systemctl', ['is-active', 'xray'], { timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] })
       .toString().trim();
     if (state !== 'active') throw new Error(`xray.service is ${state || 'not active'}`);
     return { ok: true };
@@ -6518,7 +6518,8 @@ app.get('/api/logs/:service', requireAuth, (req, res) => {
     hy2: 'hysteria-server', hysteria: 'hysteria-server', vless: 'xray', xray: 'xray' };
   if (service !== 'panel' && !Object.hasOwn(units, service))
     return res.status(400).json({ error: 'Unknown service' });
-  const tail = file => execFileSync('tail', ['-n', String(lines), file], { timeout: 6000, encoding: 'utf8' });
+  const capture = { timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+  const tail = file => execFileSync('tail', ['-n', String(lines), file], capture);
   if (service === 'panel') {
     try { return res.json({ logs: redactLogText(tail(LOG_PANEL)) }); }
     catch (error) {
@@ -6531,7 +6532,7 @@ app.get('/api/logs/:service', requireAuth, (req, res) => {
     try {
       if (units[service] === 'caddy-naive') return res.json({ logs: formatCaddyAccessLog(tail(LOG_CADDY)) });
       if (service === 'mieru') {
-        const output = execFileSync('mita', ['describe', 'log'], { timeout: 6000, encoding: 'utf8' });
+        const output = execFileSync('mita', ['describe', 'log'], capture);
         return res.json({ logs: redactLogText(output).trimEnd().split('\n').slice(-lines).join('\n') });
       }
     } catch {}

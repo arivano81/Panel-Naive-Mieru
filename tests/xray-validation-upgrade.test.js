@@ -51,9 +51,10 @@ try {
   }));
   for (const user of users) insert.run(user);
   const rows = () => db.prepare('SELECT * FROM users ORDER BY id').all();
-  const context = vm.createContext({ cfg, getAllUsers: rows, fs, XRAY_CONFIG: targetPath, buildXrayRealityConfig });
+  const context = vm.createContext({ cfg, getAllUsers: rows, fs, XRAY_CONFIG: targetPath, buildXrayRealityConfig,
+    ...require('../panel/server/userAccess') });
   vm.runInContext(['subBaseUrl', 'getVlessUsers', 'parseUserRow', 'normalizeBonusLinks',
-    'userAccessState', 'userAccessActive', 'measuredUsageMB', 'getVlessRealitySettings',
+    'getVlessRealitySettings',
     'buildManagedXrayConfig'].map(code).join('\n'), context);
   const url = user => `${context.subBaseUrl()}/sub/${user.sub_token}`;
   const profiles = () => rows().map(user => ({ subscription: url(user),

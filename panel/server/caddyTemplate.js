@@ -36,6 +36,8 @@
  */
 
 const crypto = require('crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const { renderCaddyTuning } = require('./caddyTuning');
 
 // ── extractBcrypt() — BUG-155 ────────────────────────────────────────────────
@@ -277,7 +279,12 @@ function render(cfg, naiveUsers) {
       .join('\n');
   } else {
     // Bug 34: unique random placeholder; no real client can match it.
-    const rnd = crypto.randomBytes(20).toString('hex');
+    let rnd;
+    try {
+      const seed = fs.readFileSync(path.join(path.dirname(cfg.dbPath), '.session_secret'), 'utf8').trim();
+      if (seed.length >= 32) rnd = crypto.createHmac('sha256', seed).update('vertaflux-caddy-empty-auth-v1').digest('hex');
+    } catch { /* An initial install has no session secret yet. */ }
+    rnd ||= crypto.randomBytes(20).toString('hex');
     authLines = `    basic_auth _placeholder_${rnd.slice(0, 16)} _disabled_${rnd.slice(16)}`;
   }
 

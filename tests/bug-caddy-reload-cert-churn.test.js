@@ -82,9 +82,8 @@ ok(/if \(isActive\(\) === 'active'\)/.test(fn),
 ok(/reset-failed caddy-naive/.test(fn),
    'restart fallback still clears a prior failure storm (reset-failed)');
 
-// A reload failure must NOT be fatal on its own — it falls through to restart.
-ok(/graceful reload failed, falling back to restart/.test(fn),
-   'a failed reload logs and falls back (not a hard error)');
+ok(/Caddy reload failed:[\s\S]*return \{ ok: false, error: lastCaddyError \}/.test(fn),
+   'a rejected reload fails the transaction without restarting an active service');
 
 // Final verification still happens on BOTH paths.
 const lastActive = fn.lastIndexOf('isActive()');

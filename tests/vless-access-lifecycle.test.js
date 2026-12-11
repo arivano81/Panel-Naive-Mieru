@@ -3,29 +3,15 @@
 
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const source = fs.readFileSync(path.join(__dirname, '../panel/server/index.js'), 'utf8');
 let pass = 0, fail = 0;
 function ok(value, message) {
   if (value) { console.log('  ✓', message); pass++; }
   else { console.error('  ✗', message); fail++; }
 }
-function extract(name) {
-  const start = source.indexOf(`function ${name}(`);
-  let i = source.indexOf('{', start), depth = 0;
-  for (; i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
-  }
-  throw new Error(`function not found: ${name}`);
-}
 
 console.log('VLESS access lifecycle regression test');
-const sandbox = { Date, Number, Math };
-vm.createContext(sandbox);
-vm.runInContext(extract('measuredUsageMB'), sandbox);
-vm.runInContext(extract('userAccessState'), sandbox);
-vm.runInContext(extract('userAccessActive'), sandbox);
+const sandbox = require('../panel/server/userAccess');
 ok(sandbox.userAccessActive({ expiry: null }, 1000), 'no expiry remains active');
 ok(sandbox.userAccessActive({ expiry: '2030-01-01T00:00:00.000Z' }, Date.parse('2029-01-01T00:00:00Z')),
   'future expiry remains active');

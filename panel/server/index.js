@@ -54,6 +54,7 @@ const { applyMultiFileTransaction } = require('./multiFileTransaction');
 const { runDatabaseMigrations } = require('./databaseMigrations');
 const { runConfigMigrations } = require('./configMigrations');
 const { BACKUP_FORMAT, BACKUP_SCHEMA, validateBackup, restoreBackupState } = require('./backupRestore');
+const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
@@ -456,30 +457,6 @@ function deleteUser(id) {
   else memUsers.delete(id);
 }
 
-function measuredUsageMB(user) {
-  if (!user) return 0;
-  const nonVless = Math.max(0, Number(user.usedMB) || 0);
-  const vlessBytes = Math.max(0, Number(user.vlessUploadBytes) || 0) +
-    Math.max(0, Number(user.vlessDownloadBytes) || 0);
-  return nonVless + vlessBytes / 1048576;
-}
-
-function userAccessState(user, now = Date.now()) {
-  if (!user) return { active: false, reason: 'missing' };
-  if (user.expiry) {
-    const expiry = Date.parse(user.expiry);
-    if (!Number.isFinite(expiry) || expiry <= now) return { active: false, reason: 'expired' };
-  }
-  const quotaMB = Math.max(0, Number(user.quotaMB) || 0);
-  if (quotaMB > 0 && measuredUsageMB(user) >= quotaMB)
-    return { active: false, reason: 'quota' };
-  return { active: true, reason: null };
-}
-
-function userAccessActive(user, now = Date.now()) {
-  return userAccessState(user, now).active;
-}
-
 // ── Persist config ────────────────────────────────────────────────────────────
 // Bug 53: atomic write via .new temp file then rename — prevents partial reads
 //         if the process is interrupted during the write.
@@ -577,6 +554,7 @@ function buildCaddyfile(config, users) {
       adminEmail:  config.adminEmail  || '',
       domain:      config.domain      || 'localhost',
       naivePort:   config.naivePort   || 443,
+      dbPath:      resolvedDb,
       fakeSiteDir: resolvedFakeSiteDir,
       // Bug 98: pass fakeSiteUrl so the template can reverse_proxy a real site.
       fakeSiteUrl: config.fakeSiteUrl || '',
@@ -828,15 +806,8 @@ function applyCaddyConfig() {
   // v1.9.9 (CRITICAL — TLS handshake / cert-churn fix): every user CRUD used to
   // FULL-RESTART caddy-naive. On a box with a dedicated subscription sub-domain
   // (cfg.subBaseUrl) that means Caddy tears down and re-provisions its TLS certs
-  // on every single edit. During heavy editing (e.g. adding emails to many users
-  // while wiring up federation) that restart-storm can leave the sub-domain
-  // WITHOUT a live cert mid-flight → clients downloading the /sub link get a TLS
-  // handshake failure (TLSV1_ALERT_INTERNAL_ERROR) and the whole subscription
-  // "disappears". Fix: prefer a GRACEFUL `systemctl reload` — Caddy hot-swaps the
-  // config in place, keeping the already-loaded certs and open listeners, so no
-  // ACME storm and no TLS gap. We only fall back to a full restart if reload
-  // isn't possible (service not running) or actually fails. Port/domain changes
-  // still go through restartCaddy() explicitly elsewhere.
+  // on every single edit. Reload an active service and let the transaction
+  // restore the last Caddyfile if systemd rejects the reload request.
   const isActive = () => {
     try { return execSync('systemctl is-active caddy-naive 2>/dev/null', { timeout: 5000 }).toString().trim(); }
     catch (e) { return (e.stdout ? e.stdout.toString().trim() : '') || 'inactive'; }
@@ -849,9 +820,8 @@ function applyCaddyConfig() {
       execSync('systemctl reload caddy-naive', { timeout: 20000 });
       reloaded = true;
     } catch (e) {
-      // Reload failed (e.g. unit has no ExecReload, or the reload errored) —
-      // fall through to a full restart below. Not fatal on its own.
-      console.warn('[CADDY] graceful reload failed, falling back to restart:', (e && e.message) || e);
+      lastCaddyError = 'Caddy reload failed: ' + e.message;
+      return { ok: false, error: lastCaddyError };
     }
   }
 

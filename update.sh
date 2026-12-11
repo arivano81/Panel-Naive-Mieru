@@ -699,9 +699,10 @@ rebuild_via_api() {
 # Bug 23/26/38/39: uses caddyTemplate.js (single source of truth) so directive
 # syntax and log-rotation settings are always consistent with install.sh.
 rebuild_caddyfile_direct() {
+  CADDYFILE_CHANGED=false
   log_step "Rebuilding Caddyfile from SQLite database"
-  [[ ! -f "$DB_PATH" ]] && { log_warn "DB not found at $DB_PATH — skipping Caddyfile rebuild"; return; }
-  [[ ! -f "$PANEL_CONFIG" ]] && { log_warn "Panel config not found — skipping Caddyfile rebuild"; return; }
+  [[ ! -f "$DB_PATH" ]] && { log_warn "DB not found at $DB_PATH — skipping Caddyfile rebuild"; return 1; }
+  [[ ! -f "$PANEL_CONFIG" ]] && { log_warn "Panel config not found — skipping Caddyfile rebuild"; return 1; }
 
   mkdir -p "$CADDY_CONFIG_DIR" /var/log/caddy-naive /var/lib/caddy
   # Bug 66: --repair must restore correct ownership on log and data dirs
@@ -730,7 +731,9 @@ rebuild_caddyfile_direct() {
   # FILE's directory, not the cwd. A /tmp/*.js would look in /tmp/node_modules
   # and fail (reintroducing the Bug 82 "Cannot find module" problem). Write the
   # temp script INTO $PANEL_DIR so the panel's node_modules are on the lookup path.
-  local rebuild_js; rebuild_js=$(mktemp "${PANEL_DIR}/.rebuild-caddy.XXXXXX.js")
+  local rebuild_js candidate
+  rebuild_js=$(mktemp "${PANEL_DIR}/.rebuild-caddy.XXXXXX.js") || return 1
+  candidate=$(mktemp "${CADDY_FILE}.candidate.XXXXXX") || { rm -f "$rebuild_js"; return 1; }
   cat > "$rebuild_js" <<'NODE_EOF'
 const Database = require('better-sqlite3');
 const fs       = require('fs');
@@ -744,14 +747,18 @@ const FAKE_SITE    = process.env.RB_FAKE_SITE;
 
 const db  = new Database(DB_PATH, { readonly: true });
 const cfg = JSON.parse(fs.readFileSync(PANEL_CONFIG, 'utf8'));
+const templateDir = require('node:path').dirname(TEMPLATE_JS);
+const accessModule = require('node:path').join(templateDir, 'userAccess.js');
+const userAccessActive = fs.existsSync(accessModule) ? require(accessModule).userAccessActive : () => true;
 
 // Bug 34: filter to naive-protocol users; placeholder emitted by template when empty
-const naiveUsers = db.prepare('SELECT username, password, protocols FROM users').all()
+const naiveUsers = db.prepare('SELECT * FROM users ORDER BY createdAt DESC').all()
+  .filter(user => userAccessActive(user))
   .filter(u => {
     try { return JSON.parse(u.protocols || '["naive","mieru"]').includes('naive'); }
     catch { return true; }
   })
-  .map(u => ({ username: u.username, password: u.password || '' }))
+  .map(u => ({ username: u.username, password: (u.password || '').trim() }))
   // Bug 67: skip users with no plaintext password — empty password produces
   // "basic_auth user " (trailing space) which Caddy rejects as invalid syntax
   .filter(u => u.password.trim() !== '');
@@ -766,10 +773,15 @@ if (!probeMode) probeMode = probeSecret ? 'secret' : 'bare';
 let content;
 if (fs.existsSync(TEMPLATE_JS)) {
   const tpl = require(TEMPLATE_JS);
+  const xrayModule = require('node:path').join(templateDir, 'xrayConfig.js');
+  const xhttpRoute = cfg.stack?.vlessXhttp && fs.existsSync(xrayModule)
+    ? require(xrayModule).buildCaddyXhttpRoute?.({ port: cfg.vlessXhttpPort,
+        host: cfg.vlessXhttp?.host, path: cfg.vlessXhttp?.path }) : '';
   content = tpl.render({
     adminEmail:  cfg.adminEmail  || '',
     domain:      cfg.domain      || 'localhost',
     naivePort:   cfg.naivePort   || 443,
+    dbPath:      DB_PATH,
     fakeSiteDir: cfg.fakeSiteDir || FAKE_SITE,
     fakeSiteUrl: cfg.fakeSiteUrl || '',
     probeSecret,
@@ -791,6 +803,7 @@ if (fs.existsSync(TEMPLATE_JS)) {
     // and /sub returned a TLS internal error until the panel next rebuilt at
     // runtime. buildCaddyfile() in index.js already passed this; update.sh didn't.
     subBaseUrl:         cfg.subBaseUrl          || '',
+    xhttpRoute,
     caddyTuning:        cfg.caddyTuning         || {}
   }, naiveUsers);
 } else {
@@ -904,10 +917,8 @@ if (fs.existsSync(TEMPLATE_JS)) {
   ].join('\n') + panelBlock + subBlock;
 }
 
-const tmp = CADDY_FILE + '.new';
-fs.writeFileSync(tmp, content, { mode: 0o640 });
-fs.renameSync(tmp, CADDY_FILE);
-console.log('[Caddyfile] rebuilt with ' + naiveUsers.length + ' user(s) → ' + CADDY_FILE);
+fs.writeFileSync(CADDY_FILE, content, { mode: 0o600 });
+console.log('[Caddyfile] rendered with ' + naiveUsers.length + ' user(s)');
 db.close();
 NODE_EOF
 
@@ -916,32 +927,63 @@ NODE_EOF
   if ! ( cd "$PANEL_DIR" && \
          RB_DB_PATH="$DB_PATH" \
          RB_PANEL_CONFIG="$PANEL_CONFIG" \
-         RB_CADDY_FILE="$CADDY_FILE" \
+         RB_CADDY_FILE="$candidate" \
          RB_CADDY_CFGDIR="$CADDY_CONFIG_DIR" \
          RB_TEMPLATE_JS="${PANEL_DIR}/server/caddyTemplate.js" \
          RB_FAKE_SITE="$FAKE_SITE_DIR" \
          node "$rebuild_js" ); then
-    rm -f "$rebuild_js"
+    rm -f "$rebuild_js" "$candidate"
     log_warn "Node Caddyfile rebuild failed — Caddyfile will be rebuilt on next panel operation"
     return 1
   fi
   rm -f "$rebuild_js"
 
-  # Bug 39: validate after rebuild so --repair fails loudly if template is wrong
-  local caddy_bin; caddy_bin=$(jq -r '.caddyBin // "/usr/local/bin/caddy-naive"' "$PANEL_CONFIG" 2>/dev/null || echo '/usr/local/bin/caddy-naive')
-  if [[ -x "$caddy_bin" ]]; then
-    if "$caddy_bin" validate --config "$CADDY_FILE" --adapter caddyfile &>/dev/null; then
-      log_info "Caddyfile validated ✓"
-    else
-      log_error "Caddyfile validation FAILED after rebuild:"
-      "$caddy_bin" validate --config "$CADDY_FILE" --adapter caddyfile 2>&1 | head -20 || true
-      return 1
-    fi
+  if cmp -s "$candidate" "$CADDY_FILE"; then
+    rm -f "$candidate"
+    log_info "Caddyfile unchanged"
+    return 0
   fi
-  # Bug 79: ensure the caddy user can actually read the freshly-written file
-  fix_caddy_perms
+
+  local caddy_bin; caddy_bin=$(jq -r '.caddyBin // "/usr/local/bin/caddy-naive"' "$PANEL_CONFIG" 2>/dev/null || echo '/usr/local/bin/caddy-naive')
+  if ! [[ -x "$caddy_bin" ]] || ! "$caddy_bin" validate --config "$candidate" --adapter caddyfile; then
+    log_error "Caddyfile candidate failed validation; keeping the installed configuration"
+    rm -f "$candidate"
+    return 1
+  fi
+  if ! chmod 0640 "$candidate" ||
+     { id caddy &>/dev/null && ! chown root:caddy "$candidate"; } ||
+     ! mv -f "$candidate" "$CADDY_FILE"; then
+    rm -f "$candidate"
+    return 1
+  fi
+  CADDYFILE_CHANGED=true
   log_info "Caddyfile rebuilt ✓"
 }
+
+rebuild_and_reload_caddy() (
+  local saved
+  saved=$(mktemp "${CADDY_FILE}.rollback.XXXXXX") || return 1
+  trap 'rm -f -- "$saved"' EXIT
+  if [[ -f "$CADDY_FILE" ]]; then cp "$CADDY_FILE" "$saved" || return 1; fi
+  rebuild_caddyfile_direct || return 1
+  fix_caddy_perms
+  if systemctl is-active --quiet caddy-naive; then
+    if ! $CADDYFILE_CHANGED; then
+      log_info "Caddy active and unchanged; skipped reload"
+      return 0
+    fi
+    if systemctl reload caddy-naive; then
+      log_info "Caddy configuration reload requested"
+      return 0
+    fi
+  else
+    systemctl reset-failed caddy-naive 2>/dev/null || true
+    if systemctl start caddy-naive; then return 0; fi
+  fi
+  if [[ -s "$saved" ]]; then mv -f "$saved" "$CADDY_FILE" && fix_caddy_perms; fi
+  log_warn "Caddy activation failed — journalctl -u caddy-naive -n 20"
+  return 1
+)
 
 # ── v1.2.3: Rebuild mita-state.json from SQLite DB ───────────────────────────
 rebuild_mita_state_direct() {
@@ -1523,6 +1565,11 @@ update_caddy_naive() {
     ! -name "*.xz" ! -name "*.gz" ! -name "*.tar" | head -1)
 
   if [[ -n "$caddy_found" ]]; then
+    if cmp -s "$caddy_found" "$CADDY_BIN"; then
+      log_info "Caddy binary matches the pinned archive; skipped replacement"
+      rm -rf "$tmp_dir"
+      return 0
+    fi
     systemctl stop caddy-naive 2>/dev/null || true
     install -m 755 "$caddy_found" "$CADDY_BIN"
     if command -v setcap &>/dev/null; then
@@ -2651,16 +2698,7 @@ do_update() {
   # Older `do_update` only restarted caddy without re-rendering the config, so the
   # stale Caddyfile kept the old probe_resistance secret and lacked the protocols
   # block. rebuild_caddyfile_direct uses caddyTemplate.js (single source of truth).
-  rebuild_caddyfile_direct || log_warn "Caddyfile rebuild returned non-zero — check above"
-
-  # Bug 79: fix caddy-naive config permissions and (re)start it. Older installs
-  # left the Caddyfile owned root:root (group caddy couldn't read it), so
-  # caddy-naive failed with "Caddyfile: permission denied". Fix perms, clear any
-  # failure storm (reset-failed), then restart so the fix actually takes hold.
-  fix_caddy_perms
-  systemctl reset-failed caddy-naive 2>/dev/null || true
-  systemctl restart caddy-naive 2>/dev/null && log_info "caddy-naive restarted ✓" || \
-    log_warn "caddy-naive restart failed — journalctl -u caddy-naive -n 20"
+  rebuild_and_reload_caddy || log_warn "Caddy configuration was not applied — check above"
 
   # Update version file
   if [[ -f "$VERSION_FILE" ]]; then

@@ -176,6 +176,8 @@ if [[ $caddy_pid_after_update != "$caddy_pid_before_update" ]]; then
   exit 1
 fi
 echo 'Full update kept the pinned Caddy process and applied configuration without restarting it'
+(export VERTAFLUX_UPDATE_LIBRARY_ONLY=1; source "$root/update.sh"; rebuild_and_reload_caddy) > "$work/caddy-noop.log"
+grep -F 'Caddy active and unchanged; skipped reload' "$work/caddy-noop.log"
 system_ipv6_policy | cmp - "$work/before-ipv6-policy"
 echo 'Full update preserved system IPv6 and address-selection settings'
 
@@ -418,3 +420,4 @@ EOF
 )
 
 source "$root/tests/hy2-live-auth-canary.sh"
+source "$root/tests/naive-http2-canary.sh"

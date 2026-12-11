@@ -61,6 +61,7 @@ ok(Buffer.from(renderXray(base)).equals(Buffer.from(renderXray(disabled))),
   'Xray config is byte-identical when disabled OpenFlux state is present');
 
 const sandbox = {
+  ...require('../panel/server/userAccess'),
   cfg: { ...base, stack: { ...base.stack } }, getAllUsers: () => users,
   encodeURIComponent, parseInt, Number, String, Array, Date, JSON, Buffer, Set,
   crypto: require('crypto'), console,
@@ -69,7 +70,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 for (const name of [
-  'measuredUsageMB', 'userAccessState', 'userAccessActive', 'getStableTrafficSeed',
+  'getStableTrafficSeed',
   'buildTrafficPattern', 'buildMitaStateContent', 'yamlQuote', 'buildHy2AuthBlock',
   'normalizeBonusLinks', 'parseUserRow', 'applyServerFlag', 'buildMierusLink',
   'buildHy2Link', 'buildShadowrocketHttpsLink', 'buildUserUris',

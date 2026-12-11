@@ -528,6 +528,8 @@ The VertaFlux installer and updater leave system IPv6 settings and `/etc/gai.con
 
 Mita 3.38.0 selects one address before dialing. The VertaFlux default prefers IPv4 when both A and AAAA records exist, and uses IPv6 for AAAA-only hosts. An explicit DNS policy takes precedence. On an existing installation, the new policy takes effect after applying the configuration and restarting Mita during a maintenance window. [Mieru DNS policies](https://github.com/enfein/mieru/blob/v3.38.0/docs/server-install.md#dns-policy)
 
+OpenFlux `v0.17.1` in L4/Direct mode connects to destination hosts over IPv4. For an AAAA-only destination, choose a protocol with IPv6 support, such as Hysteria2 or VLESS. [OpenFlux implementation](https://github.com/p1neappleXpress/OpenFlux/blob/v0.17.1/tunnel/tunnel.go)
+
 ### Hysteria2 logs `Application error 0x0 (remote)`
 
 This is the QUIC connection close code sent by the client. sing-box 1.14.2 also uses `0x0` during normal shutdown, including when a transfer is open. Compare the timestamp with the client log. A single `0x0` entry is insufficient evidence of a service failure when other connections remain healthy. [sing-box source](https://github.com/SagerNet/sing-quic/blob/6a3a24d65b99/hysteria2/client.go#L692-L704)

@@ -150,6 +150,13 @@ NODE
     echo "$protocol: expected $expected from $host, got ${result:-no response}" >&2
     return 1
   }
+  expect_ipv6_unavailable() {
+    local protocol=$1
+    if request_family "$protocol" "$v6only" >/dev/null 2>&1; then
+      echo "$protocol unexpectedly reached the IPv6-only origin" >&2
+      return 1
+    fi
+  }
 
   protocols=(Hysteria2 Mieru VLESS NaiveProxy OpenFlux)
   for protocol in "${protocols[@]}"; do
@@ -157,11 +164,17 @@ NODE
       if request_family "$protocol" "$dual" >/dev/null 2>&1; then break; fi
       sleep 0.25
     done
-    expect_family "$protocol" "$dual" 'IPv4|IPv6'
-    expect_family "$protocol" "$v6only" IPv6
-    echo "VPN dual-stack check: $protocol reached both destination types"
+    if [[ $protocol == OpenFlux ]]; then
+      # The pinned OpenFlux L4/Direct implementation only dials IPv4.
+      expect_family "$protocol" "$dual" IPv4
+      expect_ipv6_unavailable "$protocol"
+    else
+      expect_family "$protocol" "$dual" 'IPv4|IPv6'
+      expect_family "$protocol" "$v6only" IPv6
+      echo "VPN dual-stack check: $protocol reached both destination types"
+    fi
   done
-  echo 'VPN dual-stack: Hysteria2, Mieru, VLESS, NaiveProxy and OpenFlux reached IPv6-only and dual-stack origins'
+  echo 'VPN dual-stack: Hysteria2, Mieru, VLESS and NaiveProxy reached IPv6-only origins; OpenFlux L4/Direct used IPv4'
 
   ip6tables -I OUTPUT "${reject_v6[@]}"
   blocked=true
@@ -174,9 +187,7 @@ NODE
   ip -6 route add unreachable "$prefix"
   for protocol in "${protocols[@]}"; do
     expect_family "$protocol" "$dual" IPv4
-    if request_family "$protocol" "$v6only" >/dev/null 2>&1; then
-      echo "$protocol reached IPv6-only origin without an IPv6 route" >&2; exit 1
-    fi
+    expect_ipv6_unavailable "$protocol"
   done
   ip -6 route del unreachable "$prefix"
   echo 'VPN IPv4-only: all tested protocols used the A record; an IPv6-only origin remained unreachable'

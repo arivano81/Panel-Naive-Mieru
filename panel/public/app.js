@@ -273,6 +273,12 @@ function handleDelegatedClick(e) {
     // ── Users page
     case 'open-add-user':    openAddUser(); break;
     case 'export-users':     exportUsers(); break;
+    case 'open-users-import': openUserImport(); break;
+    case 'close-users-import': el('users-import-dialog').close(); break;
+    case 'preview-users-import': previewUserImport(); break;
+    case 'commit-users-import': commitUserImport(); break;
+    case 'download-users-template': downloadUserImportFile(false); break;
+    case 'download-users-report': downloadUserImportFile(true); break;
     case 'close-user-modal': closeUserModal(); break;
     case 'save-user':        saveUser(); break;
     case 'gen-password':     generatePassword(); break;
@@ -817,6 +823,144 @@ async function exportUsers() {
     toast(t('users.exportFailed'), 'error');
   } finally {
     button.disabled = false;
+  }
+}
+
+const userImportPath = '/api/users/import';
+const userImport = { file: null, job: null, busy: false };
+
+function setUserImportBusy(busy) {
+  userImport.busy = busy;
+  el('users-import-file').disabled = busy;
+  el('users-import-preview').disabled = busy;
+  el('users-import-commit').disabled = busy || !userImport.file;
+}
+
+function renderUserImportRows(rows) {
+  const tbody = el('users-import-rows');
+  tbody.replaceChildren();
+  el('users-import-results').classList.toggle('hidden', !rows.length);
+  for (const row of rows) {
+    const tr = tbody.insertRow();
+    for (const value of [row.row, row.username, row.email || '—']) tr.insertCell().textContent = value;
+    const result = tr.insertCell();
+    result.textContent = t('userImport.' + row.status);
+    for (const issue of row.issues) {
+      const detail = document.createElement('div');
+      detail.textContent = issue.field + ' · ' + issue.message;
+      result.append(detail);
+    }
+  }
+}
+
+async function userImportRequest(path, file) {
+  const options = file ? {
+    method: 'POST', body: file, credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': state.csrfToken },
+  } : { credentials: 'same-origin' };
+  const response = await fetch(apiUrl(userImportPath + path), options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || t('userImport.error'));
+  return data;
+}
+
+async function openUserImport() {
+  const dialog = el('users-import-dialog');
+  if (dialog.open) return;
+  const file = el('users-import-file');
+  file.onchange = () => {
+    userImport.file = null;
+    setUserImportBusy(false);
+    renderUserImportRows([]);
+    el('users-import-status').textContent = '';
+  };
+  dialog.showModal();
+  if (userImport.busy || userImport.file) return;
+  setUserImportBusy(true);
+  try {
+    const job = await userImportRequest('/status');
+    if (job?.id) await showUserImportJob(job);
+  } catch {
+    el('users-import-status').textContent = t('userImport.error');
+  } finally {
+    setUserImportBusy(false);
+  }
+}
+
+async function previewUserImport() {
+  const file = el('users-import-file').files[0];
+  const status = el('users-import-status');
+  userImport.file = null;
+  renderUserImportRows([]);
+  if (!file || !/\.xlsx$/i.test(file.name) || file.size > 2 * 1024 * 1024) {
+    status.textContent = t('userImport.hint');
+    setUserImportBusy(false);
+    return;
+  }
+  setUserImportBusy(true);
+  el('users-import-report').classList.add('hidden');
+  status.textContent = t('userImport.checking');
+  try {
+    const { rows, canConfirm } = await userImportRequest('/preview', file);
+    userImport.file = canConfirm ? file : null;
+    renderUserImportRows(rows);
+    status.textContent = !rows.length ? t('userImport.empty') :
+      canConfirm ? t('userImport.previewDone', { count: rows.filter(row => row.status === 'ready').length }) :
+        t('userImport.previewBlocked');
+  } catch (error) {
+    status.textContent = t('userImport.error') + ' ' + error.message;
+  } finally {
+    setUserImportBusy(false);
+  }
+}
+
+async function showUserImportJob(initialJob) {
+  let job = initialJob;
+  const status = el('users-import-status');
+  userImport.job = job.id;
+  while (job.status === 'running') {
+    status.textContent = t('userImport.running', { done: job.processed, total: job.total });
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    job = await userImportRequest('/jobs/' + encodeURIComponent(job.id));
+  }
+  renderUserImportRows(job.rows || []);
+  el('users-import-report').classList.toggle('hidden', !job.rows);
+  if (job.status === 'failed') status.textContent = t('userImport.error') + ' ' + job.error;
+  else {
+    const count = job.rows.filter(row => row.status === 'created').length;
+    status.textContent = t('userImport.done', { count }) +
+      (job.applied === false ? ' ' + t('userImport.applyError') : '');
+    if (count) loadUsers();
+  }
+}
+
+async function commitUserImport() {
+  const file = userImport.file;
+  if (!file || userImport.busy) return;
+  setUserImportBusy(true);
+  const status = el('users-import-status');
+  status.textContent = t('userImport.starting');
+  try {
+    const { jobId } = await userImportRequest('/commit', file);
+    userImport.file = null;
+    el('users-import-file').value = '';
+    await showUserImportJob(await userImportRequest('/jobs/' + encodeURIComponent(jobId)));
+  } catch (error) {
+    status.textContent = t('userImport.error') + ' ' + error.message;
+  } finally {
+    setUserImportBusy(false);
+  }
+}
+
+async function downloadUserImportFile(report) {
+  if (report && !userImport.job) return;
+  const suffix = report ? '/jobs/' + encodeURIComponent(userImport.job) + '/report.xlsx' : '/template.xlsx';
+  try {
+    const result = await fetch(apiUrl(userImportPath + suffix), { credentials: 'same-origin' });
+    if (!result.ok || !result.headers.get('Content-Type')?.includes('spreadsheetml')) throw new Error();
+    downloadBlob(await result.blob(), report ? 'vertaflux-users-import-report.xlsx' : 'vertaflux-users-template.xlsx');
+  } catch {
+    toast(t('userImport.error'), 'error');
   }
 }
 

@@ -628,5 +628,30 @@
     "testConnsRunning": "Testing…",
     "testOk": "reachable, token OK",
     "testProbeResistance": "node reachable — probe_resistance active (this is normal for a NaiveProxy node; real federation still works)"
+  },
+  "userImport": {
+    "title": "Import from XLSX",
+    "hint": "Download the XLSX template. You can add up to 500 users in a file up to 2 MB.",
+    "template": "Download template",
+    "file": "XLSX file",
+    "preview": "Check rows",
+    "row": "Row",
+    "result": "Result",
+    "report": "Download report",
+    "confirm": "Create users",
+    "checking": "Checking workbook…",
+    "empty": "The workbook contains no users.",
+    "previewDone": "Ready to create: {{count}}. Existing accounts will be skipped.",
+    "previewBlocked": "Import is unavailable. Review the results for each row.",
+    "ready": "Ready to create",
+    "invalid": "Fix this row",
+    "skipped": "Skipped",
+    "created": "Account created",
+    "failed": "Account not created",
+    "starting": "Starting import…",
+    "running": "Prepared {{done}} of {{total}}. The panel will apply settings after saving the batch.",
+    "done": "Accounts created: {{count}}.",
+    "applyError": "Some VPN settings failed to apply. Check service status in the panel.",
+    "error": "The import action failed."
   }
 }

@@ -304,6 +304,7 @@
         <h3 data-i18n="users.title">Users</h3>
         <div class="btn-row">
           <button type="button" class="btn btn-ghost" id="btn-export-users" data-action="export-users" data-i18n="users.export">Export users</button>
+          <button type="button" class="btn btn-ghost" data-action="open-users-import" data-i18n="userImport.title">Import users from XLSX</button>
           <button type="button" class="btn btn-primary" id="btn-add-user" data-action="open-add-user">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             <span data-i18n="users.addUser">Add User</span>
@@ -339,6 +340,40 @@
           </table>
         </div>
       </div>
+
+      <dialog class="modal users-import-dialog" id="users-import-dialog" aria-labelledby="users-import-title">
+        <div class="modal-header">
+          <h4 id="users-import-title" data-i18n="userImport.title">Import users from XLSX</h4>
+          <button type="button" class="modal-close" data-action="close-users-import" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p data-i18n="userImport.hint">Use the XLSX template. You can add up to 500 users in a file up to 2 MB.</p>
+          <div class="btn-row users-import-controls">
+            <button type="button" class="btn btn-ghost" data-action="download-users-template" data-i18n="userImport.template">Download template</button>
+            <label>
+              <span data-i18n="userImport.file">XLSX file</span>
+              <input id="users-import-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+            </label>
+            <button type="button" id="users-import-preview" class="btn btn-ghost" data-action="preview-users-import" data-i18n="userImport.preview">Check rows</button>
+          </div>
+          <p id="users-import-status" role="status" aria-live="polite"></p>
+          <div id="users-import-results" class="table-wrap hidden" tabindex="0">
+            <table class="data-table">
+              <thead><tr>
+                <th scope="col" data-i18n="userImport.row">Row</th>
+                <th scope="col" data-i18n="users.username">Username</th>
+                <th scope="col" data-i18n="users.email">Email</th>
+                <th scope="col" data-i18n="userImport.result">Result</th>
+              </tr></thead>
+              <tbody id="users-import-rows"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="users-import-report" class="btn btn-ghost hidden" data-action="download-users-report" data-i18n="userImport.report">Download report</button>
+          <button type="button" id="users-import-commit" class="btn btn-primary" data-action="commit-users-import" data-i18n="userImport.confirm" disabled>Create users</button>
+        </div>
+      </dialog>
 
       <!-- Add / Edit User modal -->
       <div class="modal-overlay hidden" id="user-modal">

@@ -47,6 +47,8 @@ const { readPanelVersion: resolvePanelVersion } = require('./version');
 const { createUpdateChecker } = require('./updateCheck');
 const { maintenanceProtection } = require('./maintenance');
 const { writeUserExport, XLSX_TYPE } = require('./userExport');
+const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, publicRow,
+  writeImportTemplate, writeImportReport } = require('./userImport');
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
 const { checkDnsTls } = require('./networkDiagnostics');
 const { buildUserConnectionDiagnostics } = require('./connectionDiagnostics');
@@ -3193,14 +3195,181 @@ app.get('/api/users', requireAuth, (req, res) => {
   res.json(users);
 });
 
+const importJobs = new Map();
+let activeImportJob;
+const IMPORT_PREVIEW_TTL = 15 * 60 * 1000;
+const IMPORT_REPORT_TTL = 60 * 60 * 1000;
+
+const parseImportBody = express.raw({ type: [XLSX_TYPE, 'application/octet-stream'],
+  limit: UPLOAD_LIMIT, inflate: false });
+function importBody(req, res, next) {
+  res.set('Cache-Control', 'no-store');
+  parseImportBody(req, res, error => {
+    if (error) return res.status(error.status === 413 ? 413 : 400).json({ error: 'Invalid XLSX upload or file exceeds 2 MB' });
+    if (!Buffer.isBuffer(req.body)) return res.status(415).json({ error: 'Upload an XLSX workbook' });
+    next();
+  });
+}
+
+function sendUsersWorkbook(res, workbook, filename) {
+  res.set('Cache-Control', 'no-store').attachment(filename).type(XLSX_TYPE);
+  workbook.on('error', () => res.destroy());
+  res.on('close', () => workbook.destroy());
+  workbook.pipe(res);
+}
+
+function inspectUserImport(rows) {
+  const emails = new Set(getAllUsers().filter(user => user.email).map(user => user.email.toLowerCase()));
+  return inspectImport(rows, {
+    validate: validateUserInput,
+    usernameExists: getUserByUsername,
+    emailExists: email => emails.has(email.toLowerCase()),
+    hy2Enabled: hy2Installed() && !!cfg.stack?.hy2,
+  });
+}
+
+function importFingerprint(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function getImportJob(sessionId) {
+  const job = importJobs.get(sessionId);
+  if (!job || job.expires <= Date.now()) {
+    importJobs.delete(sessionId);
+    return null;
+  }
+  return job;
+}
+
+app.get('/api/users/import/template.xlsx', requireAuth, (req, res) => {
+  sendUsersWorkbook(res, writeImportTemplate(), 'vertaflux-users-template.xlsx');
+});
+
+app.post('/api/users/import/preview', requireAuth, importBody, async (req, res, next) => {
+  try {
+    delete req.session.userImportPreview;
+    const rows = inspectUserImport(await readImport(req.body));
+    const canConfirm = rows.some(row => row.status === 'ready') && !rows.some(row => row.status === 'invalid');
+    if (canConfirm) req.session.userImportPreview = { digest: importFingerprint(req.body),
+      expires: Date.now() + IMPORT_PREVIEW_TTL };
+    res.json({ rows: rows.map(publicRow), canConfirm });
+  } catch (error) {
+    if (error instanceof ImportError) return res.status(400).json({ error: error.message });
+    next(error);
+  }
+});
+
+app.post('/api/users/import/commit', requireAuth, importBody, async (req, res, next) => {
+  try {
+    const preview = req.session.userImportPreview;
+    const existing = getImportJob(req.sessionID);
+    if (!preview || preview.expires <= Date.now() || preview.digest !== importFingerprint(req.body))
+      return res.status(409).json({ error: 'Preview this exact workbook before confirming' });
+    if (activeImportJob) {
+      if (existing === activeImportJob) return res.status(202).json({ jobId: existing.id });
+      return res.status(409).json({ error: 'A different import is running; retry after it finishes' });
+    }
+    const source = await readImport(req.body);
+    const rows = inspectUserImport(source);
+    if (rows.some(row => row.status === 'invalid'))
+      return res.status(409).json({ error: 'Validation changed; preview the workbook again' });
+    if (activeImportJob) return res.status(409).json({ error: 'An import is already running' });
+    if (!db) return res.status(503).json({ error: 'Persistent database is unavailable' });
+    delete req.session.userImportPreview;
+    const job = { id: uuidv4(), status: 'running', expires: Infinity, processed: 0,
+      total: rows.filter(row => row.status === 'ready').length };
+    for (const [key, value] of importJobs) {
+      if (value.expires <= Date.now()) importJobs.delete(key);
+    }
+    if (importJobs.size >= 24) importJobs.delete(importJobs.keys().next().value);
+    const sessionId = req.sessionID;
+    importJobs.set(sessionId, job);
+    activeImportJob = job;
+    res.status(202).json({ jobId: job.id });
+    commitImportRows(rows, {
+      async prepare(row) {
+        const password = row.password ?? generateSafePassword();
+        const passHash = await bcrypt.hash(password, 12);
+        return newUserRecord({ ...row, password }, row.validation, passHash);
+      },
+      async transaction(run) {
+        while (exclusiveConfigOperation) await exclusiveConfigOperation;
+        if (cfg.maintenanceMode === true) throw new ImportError('Maintenance mode was enabled');
+        const ready = rows.filter(row => row.status === 'ready');
+        const needsHysteria = ready.some(row => row.validation.protocols.includes('hy2'));
+        const needsVless = ready.some(row => row.validation.protocols.includes('vless'));
+        if ((needsHysteria && (!hy2Installed() || !cfg.stack?.hy2)) ||
+            (needsVless && (!xrayInstalled() || !cfg.stack?.vless)))
+          throw new ImportError('A selected protocol is now disabled; preview the workbook again');
+        if (ready.length) {
+          try { writeSafetyBackup('user-keys'); }
+          catch { throw new ImportError('Safety backup failed; no changes were made'); }
+        }
+        return db.transaction(run).immediate();
+      },
+      conflict: row => {
+        if (getUserByUsername(row.username)) return { field: 'username', message: 'Login already exists' };
+        if (row.email && db.prepare('SELECT 1 FROM users WHERE lower(email) = lower(?)').get(row.email))
+          return { field: 'email', message: 'Email already exists' };
+        return null;
+      },
+      insert: createUserAtomic,
+      link: userSubscriptionLink,
+      async apply() {
+        const result = await applyAllConfigsAsync();
+        return ['caddyOk', 'mitaOk', 'hy2Ok', 'xrayOk'].every(field => result[field] !== false);
+      },
+      progress: processed => { job.processed = processed; },
+    }).then(result => {
+      Object.assign(job, result, { status: 'done' });
+    }).catch(error => {
+      job.status = 'failed';
+      job.error = error instanceof ImportError ? error.message : 'Import could not be saved to the database';
+      job.rows = rows.map(row => row.status === 'ready' ? {
+        ...publicRow(row), status: 'failed', issues: [{ field: 'import', message: job.error }],
+      } : publicRow(row));
+    }).finally(() => {
+      job.expires = Date.now() + IMPORT_REPORT_TTL;
+      setTimeout(() => {
+        if (importJobs.get(sessionId) === job) importJobs.delete(sessionId);
+      }, IMPORT_REPORT_TTL).unref();
+      activeImportJob = null;
+    });
+  } catch (error) {
+    if (error instanceof ImportError) return res.status(400).json({ error: error.message });
+    next(error);
+  }
+});
+
+function publicImportJob({ id, status, processed, total, applied, error, rows }) {
+  return { id, status, processed, total, applied, error, rows: rows?.map(publicRow) };
+}
+
+app.get('/api/users/import/status', requireAuth, (req, res) => {
+  const job = getImportJob(req.sessionID);
+  res.set('Cache-Control', 'no-store').json(job ? publicImportJob(job) : null);
+});
+
+app.get('/api/users/import/jobs/:jobId', requireAuth, (req, res) => {
+  const job = getImportJob(req.sessionID);
+  res.set('Cache-Control', 'no-store');
+  if (job?.id !== req.params.jobId) return res.status(404).json({ error: 'Import report expired or unavailable' });
+  res.json(publicImportJob(job));
+});
+
+app.get('/api/users/import/jobs/:jobId/report.xlsx', requireAuth, (req, res) => {
+  const job = getImportJob(req.sessionID);
+  res.set('Cache-Control', 'no-store');
+  if (job?.id !== req.params.jobId || !job.rows)
+    return res.status(404).json({ error: 'Import report expired or unavailable' });
+  sendUsersWorkbook(res, writeImportReport(job.rows), 'vertaflux-users-import-report.xlsx');
+});
+
 app.get('/api/users/export.xlsx', requireAuth, (req, res) => {
   const base = subBaseUrl();
   const users = getAllUsers().map(user => ({ ...user, protocols: parseUserRow(user).protocols }));
   const workbook = writeUserExport(users, user => userSubscriptionLink(user, base));
-  res.set('Cache-Control', 'no-store').attachment('vertaflux-users.xlsx').type(XLSX_TYPE);
-  workbook.on('error', () => res.destroy());
-  res.on('close', () => workbook.destroy());
-  workbook.pipe(res);
+  sendUsersWorkbook(res, workbook, 'vertaflux-users.xlsx');
 });
 
 app.get('/api/users/:id/connection-diagnostics', requireAuth, async (req, res) => {
@@ -3217,6 +3386,30 @@ app.get('/api/users/:id/connection-diagnostics', requireAuth, async (req, res) =
 app.get('/api/apply-status', requireAuth, (req, res) => {
   res.json(_lastApplyResult);
 });
+
+function newUserRecord({ email, username, password, expiry, mieruAllowLoopbackIP, mieruAllowPrivateIP }, validation, passHash) {
+  const now = new Date().toISOString();
+  return {
+    id:        uuidv4(),
+    // Email is optional: store NULL (not '') so the UNIQUE constraint allows
+    // multiple users without an email.
+    email,
+    username,
+    passHash,
+    password,
+    expiry:    expiry || null,
+    protocols: JSON.stringify(validation.protocols),
+    quotaMB:   validation.quotaMB,
+    usedMB:    0,
+    // v1.8.7: mint a random subscription token (128-bit hex) up-front so the
+    // /sub/:token link works the instant the user is created.
+    sub_token: crypto.randomBytes(16).toString('hex'),
+    vless_uuid: uuidv4(),
+    mieruAllowLoopbackIP: mieruAllowLoopbackIP === true ? 1 : 0,
+    mieruAllowPrivateIP: mieruAllowPrivateIP === true ? 1 : 0,
+    createdAt: now, updatedAt: now, lastSeen: null
+  };
+}
 
 app.post('/api/users', requireAuth, async (req, res) => {
   const { email, username, password, expiry, protocols, quotaMB, quotaGb,
@@ -3288,27 +3481,8 @@ app.post('/api/users', requireAuth, async (req, res) => {
     // Yield once so a near-simultaneous twin request observes the in-flight
     // entry (set below) and coalesces onto this promise instead of racing.
     await Promise.resolve();
-    const now  = new Date().toISOString();
-    const user = {
-      id:        uuidv4(),
-      // Email is optional: store NULL (not '') so the UNIQUE constraint allows
-      // multiple users without an email.
-      email:     normEmail,
-      username,
-      passHash:  bcrypt.hashSync(password, 12),
-      password,
-      expiry:    expiry || null,
-      protocols: JSON.stringify(validation.protocols),
-      quotaMB:   validation.quotaMB,
-      usedMB:    0,
-      // v1.8.7: mint a random subscription token (128-bit hex) up-front so the
-      // /sub/:token link works the instant the user is created.
-      sub_token: crypto.randomBytes(16).toString('hex'),
-      vless_uuid: uuidv4(),
-      mieruAllowLoopbackIP: mieruAllowLoopbackIP === true ? 1 : 0,
-      mieruAllowPrivateIP: mieruAllowPrivateIP === true ? 1 : 0,
-      createdAt: now, updatedAt: now, lastSeen: null
-    };
+    const user = newUserRecord({ email: normEmail, username, password, expiry,
+      mieruAllowLoopbackIP, mieruAllowPrivateIP }, validation, bcrypt.hashSync(password, 12));
 
     // Atomic create: INSERT ... ON CONFLICT(username) DO NOTHING. Because we
     // verified the username did NOT exist before this request, a no-op insert

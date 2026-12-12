@@ -1083,3 +1083,11 @@ select option { background: var(--bg-card); color: var(--text); }
   .page-header > .btn, .page-header > .btn-row { width: 100%; }
   .page-header > .btn { justify-content: center; }
 }
+
+.users-import-dialog { width: min(760px, calc(100vw - 32px)); max-width: none; margin: auto; color: var(--text); }
+.users-import-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+.users-import-controls { margin: 14px 0; justify-content: flex-start; }
+.users-import-controls label { display: grid; gap: 4px; max-width: 100%; }
+#users-import-file { max-width: 100%; }
+#users-import-results { max-height: 52vh; margin-top: 12px; overflow: auto; }
+.users-import-dialog .data-table td { white-space: normal; overflow-wrap: anywhere; }

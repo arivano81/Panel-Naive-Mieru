@@ -56,7 +56,7 @@
   admin off
   auto_https off
 }
-$domain:19144 {
+:19144, $domain:19144 {
   bind 127.0.0.1
   tls $cert $work/tls.key
   forward_proxy {
@@ -67,6 +67,7 @@ EOF
   cat > "/run/systemd/system/$unit" <<EOF
 [Service]
 Type=notify
+WorkingDirectory=$stage
 ExecStart=$CADDY_BIN run --config $CADDY_FILE --adapter caddyfile
 EOF
   mkdir -p "$(dirname "$dropin")"
@@ -78,12 +79,13 @@ EOF
     local body
     for _ in {1..10}; do
       if body=$(curl -fsS --noproxy '' --max-time 3 --proxytunnel --proxy "https://$domain:19144" \
-        --proxy-cacert "$cert" --proxy-user canary:fixture-caddy-password \
-        "http://$fixture_ip:19145/result.txt" 2>/dev/null) && [[ "$body" == caddy-rollback-ok ]]; then
+        --resolve "$domain:19144:127.0.0.1" --proxy-cacert "$cert" --proxy-user canary:fixture-caddy-password \
+        "http://$fixture_ip:19145/result.txt" 2>"$stage/connect.log") && [[ "$body" == caddy-rollback-ok ]]; then
         return 0
       fi
       sleep 0.25
     done
+    cat "$stage/connect.log" >&2
     echo 'Authenticated HTTPS CONNECT through Caddy did not return the expected response' >&2
     return 1
   }

@@ -40,7 +40,9 @@ if ! "${guest[@]}" 'cloud-init status --wait && test "$(ps -p 1 -o comm=)" = sys
 fi
 "${guest[@]}" 'sudo apt-get update && sudo apt-get install -y --no-install-recommends ca-certificates curl jq python3'
 git -C "$root" archive HEAD | "${guest[@]}" 'mkdir -p ~/vertaflux && tar -x -C ~/vertaflux'
-if [[ ${1:-} == --update ]]; then
+if [[ ${1:-} == --clean ]]; then
+  "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/clean-install-canary.sh'
+elif [[ ${1:-} == --update ]]; then
   git -C "$root" archive "$2" | "${guest[@]}" 'mkdir -p ~/vertaflux-before && tar -x -C ~/vertaflux-before'
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/update-subscriptions-canary.sh ~/vertaflux-before'
 else

@@ -52,6 +52,20 @@ fs.writeFileSync(process.env.XRAY_OUT, JSON.stringify(config, null, 2));
 NODE
 "$WORK/xray" run -test -config "$WORK/config.json"
 
+# Xray checks the configured SNI string and listener port during validation.
+# The synthetic SNI is never resolved or contacted by this test.
+node - "$WORK/config.json" "$WORK/reality-warning.json" <<'NODE'
+const fs = require('node:fs');
+const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const inbound = config.inbounds.find(item => item.streamSettings?.security === 'reality');
+inbound.streamSettings.realitySettings.serverNames = ['fixture.test.ru'];
+fs.writeFileSync(process.argv[3], JSON.stringify(config));
+NODE
+"$WORK/xray" run -test -config "$WORK/reality-warning.json" >"$WORK/warnings.log" 2>&1
+grep -Fq 'REALITY: Choosing "fixture.test.ru" as the target' "$WORK/warnings.log"
+grep -Fq 'REALITY: Listening on non-443 ports' "$WORK/warnings.log"
+echo 'Pinned Xray accepted a valid configuration with both REALITY warnings'
+
 # End-to-end REALITY canary uses IANA's reserved example domain, never the
 # production default (which must be the operator's own primary domain). A local self-signed decoy is not a
 # valid stability substitute: TLS 1.3 compatibility varies and previously made

@@ -174,6 +174,13 @@ then enable VLESS per user. Each user receives an independent UUID; the REALITY 
 leaves the server. The production REALITY target must be the server's own primary domain, whose
 local certificate is checked before activation—popular third-party camouflage targets are rejected.
 
+Xray 26.11.9 issues its target warning based on the configured `serverNames` and its port
+warning when the REALITY listener is configured with anything other than a single port 443.
+Both warnings can appear during successful configuration validation. Check TLS reachability
+separately using the configured `target` and the certificate name.
+[Xray name check](https://github.com/XTLS/Xray-core/blob/v26.11.9/infra/conf/transport_security.go#L163-L169) ·
+[Xray port check](https://github.com/XTLS/Xray-core/blob/v26.11.9/infra/conf/xray.go#L185-L188)
+
 XHTTP is a separate opt-in profile: Caddy terminates public TLS on a secret path and forwards h2c
 to a loopback-only Xray inbound. REALITY and XHTTP links are generated separately. Configuration
 changes validate candidates and roll both Caddy and Xray back together on failure.

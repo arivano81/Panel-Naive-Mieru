@@ -18,7 +18,7 @@ function operationLabel(req) {
   if (/^\/api\/users\/import\/(?:preview|commit)\/?$/i.test(requestPath)) return '';
   if (['POST', 'PUT', 'DELETE'].includes(method) && /^\/api\/users(?:\/|$)/.test(requestPath)) return 'user-keys';
   if (method === 'POST' && /^\/api\/federation\/(?:provision|deprovision)$/.test(requestPath)) return 'federation-keys';
-  if (method === 'POST' && /^\/api\/settings\/(?:naive-port|mieru-ports|hy2-port|hy2\/install|vless\/(?:install|xhttp|reality-target)|probe-secret)$/.test(requestPath)) return 'protocol-config';
+  if (method === 'POST' && /^\/api\/settings\/(?:naive-port|mieru-ports|hy2-port|hy2\/install|vless\/(?:install|reality|xhttp|reality-target)|probe-secret)$/.test(requestPath)) return 'protocol-config';
   if (method === 'POST' && requestPath === '/api/panel/external-access') return 'panel-domain';
   if ((method === 'POST' && (requestPath === '/api/openflux/profiles' || /\/rotate$/.test(requestPath))) ||
       (method === 'DELETE' && /^\/api\/openflux\/profiles\//.test(requestPath))) return 'openflux-keys';

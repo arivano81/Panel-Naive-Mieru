@@ -407,6 +407,8 @@ subscription and quota. [Compatibility matrix](docs/supply-chain.md#версии
 Information and debug levels record more connection details. A changed level restarts Xray after
 validation and rolls back if startup fails. Saving the current level skips the restart.
 
+In **Settings → VLESS REALITY**, the two profiles share one Xray service. You can pause REALITY while XHTTP is available. The port and profile keys are retained for resuming REALITY. Resume REALITY before switching off XHTTP. An empty XHTTP path uses the saved value or generates one on first enable. Refresh your client using the same subscription URL after changing profiles.
+
 ### 🔗 Sub-link — one smart subscription
 Open **Client Config** on the user card. Choose **Subscription QR code**, then **Add Profile → Scan QR Code** in Karing.
 The browser encodes the existing URL locally. Choose **Copy subscription link** for manual entry, for example

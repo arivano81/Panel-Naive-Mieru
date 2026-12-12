@@ -51,6 +51,11 @@ ok(link.searchParams.get('flow') === 'xtls-rprx-vision', 'client link carries Vi
 const xhttpSettings = { enabled: true, port: 10443, host: 'vpn.example.com', path: '/xhttp_a1b2c3d4e5f6' };
 const combined = buildXrayRealityConfig(settings, [user], xhttpSettings);
 const xhttp = combined.inbounds[1];
+const paused = buildXrayRealityConfig({ ...settings, realityEnabled: false }, [user], xhttpSettings);
+ok(paused.inbounds[0].settings.clients.length === 0, 'pausing REALITY revokes access through its inbound');
+ok(JSON.stringify(paused.inbounds[0].streamSettings) === JSON.stringify(combined.inbounds[0].streamSettings),
+  'pausing REALITY keeps its original key and transport settings');
+ok(JSON.stringify(paused.inbounds[1]) === JSON.stringify(xhttp), 'XHTTP keeps the same UUIDs and settings during a REALITY pause');
 ok(xhttp.listen === '127.0.0.1' && xhttp.port === 10443, 'XHTTP inbound is loopback-only');
 ok(xhttp.streamSettings.network === 'xhttp' && xhttp.streamSettings.security === 'none',
   'TLS terminates at Caddy and Xray receives XHTTP over loopback');

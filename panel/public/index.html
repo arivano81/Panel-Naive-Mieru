@@ -776,6 +776,11 @@
             </div>
             <div id="vless-installed" class="hidden">
               <div class="alert alert-info"><span id="vless-status-txt"></span></div>
+              <h3 data-i18n="settings.realityProfile">VLESS REALITY profile</h3>
+              <p class="card-desc" data-i18n="settings.realityProfileInfo">REALITY can be paused while XHTTP is available. The port and the existing profile keys are retained.</p>
+              <button type="button" class="btn btn-secondary" id="btn-toggle-vless-reality" data-action="toggle-vless-reality" data-i18n="settings.realityPause">Pause REALITY</button>
+              <div id="vless-reality-profile-msg" class="msg-inline hidden" role="status"></div>
+
               <div class="alert alert-warning"><strong>ℹ</strong> REALITY использует только основной домен этого сервера. Смена цели сохраняет ключи и UUID, перезапускает только Xray и не затрагивает NaiveProxy.</div>
               <button class="btn btn-secondary mt-2" data-action="change-vless-target" id="btn-change-vless-target">Использовать основной домен</button>
               <button class="btn btn-secondary mt-2" data-action="rebuild-vless">Проверить и пересобрать конфигурацию</button>
@@ -825,7 +830,7 @@
                 <div class="form-group"><label>Домен TLS</label><input type="text" id="s-vless-xhttp-host" placeholder="vpn.example.com" /></div>
                 <div class="form-group"><label>Loopback-порт</label><input type="number" id="s-vless-xhttp-port" min="1024" max="65535" value="10443" /></div>
               </div>
-              <div class="form-group"><label>Секретный path</label><input type="text" id="s-vless-xhttp-path" placeholder="Оставьте пустым для безопасной генерации" /></div>
+              <div class="form-group"><label>Секретный path</label><input type="text" id="s-vless-xhttp-path" data-i18n-ph="settings.xhttpPathPlaceholder" placeholder="Uses the saved path or generates a new one" /></div>
               <label class="checkbox"><input type="checkbox" id="s-vless-xhttp-enabled" /> <span>Включить XHTTP</span></label>
               <button class="btn btn-primary mt-2" data-action="save-vless-xhttp" id="btn-save-vless-xhttp">Применить XHTTP</button>
               <div id="vless-xhttp-msg" class="msg-inline hidden"></div>

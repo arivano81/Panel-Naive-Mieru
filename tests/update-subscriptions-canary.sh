@@ -382,7 +382,7 @@ if [[ \${1:-} == run && \${2:-} == -test && -s '$mode' ]]; then
   sleep 4
   if [[ \$mode == reject ]]; then echo 'fixture rejected Xray configuration'; exit 23; fi
 fi
-if [[ \${1:-} == run && \${2:-} == -config ]] && grep -Eq '"tcpKeepAliveIdle": 123|"loglevel": "debug"' "\$3"; then
+if [[ \${1:-} == run && \${2:-} == -config ]] && grep -Eq '"tcpKeepAliveIdle": 123|"loglevel": "debug"|"path": "/xhttp_rejected_profile"' "\$3"; then
   echo 'fixture rejected Xray startup' >&2
   exit 1
 fi
@@ -512,6 +512,72 @@ NODE
   unit_identity caddy-naive mita | cmp - "$work/before-exclusive-other-pids"
   api_write --data '{"logLevel":"warning"}' "$log_route" | jq -e '.ok' >/dev/null
   echo 'Xray log level rolled back startup failure, survived rebuild, and preserved VPN identities and other services'
+
+  unit_identity mita > "$work/profile-mita-unit"
+  profile_api="$api/api/settings/vless"
+  link_endpoint="$api/api/users/$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")/sub-link"
+  fixture_token=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='fixture-a';")
+  user_uuid=$(sqlite3 "$db" "SELECT vless_uuid FROM users WHERE username='fixture-a';")
+  fixture_sub="$api/sub/$fixture_token"
+  curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link > "$work/profile-sub-before"
+  read_profile() { curl -fsS -b "$work/cookies" "$profile_api"; }
+  karing_profiles() { curl -fsS "$fixture_sub?client=karing" | jq -c '[.outbounds[] | select(.type == "vless") | if .transport.type == "xhttp" then "xhttp" else "reality" end]'; }
+  expect_profile_status() {
+    local expected=$1 route=$2 payload=$3
+    local actual
+    actual=$(api_write --no-fail -o "$work/profile-error.json" -w '%{http_code}' --data "$payload" "$profile_api/$route")
+    if [[ $actual != "$expected" ]]; then
+      jq '{error, rolledBack, settingsRestored}' "$work/profile-error.json" >&2
+      return 1
+    fi
+  }
+  expect_profile_status 409 reality '{"enabled":false}'
+  expect_profile_status 400 xhttp '{"enabled":true,"port":3000}'
+  expect_profile_status 400 xhttp '{"enabled":"true"}'
+  cp /etc/xray/config.json "$work/pre-xhttp-xray.json"
+  cp /etc/caddy-naive/Caddyfile "$work/pre-xhttp-Caddyfile"
+  jq -S . "$config" > "$work/pre-xhttp-settings"
+  expect_profile_status 409 xhttp '{"enabled":true,"path":"/xhttp_rejected_profile"}'
+  jq -e '.rolledBack and .settingsRestored' "$work/profile-error.json" >/dev/null
+  cmp "$work/pre-xhttp-xray.json" /etc/xray/config.json
+  cmp "$work/pre-xhttp-Caddyfile" /etc/caddy-naive/Caddyfile
+  jq -S . "$config" | cmp - "$work/pre-xhttp-settings"
+  [[ $(karing_profiles) == '["reality"]' ]]
+  systemctl is-active --quiet xray
+  systemctl is-active --quiet caddy-naive
+
+  api_write --data '{"enabled":true,"path":"/xhttp_managed_profile"}' "$profile_api/xhttp" |
+    jq -e '.ok and .enabled and .xrayRestarted and .caddyReloaded' >/dev/null
+  [[ $(karing_profiles) == '["reality","xhttp"]' ]]
+  unit_identity caddy-naive xray > "$work/profile-both-units"
+  api_write --data '{"enabled":true,"path":""}' "$profile_api/xhttp" |
+    jq -e '.path == "/xhttp_managed_profile" and (.xrayRestarted == false) and (.caddyReloaded == false)' >/dev/null
+  unit_identity caddy-naive xray | cmp - "$work/profile-both-units"
+
+  unit_identity caddy-naive > "$work/profile-caddy-unit"
+  api_write --data '{"enabled":false}' "$profile_api/reality" |
+    jq -e '.ok and (.enabled == false) and .xrayRestarted and (.caddyReloaded == false)' >/dev/null
+  unit_identity caddy-naive | cmp - "$work/profile-caddy-unit"
+  read_profile | jq -e '(.realityEnabled == false) and .xhttp.enabled' >/dev/null
+  jq -e --arg uuid "$user_uuid" '
+    (.inbounds[] | select(.tag == "vless-reality-in") | .settings.clients == []) and
+    (.inbounds[] | select(.tag == "vless-xhttp-in") | .settings.clients | any(.id == $uuid))
+  ' /etc/xray/config.json >/dev/null
+  [[ $(karing_profiles) == '["xhttp"]' ]]
+  curl -fsS "$fixture_sub?client=shadowrocket" | base64 -d > "$work/profile-uris"
+  grep -F "$user_uuid" "$work/profile-uris" | grep -q 'type=xhttp'
+  if grep -F "$user_uuid" "$work/profile-uris" | grep -q 'security=reality'; then exit 1; fi
+  expect_profile_status 409 xhttp '{"enabled":false}'
+  api_write --data '{"enabled":true}' "$profile_api/reality" | jq -e '.ok and .enabled' >/dev/null
+  [[ $(karing_profiles) == '["reality","xhttp"]' ]]
+  api_write --data '{"enabled":false}' "$profile_api/xhttp" | jq -e '.ok and (.enabled == false)' >/dev/null
+  [[ $(karing_profiles) == '["reality"]' ]]
+  identities "$db" | cmp - "$work/before-tuning-identities"
+  curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link | cmp - "$work/profile-sub-before"
+  unit_identity mita | cmp - "$work/profile-mita-unit"
+  cmp /etc/xray/config.json "$work/pre-xhttp-xray.json"
+  echo 'VLESS profile management rolled back a failed XHTTP activation and preserved UUIDs, subscriptions and the REALITY keys'
+
 
 )
 

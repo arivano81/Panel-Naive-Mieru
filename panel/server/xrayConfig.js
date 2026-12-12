@@ -91,7 +91,7 @@ function buildXrayRealityConfig(settings, users, xhttpSettings) {
     },
     inbounds: [{
       tag: 'vless-reality-in', listen: '0.0.0.0', port: reality.port, protocol: 'vless',
-      settings: { clients, decryption: 'none' },
+      settings: { clients: settings.realityEnabled === false ? [] : clients, decryption: 'none' },
       streamSettings: {
         network: 'tcp', security: 'reality',
         realitySettings: {

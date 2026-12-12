@@ -25,6 +25,11 @@ assert(withXhttp.protocols.find(item => item.name === 'vless')?.ready &&
   !withXhttp.protocols.find(item => item.name === 'vless-xhttp')?.ready,
   'REALITY and XHTTP readiness are diagnosed independently');
 
+const pausedReality = buildUserConnectionDiagnostics(user, { stack: { vless: true, vlessReality: false, vlessXhttp: true } },
+  { ...diagnostics, ports: { ...diagnostics.ports, vlessXhttp: true } }, { active: true });
+assert(pausedReality.protocols.some(item => item.name === 'vless' && item.disabled && !item.ready));
+assert(pausedReality.protocols.some(item => item.name === 'vless-xhttp' && item.ready));
+
 const blocked = buildUserConnectionDiagnostics(user, { stack: { vless: true } },
   { ...diagnostics, services: { caddy: 'inactive', xray: 'active' } },
   { active: false, reason: 'quota' });

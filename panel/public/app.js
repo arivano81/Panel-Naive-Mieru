@@ -340,6 +340,7 @@ function handleDelegatedClick(e) {
     case 'save-xray-log-level': saveXrayLogLevel(); break;
     case 'analyze-xray-tuning':  analyzeXrayTuning(); break;
     case 'apply-xray-tuning':    applyXrayTuning(); break;
+    case 'toggle-vless-reality': toggleVlessReality(); break;
     case 'save-vless-xhttp':     saveVlessXhttp(); break;
     case 'openflux-install':     installOpenFlux(); break;
     case 'openflux-update':      updateOpenFlux(); break;
@@ -653,6 +654,8 @@ async function loadDashboard() {
     }
     const vless = status.services.vless || {};
     state.vlessInstalled = !!vless.installed;
+    state.vlessRealityEnabled = vless.realityEnabled !== false;
+    state.vlessXhttpEnabled = !!vless.xhttpEnabled;
     const xrayCard = el('d-xray-card');
     if (xrayCard) {
       xrayCard.classList.toggle('hidden', !vless.installed);
@@ -1349,7 +1352,7 @@ function openConfigDownload(id) {
   const hy2Btn = el('btn-dl-hy2-link');
   if (hy2Btn) hy2Btn.classList.toggle('hidden', !(state.hy2Installed && uProtos.includes('hy2')));
   const vlessBtn = el('btn-dl-vless-link');
-  if (vlessBtn) vlessBtn.classList.toggle('hidden', !(state.vlessInstalled && uProtos.includes('vless')));
+  if (vlessBtn) vlessBtn.classList.toggle('hidden', !(state.vlessInstalled && state.vlessRealityEnabled !== false && uProtos.includes('vless')));
   const xhttpBtn = el('btn-dl-vless-xhttp-link');
   if (xhttpBtn) xhttpBtn.classList.toggle('hidden',
     !(state.vlessInstalled && state.vlessXhttpEnabled && uProtos.includes('vless')));
@@ -2437,7 +2440,11 @@ function renderVlessCard(v) {
         v.port + '/tcp', 'SNI ' + target, t('settings.xrayUsers', { count: v.users ?? 0 }),
         v.applyFailed ? t('monitoring.applyFailed') : ''].filter(Boolean).join(' · ');
     const xhttp = v.xhttp || {};
+    state.vlessRealityEnabled = v.realityEnabled !== false;
     state.vlessXhttpEnabled = !!xhttp.enabled;
+    const realityButton = el('btn-toggle-vless-reality');
+    realityButton.dataset.i18n = state.vlessRealityEnabled ? 'settings.realityPause' : 'settings.realityResume';
+    realityButton.textContent = t(realityButton.dataset.i18n);
     if (el('s-vless-xhttp-enabled')) el('s-vless-xhttp-enabled').checked = !!xhttp.enabled;
     if (el('s-vless-xhttp-host')) el('s-vless-xhttp-host').value = xhttp.host || state.config?.domain || '';
     if (el('s-vless-xhttp-port')) el('s-vless-xhttp-port').value = xhttp.port || 10443;
@@ -2582,11 +2589,28 @@ async function changeVlessTarget() {
   finally { setBtnBusy(btn, false); }
 }
 
+async function toggleVlessReality() {
+  const enabled = state.vlessRealityEnabled === false;
+  const message = 'vless-reality-profile-msg';
+  if (!enabled && !state.vlessXhttpEnabled) return showMsg(message, t('settings.realityNeedsXhttp'), false);
+  if (!confirm(t(enabled ? 'settings.realityResumeConfirm' : 'settings.realityPauseConfirm'))) return;
+  const button = el('btn-toggle-vless-reality');
+  setBtnBusy(button, true);
+  try {
+    await api('POST', '/api/settings/vless/reality', { enabled });
+    renderVlessCard(await api('GET', '/api/settings/vless'));
+    showMsg(message, t(enabled ? 'settings.realityResumed' : 'settings.realityPaused'), true);
+  } catch (error) { showMsg(message, error.message, false); }
+  finally { setBtnBusy(button, false); }
+}
+
 async function saveVlessXhttp() {
   const enabled = !!el('s-vless-xhttp-enabled')?.checked;
   const host = el('s-vless-xhttp-host')?.value.trim();
   const path = el('s-vless-xhttp-path')?.value.trim();
-  const port = parseInt(el('s-vless-xhttp-port')?.value, 10);
+  const port = Number(el('s-vless-xhttp-port')?.value);
+  if (!enabled && state.vlessRealityEnabled === false)
+    return showMsg('vless-xhttp-msg', t('settings.xhttpNeedsReality'), false);
   if (enabled && (!host || !Number.isInteger(port) || port < 1024 || port > 65535))
     return showMsg('vless-xhttp-msg', 'Проверьте домен и loopback-порт', false);
   if (!confirm(enabled ? 'Включить VLESS XHTTP и применить конфигурации Xray+Caddy?'
@@ -3507,7 +3531,8 @@ async function diagnoseUserConnection() {
       const clients = protocol.name !== 'hy2' ? '' : ' · ' + (Number.isSafeInteger(protocol.onlineClients)
         ? t('diagnostics.hy2OnlineClients', { count: protocol.onlineClients })
         : t('diagnostics.hy2OnlineUnavailable'));
-      return healthRowForConnection(protocol.name.toUpperCase(), protocol.ready, detail + clients);
+      return healthRowForConnection(protocol.name.toUpperCase(), protocol.ready,
+        protocol.disabled ? t('monitoring.state.disabled') : detail + clients);
     }).join('');
     box.innerHTML = access + (protocols || `<p class="text-muted">${t('diagnostics.noProtocols')}</p>`);
   } catch (error) { box.innerHTML = `<p class="msg-inline error">${esc(error.message)}</p>`; }

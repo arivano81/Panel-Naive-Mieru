@@ -1875,6 +1875,7 @@ function getVlessRealitySettings() {
     serverName: reality.serverName, target: reality.target,
     privateKey, publicKey: reality.publicKey, shortId: reality.shortId,
     tuning: cfg.xrayTuning, logLevel: cfg.xrayLogLevel,
+    realityEnabled: cfg.stack?.vlessReality !== false,
   };
 }
 
@@ -2132,7 +2133,7 @@ function applyAllConfigs() {
 if (applySnapshot) {
   if (applySnapshot.operation) {
     const operations = { restorePanelBackup, changePanelConfig, changeNaivePort, changeMieruPorts,
-      changeXhttp, rebuildXray, changeXrayLogLevel, tuneXray, tuneNaive, changeRealityTarget, installXray,
+      changeXhttp, changeRealityProfile, rebuildXray, changeXrayLogLevel, tuneXray, tuneNaive, changeRealityTarget, installXray,
       tuneHysteria, installHysteria, enrollHysteriaUsers, changeHysteriaPort, enableHy2LiveAuth, tuneMieru,
       changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService };
     if (!Object.hasOwn(operations, applySnapshot.operation)) throw new Error('Unsupported configuration operation');
@@ -3668,6 +3669,7 @@ app.get('/api/settings/vless', requireAuth, async (_req, res, next) => {
       users: getVlessUsers().length,
       tuning: normalizeXrayTuning(cfg.xrayTuning),
       logLevel: normalizeXrayLogLevel(cfg.xrayLogLevel),
+      realityEnabled: !!cfg.stack?.vless && cfg.stack.vlessReality !== false,
       xhttp: {
         enabled: !!(cfg.stack && cfg.stack.vlessXhttp),
         port: Number(cfg.vlessXhttpPort) || 10443,
@@ -3678,40 +3680,69 @@ app.get('/api/settings/vless', requireAuth, async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
+function applyVlessProfileChange(next, apply, res, profile) {
+  const previous = cfg;
+  cfg = next;
+  if (!saveConfig()) {
+    cfg = previous;
+    return res.status(500).json({ error: 'Could not save VLESS profile settings' });
+  }
+  let result;
+  try { result = apply(); }
+  catch (error) { result = { ok: false, error: redactLogText(error.message) }; }
+  if (!result.ok) {
+    cfg = previous;
+    const settingsRestored = saveConfig();
+    return res.status(settingsRestored ? 409 : 500).json({
+      error: settingsRestored ? result.error : 'Could not restore the previous VLESS profile settings',
+      rollbackError: result.rollbackError || '', rolledBack: result.rolledBack === true, settingsRestored,
+    });
+  }
+  return res.json({ ok: true, ...profile,
+    xrayRestarted: result.changed === true && result.touched?.xray !== false,
+    caddyReloaded: result.changed === true && result.touched?.caddy === true,
+  });
+}
+
+app.post('/api/settings/vless/reality', requireAuth, offloadConfigOperation(changeRealityProfile));
+function changeRealityProfile(req, res) {
+  if (!xrayInstalled() || !cfg.stack?.vless)
+    return res.status(409).json({ error: 'VLESS is not installed or enabled' });
+  const enabled = req.body?.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'Profile status must be a boolean' });
+  if (!enabled && (!cfg.stack.vlessXhttp || !unitIsActive('caddy-naive')))
+    return res.status(409).json({ error: 'Enable XHTTP with an active Caddy service before disabling REALITY' });
+  const next = { ...cfg, stack: { ...cfg.stack, vlessReality: enabled } };
+  return applyVlessProfileChange(next, applyXrayConfig, res, { enabled });
+}
+
 app.post('/api/settings/vless/xhttp', requireAuth, offloadConfigOperation(changeXhttp));
 function changeXhttp(req, res) {
-  if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless))
-    return res.status(409).json({ error: 'VLESS REALITY must be installed before XHTTP' });
-  const enabled = req.body && req.body.enabled === true;
-  const previous = JSON.parse(JSON.stringify(cfg));
-  try {
-    let settings = cfg.vlessXhttp || {};
-    if (enabled) {
-      const host = String(req.body.host || cfg.domain || '').trim().toLowerCase();
-      const requestPath = String(req.body.path || '').trim() || `/xhttp_${crypto.randomBytes(18).toString('hex')}`;
-      const port = Number(req.body.port || cfg.vlessXhttpPort || 10443);
-      settings = normalizeXhttpSettings({ host, path: requestPath, port });
-      if (port === Number(cfg.vlessPort) || port === Number(cfg.panelPort))
-        return res.status(400).json({ error: 'XHTTP loopback port conflicts with VLESS or panel port' });
-    }
-    cfg.stack.vlessXhttp = enabled;
-    cfg.vlessXhttpPort = Number(settings.port || cfg.vlessXhttpPort || 10443);
-    cfg.vlessXhttp = { host: String(settings.host || ''), path: String(settings.path || '') };
-    if (!saveConfig()) throw new Error('Could not persist XHTTP settings');
-    const result = applyXhttpStackTransaction({ allowDisabled: true });
-    if (!result.ok) {
-      cfg = previous;
-      saveConfig();
-      return res.status(409).json({ error: result.error, rollbackError: result.rollbackError || '',
-        rolledBack: result.rolledBack });
-    }
-    return res.json({ ok: true, enabled, port: cfg.vlessXhttpPort,
-      host: cfg.vlessXhttp.host, path: cfg.vlessXhttp.path });
-  } catch (error) {
-    cfg = previous;
-    try { saveConfig(); } catch {}
-    return res.status(400).json({ error: error.message });
+  if (!xrayInstalled() || !cfg.stack?.vless)
+    return res.status(409).json({ error: 'VLESS is not installed or enabled' });
+  const enabled = req.body?.enabled;
+  if (typeof enabled !== 'boolean') return res.status(400).json({ error: 'Profile status must be a boolean' });
+  if (!enabled && cfg.stack.vlessReality === false)
+    return res.status(409).json({ error: 'Enable REALITY before disabling the last VLESS profile' });
+
+  let port = Number(cfg.vlessXhttpPort) || 10443;
+  let settings = cfg.vlessXhttp || {};
+  if (enabled) {
+    const host = String(req.body.host ?? (settings.host || cfg.domain || '')).trim();
+    const inputPath = String(req.body.path ?? '').trim();
+    const requestPath = inputPath || settings.path || ('/xhttp_' + crypto.randomBytes(18).toString('hex'));
+    try {
+      const candidate = normalizeXhttpSettings({ host, path: requestPath, port: req.body.port ?? port });
+      port = candidate.port;
+      settings = { host: candidate.host, path: candidate.path };
+    } catch (error) { return res.status(400).json({ error: error.message }); }
+    const conflict = [cfg.vlessPort || 8443, cfg.panelPort || 3000, cfg.naivePort || 443].some(value => Number(value) === port) ||
+      (port >= Number(cfg.mieruPortStart || 2012) && port <= Number(cfg.mieruPortEnd || 2022));
+    if (conflict) return res.status(400).json({ error: 'XHTTP loopback port conflicts with a panel-managed TCP port' });
   }
+  const next = { ...cfg, stack: { ...cfg.stack, vlessXhttp: enabled }, vlessXhttpPort: port, vlessXhttp: settings };
+  return applyVlessProfileChange(next, () => applyXhttpStackTransaction({ allowDisabled: true }),
+    res, { enabled, port, host: settings.host || '', path: settings.path || '' });
 }
 
 app.post('/api/settings/vless/log-level', requireAuth, offloadConfigOperation(changeXrayLogLevel));
@@ -4875,9 +4906,11 @@ function buildUserUris(user, opts = {}) {
   }
   if (protos.includes('vless') && cfg.stack && cfg.stack.vless && xrayInstalled()) {
     try {
-      uris.push(buildVlessRealityLink(getVlessRealitySettings(), {
-        id: user.vless_uuid, email: user.username,
-      }, applyServerFlag(user.username)));
+      if (cfg.stack.vlessReality !== false) {
+        uris.push(buildVlessRealityLink(getVlessRealitySettings(), {
+          id: user.vless_uuid, email: user.username,
+        }, applyServerFlag(user.username)));
+      }
       if (cfg.stack.vlessXhttp) {
         uris.push(buildVlessXhttpLink({ port: cfg.vlessXhttpPort,
           host: cfg.vlessXhttp && cfg.vlessXhttp.host,
@@ -5219,12 +5252,14 @@ function buildProxyOutbounds(user, opts = {}) {
   }
   if (protos.includes('vless') && cfg.stack && cfg.stack.vless && xrayInstalled()) {
     try {
-      const tag = tagFor('vless-out');
-      const link = buildVlessRealityLink(getVlessRealitySettings(), {
-        id: user.vless_uuid, email: user.username,
-      }, tag);
-      const outbound = bonusUrlToSingboxOutbound(link, tag);
-      if (outbound) { proxyOutbounds.push(outbound); selectTags.push(tag); }
+      if (cfg.stack.vlessReality !== false) {
+        const tag = tagFor('vless-out');
+        const link = buildVlessRealityLink(getVlessRealitySettings(), {
+          id: user.vless_uuid, email: user.username,
+        }, tag);
+        const outbound = bonusUrlToSingboxOutbound(link, tag);
+        if (outbound) { proxyOutbounds.push(outbound); selectTags.push(tag); }
+      }
       if (cfg.stack.vlessXhttp) {
         const xhttpTag = tagFor('vless-xhttp-out');
         const xhttpLink = buildVlessXhttpLink({ port: cfg.vlessXhttpPort,
@@ -5321,7 +5356,7 @@ app.get('/api/users/:id/config/hy2', requireAuth, (req, res) => {
 app.get('/api/users/:id/config/vless', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
-  if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless))
+  if (!xrayInstalled() || !cfg.stack?.vless || cfg.stack.vlessReality === false)
     return res.status(409).json({ error: 'VLESS REALITY is not installed or enabled' });
   const protocols = parseUserRow(user).protocols || [];
   if (!protocols.includes('vless'))
@@ -6313,6 +6348,8 @@ async function vpnStatusSnapshot() {
     hy2: { installed: hy2Installed(), enabled: !!cfg.stack?.hy2 },
     vless: { installed: xrayInstalled(), enabled: !!cfg.stack?.vless },
   }, _lastApplyResult);
+  services.vless.realityEnabled = !!cfg.stack?.vless && cfg.stack.vlessReality !== false;
+  services.vless.xhttpEnabled = !!cfg.stack?.vless && cfg.stack.vlessXhttp === true;
   return { services, serviceCheckedAt: checkedAt };
 }
 

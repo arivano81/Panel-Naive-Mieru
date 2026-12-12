@@ -166,6 +166,17 @@
     "subLinkRotated": "Прежняя ссылка отозвана. Новая ссылка скопирована"
   },
   "settings": {
+    "realityProfile": "Профиль VLESS REALITY",
+    "realityProfileInfo": "При паузе REALITY порт и ключи сохраняются. Для доступа через VLESS нужен работающий XHTTP.",
+    "realityPause": "Приостановить REALITY",
+    "realityResume": "Возобновить REALITY",
+    "realityNeedsXhttp": "Перед паузой REALITY включите XHTTP.",
+    "realityPauseConfirm": "Приостановить доступ через REALITY? Xray перезапустится, активные подключения VLESS могут прерваться.",
+    "realityResumeConfirm": "Возобновить доступ через REALITY? Xray перезапустится, активные подключения VLESS могут прерваться.",
+    "realityPaused": "Доступ через REALITY приостановлен.",
+    "realityResumed": "Доступ через REALITY восстановлен.",
+    "xhttpNeedsReality": "Перед отключением XHTTP возобновите REALITY.",
+    "xhttpPathPlaceholder": "Сохранённый путь или новый, если его ещё нет",
     "xrayLogLevel": "Уровень журнала Xray",
     "xrayLogWarning": "Предупреждения и ошибки",
     "xrayLogError": "Только ошибки",

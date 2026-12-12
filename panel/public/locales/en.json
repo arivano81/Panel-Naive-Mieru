@@ -166,6 +166,17 @@
     "subLinkRotated": "Previous link revoked. New link copied"
   },
   "settings": {
+    "realityProfile": "VLESS REALITY profile",
+    "realityProfileInfo": "Pausing REALITY retains the port and profile keys. VLESS access requires a working XHTTP profile.",
+    "realityPause": "Pause REALITY",
+    "realityResume": "Resume REALITY",
+    "realityNeedsXhttp": "Enable XHTTP before pausing REALITY.",
+    "realityPauseConfirm": "Pause REALITY access? Xray will restart and active VLESS connections may be interrupted.",
+    "realityResumeConfirm": "Resume REALITY access? Xray will restart and active VLESS connections may be interrupted.",
+    "realityPaused": "REALITY access paused.",
+    "realityResumed": "REALITY access restored.",
+    "xhttpNeedsReality": "Resume REALITY before disabling XHTTP.",
+    "xhttpPathPlaceholder": "Uses the saved path or generates a new one",
     "xrayLogLevel": "Xray log level",
     "xrayLogWarning": "Warnings and errors",
     "xrayLogError": "Errors only",

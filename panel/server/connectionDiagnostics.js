@@ -25,7 +25,8 @@ function buildUserConnectionDiagnostics(user, config, diagnostics, access, hy2On
   };
   const protocols = selectedProtocols(user).flatMap(name => {
     const checks = definitions[name];
-    const result = { name, ...checks, ready: access.active && Object.values(checks).every(value => value === true) };
+    const disabled = name === 'vless' && config.stack?.vlessReality === false;
+    const result = { name, ...checks, disabled, ready: !disabled && access.active && Object.values(checks).every(value => value === true) };
     if (name === 'hy2') result.onlineClients = hy2OnlineClients;
     if (name !== 'vless' || config.stack?.vlessXhttp !== true) return [result];
     const xhttp = { installed: true,

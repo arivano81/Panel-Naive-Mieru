@@ -58,26 +58,26 @@
     },
     {
       "name": "hysteria2",
-      "version": "app/v2.12.3",
-      "source": "https://github.com/apernet/hysteria",
-      "sourceRef": "app/v2.12.3",
-      "sourceCommit": "e1366b173ccf5706e1e4630fe8aa654a4b574085",
+      "version": "app/v2.14.0",
+      "source": "https://github.com/HyNetworks/hysteria",
+      "sourceRef": "app/v2.14.0",
+      "sourceCommit": "c2b181e0b0e72b077e4b0b7297735af14d1f9929",
       "license": "NOASSERTION",
       "artifacts": [
         {
           "arch": "linux-amd64",
-          "url": "https://github.com/apernet/hysteria/releases/download/app/v2.12.3/hysteria-linux-amd64",
-          "sha256": "8c7a68a906998b747a0db87586e364f995fbfddb95693ae6e2fdb68a6e920d3e"
+          "url": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/hysteria-linux-amd64",
+          "sha256": "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2"
         },
         {
           "arch": "linux-arm64",
-          "url": "https://github.com/apernet/hysteria/releases/download/app/v2.12.3/hysteria-linux-arm64",
-          "sha256": "c8dc653c3ba0a28d29a26b8fa52d2086f27c0927afddce95c09965e7174e78b0"
+          "url": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/hysteria-linux-arm64",
+          "sha256": "e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab"
         },
         {
           "arch": "linux-armv7",
-          "url": "https://github.com/apernet/hysteria/releases/download/app/v2.12.3/hysteria-linux-arm",
-          "sha256": "cc4bc596c2db473dd7ec1bbcc3cd10e0cb60302759facd95e0be73bc8751e110"
+          "url": "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/hysteria-linux-arm",
+          "sha256": "50a7a9ac1ab0660ebfae0651f03faa234c7d99d0701806e10a7f5060857647ab"
         }
       ]
     },

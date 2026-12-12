@@ -50,19 +50,19 @@ fi
 log()  { echo "$1"; }
 step() { echo "STEP:$1"; }
 
-HY_VERSION="app/v2.12.3"
+HY_VERSION="app/v2.14.0"
 case "$(uname -m)" in
   x86_64|amd64)
     HY_ARCH="amd64"
-    HY_SHA256="8c7a68a906998b747a0db87586e364f995fbfddb95693ae6e2fdb68a6e920d3e"
+    HY_SHA256="fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2"
     ;;
   aarch64|arm64)
     HY_ARCH="arm64"
-    HY_SHA256="c8dc653c3ba0a28d29a26b8fa52d2086f27c0927afddce95c09965e7174e78b0"
+    HY_SHA256="e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab"
     ;;
   armv7l|armv7)
     HY_ARCH="arm"
-    HY_SHA256="cc4bc596c2db473dd7ec1bbcc3cd10e0cb60302759facd95e0be73bc8751e110"
+    HY_SHA256="50a7a9ac1ab0660ebfae0651f03faa234c7d99d0701806e10a7f5060857647ab"
     ;;
   *)
     log "ERROR: unsupported architecture for Hysteria2: $(uname -m)"
@@ -108,7 +108,7 @@ log "▶ Загрузка Hysteria2 (arch: ${HY_ARCH})..."
 # ══════════════════════════════════════════════════════
 
 log "  Закреплённая версия: ${HY_VERSION}"
-HY_URL="https://github.com/apernet/hysteria/releases/download/${HY_VERSION}/hysteria-linux-${HY_ARCH}"
+HY_URL="https://github.com/HyNetworks/hysteria/releases/download/${HY_VERSION}/hysteria-linux-${HY_ARCH}"
 HY_WORK=$(mktemp -d /tmp/vertaflux-hysteria.XXXXXX)
 HY_CANDIDATE="${HY_WORK}/hysteria"
 trap 'rm -rf "${HY_WORK:-}"' EXIT

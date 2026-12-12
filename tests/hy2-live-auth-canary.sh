@@ -5,12 +5,22 @@
   hybin=/usr/local/bin/hysteria
   hy_port=18448
   echo_port=19090
-  installer="$root/panel/scripts/install_hysteria.sh"
-  hy_version=$(sed -nE 's/^HY_VERSION="([^"]+)"$/\1/p' "$installer")
-  hy_sha=$(sed -nE 's/^[[:space:]]+HY_SHA256="([a-f0-9]+)"$/\1/p' "$installer" | sed -n '1p')
-  curl -fsSL --retry 3 "https://github.com/apernet/hysteria/releases/download/$hy_version/hysteria-linux-amd64" -o "$work/hysteria"
-  printf '%s  %s\n' "$hy_sha" "$work/hysteria" | sha256sum -c
-  install -m 0755 "$work/hysteria" "$hybin"
+  fetch_hy2() {
+    local url=$1 checksum=$2 destination=$3
+    curl -fsSL --retry 3 "$url" -o "$destination"
+    printf '%s  %s\n' "$checksum" "$destination" | sha256sum -c
+    chmod 0755 "$destination"
+  }
+  manifest="$root/supply-chain/components.json"
+  previous="$work/hysteria-previous"
+  candidate="$work/hysteria-candidate"
+  candidate_asset=$(jq -ce '.components[] | select(.name == "hysteria2") |
+    .artifacts[] | select(.arch == "linux-amd64")' "$manifest")
+  fetch_hy2 https://github.com/HyNetworks/hysteria/releases/download/app/v2.12.3/hysteria-linux-amd64 \
+    8c7a68a906998b747a0db87586e364f995fbfddb95693ae6e2fdb68a6e920d3e "$previous"
+  fetch_hy2 "$(jq -er '.url' <<< "$candidate_asset")" "$(jq -er '.sha256' <<< "$candidate_asset")" "$candidate"
+  "$candidate" version >/dev/null
+  install -m 0755 "$previous" "$hybin"
   id hysteria >/dev/null 2>&1 || useradd --system --user-group hysteria
   install -d -m 0750 -o root -g hysteria /etc/hysteria
   install -m 0640 -o root -g hysteria "$work/tls.key" /etc/hysteria/fixture.key
@@ -26,6 +36,9 @@ auth:
 trafficStats:
   listen: 127.0.0.1:9999
   secret: fixture-stats-secret
+acl:
+  inline:
+    - direct(all)
 EOF
   chown root:hysteria /etc/hysteria/config.yaml
   chmod 0640 /etc/hysteria/config.yaml
@@ -86,11 +99,11 @@ NODE
   }
   hy_pid() { systemctl show hysteria-server -p MainPID --value; }
   start_client() {
-    local name=$1 socks=$2
+    local name=$1 socks=$2 client_bin=${3:-$hybin}
     jq -nc --arg server "127.0.0.1:$hy_port" --arg auth "$name:fixture-hy2-password" \
       --arg sni "$domain" --arg listen "127.0.0.1:$socks" \
       '{$server,$auth,tls:{$sni},socks5:{$listen}}' > "$work/hy2-client-$socks.json"
-    "$hybin" client --config "$work/hy2-client-$socks.json" > "$work/hy2-client-$socks.log" 2>&1 &
+    "$client_bin" client --config "$work/hy2-client-$socks.json" > "$work/hy2-client-$socks.log" 2>&1 &
     children+=("$!")
     for _ in {1..24}; do
       if [[ $(curl -fs --noproxy '' --max-time 1 --socks5-hostname "127.0.0.1:$socks" "http://127.0.0.1:$echo_port/ping" || true) == pong ]]; then return; fi
@@ -195,11 +208,52 @@ NODE
   fi
   systemctl restart hysteria-server
   traffic_a | jq -e --argjson before "$after_quota" '.hy2MB >= $before.hy2MB and .usedMB >= 5' >/dev/null
-  start_client live-b 19014
+  start_client live-b 19019
   jq '.socks5.listen = "127.0.0.1:19015"' "$work/hy2-client-19013.json" > "$work/hy2-client-19015.json"
-  timeout 8 "$hybin" client --config "$work/hy2-client-19015.json" > "$work/hy2-quota-rejected.log" 2>&1 || true
-  grep -F 'authentication error, HTTP status code:' "$work/hy2-quota-rejected.log"
+  assert_quota_rejected() {
+    timeout 6 "$previous" client --config "$work/hy2-client-19015.json" > "$work/hy2-quota-rejected.log" 2>&1 || true
+    grep -Fq 'authentication error, HTTP status code:' "$work/hy2-quota-rejected.log"
+  }
+  assert_quota_rejected
   echo 'Hysteria2 traffic: upload/download counted once, unsampled bytes saved during stop, quota enforced after both restarts'
+
+  cp /etc/hysteria/config.yaml "$work/hy2-before-binary-update.yaml"
+  identities "$db" > "$work/hy2-before-binary-identities"
+  unit_identity caddy-naive mita xray pm2-root > "$work/hy2-before-binary-units"
+  quota_before=$(traffic_a)
+  id_b=$(jq -er '.id' "$work/hy2-live-b.json")
+  subscription_b() {
+    curl -fsS -b "$work/cookies" "$api/api/users/$id_b/sub-link" | jq -er '.link'
+  }
+  subscription_b > "$work/hy2-before-binary-link"
+
+  replace_hy2() {
+    local binary=$1 socks=$2 initial_pid
+    initial_pid=$(hy_pid)
+    systemctl stop hysteria-server
+    install -m 0755 "$binary" "$hybin.new"
+    mv -f "$hybin.new" "$hybin"
+    cmp "$binary" "$hybin"
+    systemctl start hysteria-server
+    start_client live-b "$socks" "$previous"
+    [[ $(hy_pid) != "$initial_pid" ]]
+    hy2_curl "$socks" download -o "$work/hy2-binary-download"
+    [[ $(stat -c '%s' "$work/hy2-binary-download") == 2097152 ]]
+    assert_quota_rejected
+    traffic_a | jq -e --argjson before "$quota_before" '.hy2MB >= $before.hy2MB and .usedMB >= $before.usedMB' >/dev/null
+    cmp /etc/hysteria/config.yaml "$work/hy2-before-binary-update.yaml"
+    identities "$db" | cmp - "$work/hy2-before-binary-identities"
+    subscription_b | cmp - "$work/hy2-before-binary-link"
+    unit_identity caddy-naive mita xray pm2-root | cmp - "$work/hy2-before-binary-units"
+  }
+
+  replace_hy2 "$candidate" 19021
+  echo 'Hysteria2 binary upgrade: previous client transferred data with unchanged legacy ACL, subscription and quota enforcement'
+  replace_hy2 "$previous" 19022
+  echo 'Hysteria2 rollback: restored previous binary, counters and exhausted quota survived, other services kept their PIDs'
+  replace_hy2 "$candidate" 19023
+  # The close canary uses this port for its peer with the newly pinned client.
+  start_client live-b 19014
 
   source "$root/tests/hy2-quic-close-canary.sh"
 )

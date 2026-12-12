@@ -64,8 +64,10 @@
     COMPONENT_REGISTRY="$work/components-before.json"
     write_component_registry
   )
-  jq -e '.components.hysteria2.installed and
-    (.components.hysteria2.version | test("^v?2\\.12\\.3$") | not)' "$work/components-before.json" >/dev/null
+  expected_hy2=$(jq -er '.components[] | select(.name == "hysteria2").version | ltrimstr("app/v")' \
+    "$root/supply-chain/components.json")
+  jq -e --arg hy2 "$expected_hy2" '.components.hysteria2.installed and
+    ((.components.hysteria2.version | ltrimstr("v")) != $hy2)' "$work/components-before.json" >/dev/null
   units=(caddy-naive mita hysteria-server xray)
   binaries=(/usr/local/bin/caddy-naive /usr/bin/mita /usr/local/bin/hysteria /usr/local/bin/xray)
   for unit in "${units[@]}"; do systemctl is-active --quiet "$unit"; done
@@ -94,11 +96,11 @@
   sha256sum "${binaries[@]}" | cmp - "$work/components-before-sha"
   identities "$db" | cmp - "$work/components-expected-identities"
   expected_mita=$(jq -er '.components[] | select(.name == "mita").version' "$root/supply-chain/components.json")
-  jq -e --arg mita "$expected_mita" '.components |
+  jq -e --arg mita "$expected_mita" --arg hy2 "$expected_hy2" '.components |
     .caddyNaive.releaseVerified and (.caddyNaive.version == "v2.11.7-naive2") and
     ((.mieru.version | ltrimstr("v")) == $mita) and
     (.vless.version | test("^v?26\\.11\\.9$")) and
-    (.hysteria2.version | test("^v?2\\.12\\.3$")) and
+    ((.hysteria2.version | ltrimstr("v")) == $hy2) and
     (.openflux.installed == false and .openflux.version == "")' /etc/vertaflux/components.json >/dev/null
   login
   links | cmp - "$work/components-before-links"

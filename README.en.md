@@ -381,6 +381,10 @@ Download the **Mieru JSON** or **Universal Config** from the Users page.
 Installed explicitly by the administrator from **Settings** and then enabled for selected users as
 a third shared-pool protocol. Link format: `hysteria2://username:password@domain:443?sni=domain&insecure=0#username`.
 
+The installer pins Hysteria2 `2.14.0` and verifies SHA-256. The Debian 13 VM checks an
+upgrade from 2.12.3 and a return to the previous binary with the same configuration,
+subscription and quota. [Compatibility matrix](docs/supply-chain.md#версии-и-совместимость)
+
 | Client | Platform |
 |--------|----------|
 | [ShadowRocket](https://apps.apple.com/app/shadowrocket/id932747118) | iOS |

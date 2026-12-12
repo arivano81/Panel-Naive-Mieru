@@ -6,7 +6,7 @@ set -euo pipefail
 [[ ${EUID:-$(id -u)} -eq 0 ]] || { echo 'Run as root.' >&2; exit 1; }
 command -v python3 >/dev/null || { echo 'python3 is required.' >&2; exit 1; }
 
-target_mieru=${VERTAFLUX_MIERU_TARGET:-3.38.0}
+target_mieru=${VERTAFLUX_MIERU_TARGET:-3.40.0}
 output=${1:-./vertaflux-inventory-$(date -u +%Y%m%dT%H%M%SZ).txt}
 [[ ! -e "$output" ]] || { echo "Refusing to overwrite: $output" >&2; exit 1; }
 umask 077

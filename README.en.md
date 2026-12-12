@@ -555,7 +555,7 @@ Run `ip -6 route show default` and `sudo bash update.sh --doctor` on the server.
 
 The VertaFlux installer and updater leave system IPv6 settings and `/etc/gai.conf` under the administrator's control. `--doctor` reports `/etc/sysctl.d/99-vertaflux-disable-ipv6.conf` if a previous installer left it behind. Review that file against the VPS network settings before enabling IPv6.
 
-Mita 3.38.0 selects one address before dialing. The VertaFlux default prefers IPv4 when both A and AAAA records exist, and uses IPv6 for AAAA-only hosts. An explicit DNS policy takes precedence. On an existing installation, the new policy takes effect after applying the configuration and restarting Mita during a maintenance window. [Mieru DNS policies](https://github.com/enfein/mieru/blob/v3.38.0/docs/server-install.md#dns-policy)
+Mita 3.40.0 selects one address before dialing. The VertaFlux default prefers IPv4 when both A and AAAA records exist, and uses IPv6 for AAAA-only hosts. An explicit DNS policy takes precedence. On an existing installation, the new policy takes effect after applying the configuration and restarting Mita during a maintenance window. [Mieru DNS policies](https://github.com/enfein/mieru/blob/v3.40.0/docs/server-install.md#dns-policy)
 
 OpenFlux `v0.17.1` in L4/Direct mode connects to destination hosts over IPv4. For an AAAA-only destination, choose a protocol with IPv6 support, such as Hysteria2 or VLESS. [OpenFlux implementation](https://github.com/p1neappleXpress/OpenFlux/blob/v0.17.1/tunnel/tunnel.go)
 

@@ -4,6 +4,10 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
+const manifest = require('../supply-chain/components.json');
+const mita = manifest.components.find(item => item.name === 'mita');
+const client = manifest.components.find(item => item.name === 'mieru-client');
+const digest = (component, arch) => component.artifacts.find(item => item.arch === arch).sha256;
 const files = {
   install: fs.readFileSync(path.join(root, 'install.sh'), 'utf8'),
   update: fs.readFileSync(path.join(root, 'update.sh'), 'utf8'),
@@ -25,17 +29,18 @@ function ok(condition, description) {
 console.log('Mieru dependency supply-chain regression test');
 
 for (const [name, source] of Object.entries(files)) {
-  ok(source.includes('MIERU_VERSION="3.38.0"'), `${name} pins Mieru 3.38.0`);
+  const component = name === 'cascade' ? client : mita;
+  ok(source.includes(`MIERU_VERSION="${component.version}"`), `${name} matches its manifest version`);
   ok(!source.includes('repos/enfein/mieru/releases/latest'), `${name} does not resolve Mieru through latest`);
 }
 
-ok(files.install.includes('5170555aace38f76862541587b632d61848bba12f2e845b057977c9f9257e59a'),
+ok(files.install.includes(digest(mita, 'linux-amd64')) && files.update.includes(digest(mita, 'linux-amd64')),
   'clean install pins the official amd64 mita checksum');
-ok(files.update.includes('63f377deb6355682a0b5e060c5ee3e0838a5f879afa4c2905bd20a692728903c'),
+ok(files.update.includes(digest(mita, 'linux-arm64')),
   'updater pins the official arm64 mita checksum');
-ok(files.cascade.includes('648e382183eb87480c5ac52726f0417a2fd970cf79831d00137bf7bc4798abae'),
+ok(files.cascade.includes(digest(client, 'linux-amd64')),
   'cascade pins the official amd64 mieru-client checksum');
-ok(files.cascade.includes('7dc6dcd8f1dca9ee97c71dbc98d28d87d25b3e6c3dd0562c64614f0d95001be9'),
+ok(files.cascade.includes(digest(client, 'linux-arm64')),
   'cascade pins the official arm64 mieru-client checksum');
 
 for (const [name, source] of Object.entries(files)) {

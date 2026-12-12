@@ -18,21 +18,21 @@
     },
     {
       "name": "mita",
-      "version": "3.38.0",
+      "version": "3.40.0",
       "source": "https://github.com/enfein/mieru",
-      "sourceRef": "v3.38.0",
-      "sourceCommit": "b961978c3be9dd26b94158487c760858e19d1db2",
+      "sourceRef": "v3.40.0",
+      "sourceCommit": "9812207bb8aefc3dd4dcc6a5ce268bf5e28b6c54",
       "license": "NOASSERTION",
       "artifacts": [
         {
           "arch": "linux-amd64",
-          "url": "https://github.com/enfein/mieru/releases/download/v3.38.0/mita_3.38.0_amd64.deb",
-          "sha256": "5170555aace38f76862541587b632d61848bba12f2e845b057977c9f9257e59a"
+          "url": "https://github.com/enfein/mieru/releases/download/v3.40.0/mita_3.40.0_amd64.deb",
+          "sha256": "4de66f6e8617a92fe5a873bb29ef792cb43a0bc729ecec179b955d135645dabb"
         },
         {
           "arch": "linux-arm64",
-          "url": "https://github.com/enfein/mieru/releases/download/v3.38.0/mita_3.38.0_arm64.deb",
-          "sha256": "63f377deb6355682a0b5e060c5ee3e0838a5f879afa4c2905bd20a692728903c"
+          "url": "https://github.com/enfein/mieru/releases/download/v3.40.0/mita_3.40.0_arm64.deb",
+          "sha256": "07838f0e89049343eb9ab8f30d882be0ba240c696342036b52f140d3c5fa059e"
         }
       ]
     },

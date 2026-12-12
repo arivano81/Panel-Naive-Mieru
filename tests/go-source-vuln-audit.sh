@@ -21,7 +21,7 @@ while IFS=$'\t' read -r component source ref commit; do
   [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ && "$commit" =~ ^[a-f0-9]{40}$ ]] || {
     echo "unpinned source revision for $component" >&2; exit 2;
   }
-  # Mita and mieru-client intentionally share one source commit; scan it once.
+  # Scan each source commit once even if multiple artifacts share it.
   [[ -z "${scanned_commits[$commit]:-}" ]] || continue
   scanned_commits[$commit]=1
 

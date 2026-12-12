@@ -60,10 +60,10 @@ NODE
   systemctl restart mita
 
   mieru_port=$(jq -er '.mieruPortStart' "$config")
-  version=$(mita version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
-  [[ $version == 3.38.0 ]]
-  curl -fsSL --retry 3 "https://github.com/enfein/mieru/releases/download/v$version/mieru_${version}_amd64.deb" -o "$work/ip-family-mieru.deb"
-  printf '%s  %s\n' 648e382183eb87480c5ac52726f0417a2fd970cf79831d00137bf7bc4798abae "$work/ip-family-mieru.deb" | sha256sum -c
+  client_asset=$(jq -ce '.components[] | select(.name == "mieru-client") |
+    .artifacts[] | select(.arch == "linux-amd64")' "$root/supply-chain/components.json")
+  curl -fsSL --retry 3 "$(jq -er '.url' <<< "$client_asset")" -o "$work/ip-family-mieru.deb"
+  printf '%s  %s\n' "$(jq -er '.sha256' <<< "$client_asset")" "$work/ip-family-mieru.deb" | sha256sum -c
   dpkg-deb -x "$work/ip-family-mieru.deb" "$work/ip-family-mieru"
   jq -n --arg name "$name" --arg password "$password" --argjson port "$mieru_port" '
     {profiles:[{profileName:"fixture",user:{$name,$password},servers:[{ipAddress:"127.0.0.1",portBindings:[{$port,protocol:"TCP"}]}]}],

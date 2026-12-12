@@ -170,6 +170,33 @@ start_mita 3.38.0
 check_client
 echo 'The same client works against Mita 3.38.0 with the preserved hash'
 
+if $package_mode; then
+  target=$(jq -er '.components[] | select(.name == "mita").version' "$root/supply-chain/components.json")
+  cp -p "$MITA_CONFIG_FILE" "$work/before-mita-upgrade.pb"
+  "$mita" describe config | jq -S '{users, portBindings, dns}' > "$work/before-mita-upgrade.json"
+  systemctl show caddy-naive pm2-root -p MainPID -p InvocationID > "$work/before-mita-upgrade-units"
+  (
+    export VERTAFLUX_UPDATE_LIBRARY_ONLY=1
+    source "$root/update.sh"
+    update_mieru
+  )
+  [[ $(dpkg-query -W -f='${Version}' mita) == "$target" ]]
+  active_version=$("$mita" version)
+  [[ ${active_version#v} == "$target" ]]
+  systemctl is-active --quiet mita
+  check_client
+  "$mita" describe config | jq -S '{users, portBindings, dns}' | cmp - "$work/before-mita-upgrade.json"
+  echo "Production updater installed Mita $target; Mieru 3.34.0 reused its original account and transferred data"
+
+  stop_mita
+  cp -p "$work/before-mita-upgrade.pb" "$MITA_CONFIG_FILE"
+  start_mita 3.38.0
+  check_client
+  "$mita" describe config | jq -S '{users, portBindings, dns}' | cmp - "$work/before-mita-upgrade.json"
+  systemctl show caddy-naive pm2-root -p MainPID -p InvocationID | cmp - "$work/before-mita-upgrade-units"
+  echo 'Rollback to the previous Mita 3.38.0 package and configuration restored connectivity without restarting the panel or Caddy'
+fi
+
 stop_mita
 cp -p "$work/original.pb" "$MITA_CONFIG_FILE"
 start_mita 3.34.0

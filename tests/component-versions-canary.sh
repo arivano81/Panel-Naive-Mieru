@@ -93,9 +93,10 @@
   unit_identity "${units[@]}" | cmp - "$work/components-before-units"
   sha256sum "${binaries[@]}" | cmp - "$work/components-before-sha"
   identities "$db" | cmp - "$work/components-expected-identities"
-  jq -e '.components |
+  expected_mita=$(jq -er '.components[] | select(.name == "mita").version' "$root/supply-chain/components.json")
+  jq -e --arg mita "$expected_mita" '.components |
     .caddyNaive.releaseVerified and (.caddyNaive.version == "v2.11.7-naive2") and
-    (.mieru.version | test("^v?3\\.38\\.0$")) and
+    ((.mieru.version | ltrimstr("v")) == $mita) and
     (.vless.version | test("^v?26\\.11\\.9$")) and
     (.hysteria2.version | test("^v?2\\.12\\.3$")) and
     (.openflux.installed == false and .openflux.version == "")' /etc/vertaflux/components.json >/dev/null

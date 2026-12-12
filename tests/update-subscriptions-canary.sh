@@ -206,6 +206,31 @@ cmp "$panel/server/xrayConfig.js" "$root/panel/server/xrayConfig.js"
 for unit in caddy-naive mita xray pm2-root; do systemctl is-active --quiet "$unit"; done
 login
 capture "$work/after"
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$api/api/users/export.xlsx")" = 401
+curl -fsS -b "$work/cookies" -D "$work/export-headers" "$api/api/users/export.xlsx" -o "$work/users.xlsx"
+grep -qi '^cache-control: no-store' "$work/export-headers"
+python3 - "$work" <<'PY'
+import pathlib
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+
+work = pathlib.Path(sys.argv[1])
+main = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+with zipfile.ZipFile(work / 'users.xlsx') as workbook:
+    sheet = ET.fromstring(workbook.read('xl/worksheets/sheet1.xml'))
+    links = ET.fromstring(workbook.read('xl/worksheets/_rels/sheet1.xml.rels'))
+    assert workbook.testzip() is None
+    header = [cell.text for cell in sheet.find(f'{main}sheetData')[0].iter(f'{main}t')]
+    assert header == ['id', 'username', 'email', 'status', 'protocols', 'quota_mb',
+                      'used_mb', 'created_at', 'expires_at', 'subscription_url']
+    assert {node.attrib['Target'] for node in links} == {
+        (work / 'after' / f'fixture-{name}.link').read_text().strip() for name in ('a', 'b')
+    }
+    assert not list(sheet.iter(f'{main}f'))
+    assert b'fixture-password' not in workbook.read('xl/worksheets/sheet1.xml')
+PY
+echo 'Authenticated XLSX export preserved subscription links and omitted account secrets'
 diff -qr "$work/before" "$work/after"
 source "$root/tests/subscription-cache-canary.sh"
 source "$root/tests/subscription-privacy-canary.sh"

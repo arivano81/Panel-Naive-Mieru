@@ -237,6 +237,11 @@ primary-service isolation canary on Debian 13 CI.
 
 ### Users and client delivery
 
+Select **Export users** to download an XLSX file with account status, protocols,
+quotas, usage, and clickable subscription links. The export requires administrator
+access. It omits passwords and keys. Keep the file private because its subscription
+links provide access to client profiles.
+
 Create a user, choose only the protocols installed on the server, then use **Config** to export a
 Naive link, Mieru JSON/link, Hysteria2 URI, VLESS REALITY/XHTTP URI, universal sing-box JSON, QR,
 or one smart subscription URL. Expiry and quota suspension apply to all managed protocols without

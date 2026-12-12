@@ -272,6 +272,7 @@ function handleDelegatedClick(e) {
 
     // ── Users page
     case 'open-add-user':    openAddUser(); break;
+    case 'export-users':     exportUsers(); break;
     case 'close-user-modal': closeUserModal(); break;
     case 'save-user':        saveUser(); break;
     case 'gen-password':     generatePassword(); break;
@@ -801,6 +802,22 @@ async function applyFoolproofGates(count) {
     btn.classList.remove('is-disabled');
     btn.title = ''; btn.style.opacity = ''; btn.style.cursor = '';
   });
+}
+
+async function exportUsers() {
+  const button = el('btn-export-users');
+  button.disabled = true;
+  try {
+    const response = await fetch(apiUrl('/api/users/export.xlsx'), { credentials: 'same-origin' });
+    if (!response.ok || !response.headers.get('Content-Type')?.includes('spreadsheetml')) {
+      throw new Error(t('users.exportFailed'));
+    }
+    downloadBlob(await response.blob(), 'vertaflux-users.xlsx');
+  } catch {
+    toast(t('users.exportFailed'), 'error');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderUsersTable(users) {

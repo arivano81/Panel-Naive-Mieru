@@ -71,6 +71,8 @@
   "users": {
     "title": "Users",
     "addUser": "Add User",
+    "export": "Export users",
+    "exportFailed": "Could not download the user list",
     "username": "Username",
     "email": "Email",
     "expiry": "Expiry",

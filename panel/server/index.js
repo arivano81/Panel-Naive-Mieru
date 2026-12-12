@@ -46,6 +46,7 @@ const os             = require('os');
 const { readPanelVersion: resolvePanelVersion } = require('./version');
 const { createUpdateChecker } = require('./updateCheck');
 const { maintenanceProtection } = require('./maintenance');
+const { writeUserExport, XLSX_TYPE } = require('./userExport');
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
 const { checkDnsTls } = require('./networkDiagnostics');
 const { buildUserConnectionDiagnostics } = require('./connectionDiagnostics');
@@ -330,6 +331,10 @@ function subBaseUrl() {
   // Normalize: ensure a scheme, strip trailing slashes.
   if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
   return base.replace(/\/+$/, '');
+}
+
+function userSubscriptionLink(user, base = subBaseUrl()) {
+  return user.sub_token ? `${base}/sub/${user.sub_token}` : null;
 }
 
 // Extract the bare host[:port] from subBaseUrl for the Caddy sub-domain block.
@@ -3188,6 +3193,16 @@ app.get('/api/users', requireAuth, (req, res) => {
   res.json(users);
 });
 
+app.get('/api/users/export.xlsx', requireAuth, (req, res) => {
+  const base = subBaseUrl();
+  const users = getAllUsers().map(user => ({ ...user, protocols: parseUserRow(user).protocols }));
+  const workbook = writeUserExport(users, user => userSubscriptionLink(user, base));
+  res.set('Cache-Control', 'no-store').attachment('vertaflux-users.xlsx').type(XLSX_TYPE);
+  workbook.on('error', () => res.destroy());
+  res.on('close', () => workbook.destroy());
+  workbook.pipe(res);
+});
+
 app.get('/api/users/:id/connection-diagnostics', requireAuth, async (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
@@ -5960,7 +5975,7 @@ app.get('/api/users/:id/sub-link', requireAuth, (req, res) => {
   const token = user.sub_token;
   if (!token) return res.status(409).json({ error: 'User has no subscription token' });
   const base = subBaseUrl();
-  const link = `${base}/sub/${token}`;
+  const link = userSubscriptionLink(user, base);
   res.set('Cache-Control', 'no-store').json({ link, token, base, username: user.username });
 });
 

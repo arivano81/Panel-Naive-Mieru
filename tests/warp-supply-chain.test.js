@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const source = fs.readFileSync(path.join(__dirname, '../panel/scripts/warp_egress.sh'), 'utf8');
+const wgcf = require('../supply-chain/components.json').components.find(item => item.name === 'wgcf');
 let passed = 0;
 let failed = 0;
 function ok(value, message) {
@@ -12,12 +13,10 @@ function ok(value, message) {
 }
 
 console.log('WARP dependency supply-chain regression test');
-ok(source.includes('WGCF_VERSION="2.3.0"'), 'wgcf release is pinned');
-ok(source.includes('01614e38c0eb5f3405232e71cfaf02d64d4809e4988ad8f5a8071af16d193405'),
-  'amd64 checksum from the official release is pinned');
-ok(source.includes('dcadadc42bcc410a4032a6d1c0490ea510e199f0aaaee397dc1aa0fbd27038e8') &&
-   source.includes('903d18ed2a17c78652fa9b73c0a90e94f30e98c007f8db04b95c76941f9d73bf'),
-  'supported ARM checksums are pinned');
+ok(source.includes(`WGCF_VERSION="${wgcf.version}"`), 'wgcf release matches the audited manifest');
+for (const { arch, sha256 } of wgcf.artifacts) {
+  ok(source.includes(`${arch.replace('-', '_')}) echo "${sha256}"`), `${arch} checksum matches the audited asset`);
+}
 ok(!source.includes('releases/latest'), 'installer never falls back to an unreviewed latest asset');
 const checksumAt = source.indexOf('actual="$(sha256sum');
 const installAt = source.indexOf('install -m 0755 "$tmp" /usr/local/bin/wgcf');

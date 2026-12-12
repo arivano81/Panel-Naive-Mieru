@@ -58,7 +58,7 @@ WGCF_DIR="/etc/vertaflux/warp"
 WGCF_ACCOUNT="${WGCF_DIR}/wgcf-account.toml"
 WGCF_PROFILE="${WGCF_DIR}/wgcf-profile.conf"
 WARP_ENDPOINT_HOST="engage.cloudflareclient.com"
-WGCF_VERSION="2.3.0"
+WGCF_VERSION="2.3.1"
 
 # BUG-164: WARP over Cloudflare needs a reduced MTU (1280). With the default
 #   1420/1500 the encrypted reply packets get dropped on the return path, so the
@@ -150,9 +150,9 @@ wgcf_arch() {
 
 wgcf_sha256() {
   case "${1:-}" in
-    linux_amd64) echo "01614e38c0eb5f3405232e71cfaf02d64d4809e4988ad8f5a8071af16d193405" ;;
-    linux_arm64) echo "dcadadc42bcc410a4032a6d1c0490ea510e199f0aaaee397dc1aa0fbd27038e8" ;;
-    linux_armv7) echo "903d18ed2a17c78652fa9b73c0a90e94f30e98c007f8db04b95c76941f9d73bf" ;;
+    linux_amd64) echo "4fb7a136aa470ece11d17949c7db07b040ec9c604742dc8680bcf1889f85d0c8" ;;
+    linux_arm64) echo "710ab2d8ac145d81a4cf0c11bdb0e05914f77ae2a45f67b87e718d84b4cb7301" ;;
+    linux_armv7) echo "de57cf6cdc8678cb15ae1cde75dacca39959e30a3a27482a14b9828da2308f03" ;;
     *) return 1 ;;
   esac
 }

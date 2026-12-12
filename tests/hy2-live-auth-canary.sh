@@ -149,12 +149,39 @@ NODE
   start_client live-a 19011
   begin_stream keep 19011
   survivor=$stream_pid
-  add_hy2 live-c
+  node - "$panel" <<'NODE' > "$work/hy2-import.xlsx"
+const { writeWorkbook } = require(process.argv[2] + '/server/userExport');
+writeWorkbook([{ name: 'Users', rows: [
+  ['username', 'password', 'hysteria2'],
+  ['live-c', 'fixture-hy2-password', 'TRUE'],
+  ['live-d', '', 'TRUE'],
+] }]).pipe(process.stdout);
+NODE
+  unit_identity caddy-naive mita xray > "$work/before-hy2-import-units"
+  upload_hy2() {
+    curl -fsS --max-time 10 -b "$work/cookies" -H "X-CSRF-Token: $csrf" \
+      -H 'Content-Type: application/octet-stream' --data-binary "@$work/hy2-import.xlsx" \
+      "$api/api/users/import/$1"
+  }
+  upload_hy2 preview | jq -e '.canConfirm and (.rows | length == 2)' >/dev/null
+  [[ $(sqlite3 "$db" "SELECT count(*) FROM users WHERE username IN ('live-c', 'live-d');") == 0 ]]
+  import_job=$(upload_hy2 commit | jq -er '.jobId')
+  for _ in {1..100}; do
+    curl -fsS --max-time 2 -b "$work/cookies" "$api/api/users/import/jobs/$import_job" > "$work/hy2-import-result"
+    if jq -e '.status != "running"' "$work/hy2-import-result" >/dev/null; then break; fi
+    sleep 0.25
+  done
+  jq -e '.status == "done" and .applied and (.rows | all(.status == "created"))' "$work/hy2-import-result" >/dev/null
+  unit_identity caddy-naive mita xray | cmp - "$work/before-hy2-import-units"
+  id=$(sqlite3 "$db" "SELECT id FROM users WHERE username='live-c';")
+  token_c=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='live-c';")
+  curl -fsS --max-time 3 -b "$work/cookies" "$api/api/users/import/jobs/$import_job/report.xlsx" -o "$work/hy2-import-report.xlsx"
+  unzip -p "$work/hy2-import-report.xlsx" xl/worksheets/_rels/sheet1.xml.rels > "$work/hy2-import-links"
+  grep -Fq "/sub/$token_c" "$work/hy2-import-links"
   [[ $(hy_pid) == "$live_pid" ]]
   start_client live-c 19012
   begin_stream revoke 19012
   revoked=$stream_pid
-  id=$(jq -er '.id' "$work/hy2-live-c.json")
   api_write -X PUT --data '{"expiry":"2000-01-01T00:00:00Z"}' "$api/api/users/$id" | jq -e '.ok' >/dev/null
   wait_apply
   touch "$work/hy2-release-revoke" "$work/hy2-release-keep"
@@ -167,7 +194,7 @@ NODE
   status=$(curl -sS --noproxy '' --max-time 12 --socks5-hostname 127.0.0.1:19012 -o /dev/null -w '%{http_code}' \
     "http://127.0.0.1:$echo_port/ping" 2>/dev/null || true)
   [[ $status == 000 ]]
-  echo 'Live auth: original stream survived add and suspension, the new user connected, and only the suspended user was disconnected'
+  echo 'Live auth: original stream survived the XLSX batch and suspension, the new user connected, and only the suspended user was disconnected'
 
   traffic_a() {
     curl -fsS --max-time 10 -b "$work/cookies" "$api/api/stats/users" |

@@ -650,7 +650,11 @@
     "failed": "Account not created",
     "starting": "Starting import…",
     "running": "Prepared {{done}} of {{total}}. The panel will apply settings after saving the batch.",
-    "done": "Accounts created: {{count}}.",
+    "done": "Created: {{count}}. Skipped: {{skipped}}.",
+    "apply_applied": "applied",
+    "apply_unchanged": "unchanged",
+    "apply_skipped": "skipped",
+    "apply_failed": "failed",
     "applyError": "Some VPN settings failed to apply. Check service status in the panel.",
     "error": "The import action failed."
   }

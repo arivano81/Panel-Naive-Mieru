@@ -37,12 +37,16 @@ function writeImportTemplate() {
   ]);
 }
 
-function writeImportReport(rows) {
-  return writeWorkbook([{ name: 'Результаты', linkColumn: 5, rows: [
+function writeImportReport(rows, protocols) {
+  const sheets = [{ name: 'Результаты', linkColumn: 5, rows: [
     ['row', 'username', 'email', 'result', 'details', 'subscription_url'],
     ...rows.map(row => [row.row, row.username, row.email, row.status,
       row.issues.map(issue => issue.field + ': ' + issue.message).join('\n'), row.link]),
-  ] }]);
+  ] }];
+  const summary = [['item', 'result'], ['total', rows.length],
+    ...['created', 'skipped', 'failed'].map(status => [status, rows.filter(row => row.status === status).length]),
+    ...Object.entries(protocols || {})];
+  return writeWorkbook([...sheets, { name: 'Итог', rows: summary }]);
 }
 
 async function unpack(input) {
@@ -312,15 +316,18 @@ async function commitImportRows(rows, { prepare, transaction, conflict, insert, 
   }));
   const byRow = new Map(completed.map(row => [row.row, row]));
   const results = rows.map(row => byRow.get(row.row) || publicRow(row));
+  let protocols = null;
   let applied = null;
   if (results.some(row => row.status === 'created')) {
-    try { applied = await apply(); }
-    catch { applied = false; }
+    try {
+      protocols = await apply();
+      applied = Object.values(protocols).every(status => status !== 'failed');
+    } catch { applied = false; }
     if (!applied) for (const row of completed) {
       if (row.status === 'created') row.issues = [{ field: 'vpn', message: 'VPN settings failed to apply' }];
     }
   }
-  return { rows: results, applied };
+  return { rows: results, applied, protocols };
 }
 
 module.exports = {

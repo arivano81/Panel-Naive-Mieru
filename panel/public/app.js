@@ -928,8 +928,17 @@ async function showUserImportJob(initialJob) {
   if (job.status === 'failed') status.textContent = t('userImport.error') + ' ' + job.error;
   else {
     const count = job.rows.filter(row => row.status === 'created').length;
-    status.textContent = t('userImport.done', { count }) +
+    const skipped = job.rows.filter(row => row.status === 'skipped').length;
+    status.textContent = t('userImport.done', { count, skipped }) +
       (job.applied === false ? ' ' + t('userImport.applyError') : '');
+    if (job.protocols) {
+      const names = { caddy: 'Caddy / NaiveProxy', mieru: 'Mieru', hysteria2: 'Hysteria2', xray: 'Xray / VLESS' };
+      const line = document.createElement('span');
+      line.className = 'users-import-protocols';
+      line.textContent = Object.entries(job.protocols).map(([name, result]) =>
+        names[name] + ' · ' + t('userImport.apply_' + result)).join('  |  ');
+      status.append(line);
+    }
     if (count) loadUsers();
   }
 }

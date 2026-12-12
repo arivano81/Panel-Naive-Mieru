@@ -1091,3 +1091,4 @@ select option { background: var(--bg-card); color: var(--text); }
 #users-import-file { max-width: 100%; }
 #users-import-results { max-height: 52vh; margin-top: 12px; overflow: auto; }
 .users-import-dialog .data-table td { white-space: normal; overflow-wrap: anywhere; }
+.users-import-protocols { display: block; margin-top: 6px; }

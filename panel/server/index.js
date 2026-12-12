@@ -3261,14 +3261,15 @@ app.post('/api/users/import/preview', requireAuth, importBody, async (req, res, 
 
 app.post('/api/users/import/commit', requireAuth, importBody, async (req, res, next) => {
   try {
+    const digest = importFingerprint(req.body);
     const preview = req.session.userImportPreview;
     const existing = getImportJob(req.sessionID);
-    if (!preview || preview.expires <= Date.now() || preview.digest !== importFingerprint(req.body))
+    if (existing && existing === activeImportJob && existing.digest === digest)
+      return res.status(202).json({ jobId: existing.id });
+    if (!preview || preview.expires <= Date.now() || preview.digest !== digest)
       return res.status(409).json({ error: 'Preview this exact workbook before confirming' });
-    if (activeImportJob) {
-      if (existing === activeImportJob) return res.status(202).json({ jobId: existing.id });
+    if (activeImportJob)
       return res.status(409).json({ error: 'A different import is running; retry after it finishes' });
-    }
     const source = await readImport(req.body);
     const rows = inspectUserImport(source);
     if (rows.some(row => row.status === 'invalid'))
@@ -3276,7 +3277,7 @@ app.post('/api/users/import/commit', requireAuth, importBody, async (req, res, n
     if (activeImportJob) return res.status(409).json({ error: 'An import is already running' });
     if (!db) return res.status(503).json({ error: 'Persistent database is unavailable' });
     delete req.session.userImportPreview;
-    const job = { id: uuidv4(), status: 'running', expires: Infinity, processed: 0,
+    const job = { id: uuidv4(), digest, status: 'running', expires: Infinity, processed: 0,
       total: rows.filter(row => row.status === 'ready').length };
     for (const [key, value] of importJobs) {
       if (value.expires <= Date.now()) importJobs.delete(key);
@@ -3317,7 +3318,11 @@ app.post('/api/users/import/commit', requireAuth, importBody, async (req, res, n
       link: userSubscriptionLink,
       async apply() {
         const result = await applyAllConfigsAsync();
-        return ['caddyOk', 'mitaOk', 'hy2Ok', 'xrayOk'].every(field => result[field] !== false);
+        const components = { caddy: 'caddyOk', mieru: 'mitaOk', hysteria2: 'hy2Ok', xray: 'xrayOk' };
+        return Object.fromEntries(Object.entries(components).map(([name, ok]) => {
+          const skipped = result.skipped?.[name];
+          return [name, !result[ok] ? 'failed' : skipped === 'unchanged' ? 'unchanged' : skipped ? 'skipped' : 'applied'];
+        }));
       },
       progress: processed => { job.processed = processed; },
     }).then(result => {
@@ -3341,8 +3346,8 @@ app.post('/api/users/import/commit', requireAuth, importBody, async (req, res, n
   }
 });
 
-function publicImportJob({ id, status, processed, total, applied, error, rows }) {
-  return { id, status, processed, total, applied, error, rows: rows?.map(publicRow) };
+function publicImportJob({ id, status, processed, total, applied, protocols, error, rows }) {
+  return { id, status, processed, total, applied, protocols, error, rows: rows?.map(publicRow) };
 }
 
 app.get('/api/users/import/status', requireAuth, (req, res) => {
@@ -3362,7 +3367,7 @@ app.get('/api/users/import/jobs/:jobId/report.xlsx', requireAuth, (req, res) => 
   res.set('Cache-Control', 'no-store');
   if (job?.id !== req.params.jobId || !job.rows)
     return res.status(404).json({ error: 'Import report expired or unavailable' });
-  sendUsersWorkbook(res, writeImportReport(job.rows), 'vertaflux-users-import-report.xlsx');
+  sendUsersWorkbook(res, writeImportReport(job.rows, job.protocols), 'vertaflux-users-import-report.xlsx');
 });
 
 app.get('/api/users/export.xlsx', requireAuth, (req, res) => {

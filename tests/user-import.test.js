@@ -158,6 +158,7 @@ async function run() {
     const result = await finish(jobId);
     assert.equal(result.status, 'done');
     assert.equal(result.applied, true);
+    assert.deepEqual(result.protocols, { caddy: 'applied', mieru: 'applied', hysteria2: 'applied', xray: 'applied' });
     assert.equal(result.rows.filter(row => row.status === 'created').length, 8);
     assert.equal(result.rows[1].status, 'skipped');
     assert.equal(backups, 1);

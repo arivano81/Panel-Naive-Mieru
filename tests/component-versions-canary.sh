@@ -82,7 +82,12 @@
   }
   login
   links > "$work/components-before-links"
-  bash "$root/update.sh" --panel-only -y > "$work/components-panel-update.log" ||
+  env -u PANEL_GITHUB_TOKEN -u GITHUB_TOKEN -u GH_TOKEN \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$work/no-remote.insteadOf" \
+    GIT_CONFIG_VALUE_0=https://github.com/arivano81/Panel-Naive-Mieru.git \
+    bash "$root/update.sh" --panel-only -y > "$work/components-panel-update.log" ||
+    { cat "$work/components-panel-update.log" >&2; exit 1; }
+  cmp "$root/panel/server/index.js" "$panel/server/index.js" ||
     { cat "$work/components-panel-update.log" >&2; exit 1; }
   grep -Fq 'proxy processes, executables and configs unchanged' "$work/components-panel-update.log"
   unit_identity "${units[@]}" | cmp - "$work/components-before-units"

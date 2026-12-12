@@ -66,7 +66,12 @@
   rejected 19166 127.0.0.1
   mita_pid=$(systemctl show mita -p MainPID --value)
   change_user '{"mieruAllowPrivateIP":true}'
-  [[ $(systemctl show mita -p MainPID --value) != "$mita_pid" ]]
+  if [[ $(systemctl show mita -p MainPID --value) == "$mita_pid" ]]; then
+    sqlite3 "$db" "SELECT username, mieruAllowPrivateIP FROM users WHERE id='$id';" >&2
+    mita describe config | jq --arg user "$user" '.users[] | select(.name == $user) | {name,allowPrivateIP}' >&2
+    echo 'Mita did not restart after a private address permission change' >&2
+    exit 1
+  fi
   start_client 19168 "$old_password"
   request 19168 "$private"
   rejected 19168 127.0.0.1

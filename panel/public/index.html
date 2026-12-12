@@ -10,8 +10,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <!-- QR code library (self-contained, no external dep required) -->
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -458,6 +456,19 @@
             <p style="margin-bottom:12px;color:var(--text-secondary);font-size:13px" data-i18n="config.downloadNote">
               The user's stored password is embedded automatically. Copy the link or download a config file.
             </p>
+            <div class="subscription-actions" id="subscription-actions">
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary" data-action="show-sub-qr" data-i18n="config.subLinkQr">Subscription QR</button>
+                <button type="button" class="btn btn-secondary" data-action="dl-sub-link" data-i18n="config.subLink">Copy subscription link</button>
+                <button type="button" class="btn btn-ghost" data-action="rotate-sub-link" data-i18n="config.subLinkRotate">Replace subscription link</button>
+              </div>
+              <div id="sub-link-box" class="code-box hidden"></div>
+              <div id="sub-qr-container" class="qr-container hidden">
+                <img id="sub-qr-image" alt="QR">
+                <p class="qr-note" data-i18n="config.subLinkQrHint">In Karing, select Add Profile → Scan QR Code.</p>
+              </div>
+            </div>
+
             <!-- P3: optional Mieru port selector for generated configs -->
             <div class="form-group" style="margin-bottom:12px">
               <label data-i18n="config.mieruPortLabel">Mieru port (for JSON configs)</label>
@@ -470,7 +481,7 @@
             </div>
             <div id="naive-link-box" class="code-box hidden"></div>
             <div id="qr-container" class="qr-container hidden">
-              <canvas id="qr-canvas"></canvas>
+              <img id="protocol-qr-image" alt="">
               <div class="qr-note" data-i18n="config.qrNote">Scan QR code with client app (iOS: ShadowRocket, Karing)</div>
             </div>
 
@@ -526,13 +537,6 @@
             <button class="btn btn-secondary"  data-action="dl-universal-config">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span data-i18n="config.universalConfig">Universal Config</span>
-            </button>
-            <button class="btn btn-primary"    data-action="dl-sub-link">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>
-              <span data-i18n="config.subLink">Sub-ссылка</span>
-            </button>
-            <button class="btn btn-secondary" data-action="rotate-sub-link">
-              <span data-i18n="config.subLinkRotate">Заменить Sub-ссылку</span>
             </button>
           </div>
         </div>
@@ -1081,7 +1085,7 @@
             </div>
             <button class="btn btn-primary" id="totp-setup-btn" data-action="totp-setup" data-i18n="settings.totpSetup">Set up TOTP</button>
             <div id="totp-setup-box" class="hidden mt-2">
-              <canvas id="totp-qr" width="200" height="200"></canvas>
+              <img id="totp-qr" width="200" height="200" alt="TOTP QR">
               <p class="card-desc" data-i18n="settings.totpManual">If scanning is unavailable, enter this secret manually:</p>
               <code id="totp-secret"></code>
               <div class="form-group mt-2">
@@ -1542,6 +1546,7 @@
 <!-- Toast container -->
 <div id="toast-container"></div>
 
+<script src="assets/qrcode.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -399,7 +399,8 @@ subscription and quota. [Compatibility matrix](docs/supply-chain.md#версии
 > ℹ️ The server uses `auth: userpass`, so the on-the-wire password is the pair `username:password`. For sing-box clients (Karing) the panel injects it into the `password` field automatically — sing-box has no separate username field.
 
 ### 🔗 Sub-link — one smart subscription
-Click **"Sub-link"** on the user card to copy a single link like
+Open **Client Config** on the user card. Choose **Subscription QR code**, then **Add Profile → Scan QR Code** in Karing.
+The browser encodes the existing URL locally. Choose **Copy subscription link** for manual entry, for example
 `https://sub.<domain>/sub/<token>`. It **auto-detects the client** by User-Agent and serves the right format:
 
 | Client | Format | Protocols |

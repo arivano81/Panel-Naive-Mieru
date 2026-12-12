@@ -297,7 +297,8 @@ function handleDelegatedClick(e) {
     case 'dl-mieru-config':  downloadMieruConfig(); break;
     case 'dl-universal-config': downloadUniversalConfig(); break;
     case 'dl-sub-link':      downloadSubLink(); break;
-    case 'rotate-sub-link':  downloadSubLink(true); break;
+    case 'show-sub-qr':      downloadSubLink('qr'); break;
+    case 'rotate-sub-link':  downloadSubLink('rotate'); break;
 
     // ── v1.9.0: personal bonus links
     case 'add-bonus-link':    addBonusLink(); break;
@@ -496,6 +497,7 @@ async function logout() {
   state.authenticated = false;
   state.csrfToken = '';
   stopPanelConnection();
+  closeConfigModal();
   document.getElementById('app').classList.add('hidden');
   document.getElementById('page-login').classList.add('active');
   document.getElementById('login-pass').value = '';
@@ -1323,6 +1325,8 @@ function openConfigDownload(id) {
   el('naive-link-box').classList.add('hidden');
   el('naive-link-box').textContent = '';
   el('qr-container').classList.add('hidden');
+  el('protocol-qr-image').removeAttribute('src');
+  clearSubscriptionDisplay();
   el('config-modal').classList.remove('hidden');
   // P3 (selectable mieru port): prefill the port selector from server config.
   const start = parseInt(state.config?.mieruPortStart, 10) || 2012;
@@ -1446,7 +1450,10 @@ function mieruPortQuery() {
   return `?port=${v}`;
 }
 
-function closeConfigModal() { el('config-modal').classList.add('hidden'); }
+function closeConfigModal() {
+  clearSubscriptionDisplay();
+  el('config-modal').classList.add('hidden');
+}
 
 // Fetch + render the naive link/QR (no copy/toast) — used on modal open.
 async function loadNaiveLink() {
@@ -1527,25 +1534,24 @@ async function downloadVlessXhttpLink() {
   } catch (err) { toast(err.message, 'error'); }
 }
 
-async function generateQR(text) {
-  const container = el('qr-container');
-  const canvas    = el('qr-canvas');
-  if (!container || !canvas) return;
+function qrImageSource(text) {
+  if (typeof qrcode !== 'function') throw new Error(t('config.qrUnavailable'));
+  qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+  const code = qrcode(0, 'M');
+  code.addData(text);
+  code.make();
+  return code.createDataURL(6, 24);
+}
 
-  if (typeof QRCode !== 'undefined') {
-    try {
-      await QRCode.toCanvas(canvas, text, {
-        width: 200, margin: 2,
-        color: {
-          dark:  currentTheme === 'dark' ? '#e4e4e7' : '#18181b',
-          light: currentTheme === 'dark' ? '#1a1a1d' : '#f5f5f7',
-        }
-      });
-      container.classList.remove('hidden');
-    } catch (err) {
-      console.warn('QR generation failed:', err);
-    }
-  }
+function generateQR(text) {
+  const container = el('qr-container');
+  const image = el('protocol-qr-image');
+  container.classList.add('hidden');
+  image.removeAttribute('src');
+  try {
+    image.src = qrImageSource(text);
+    container.classList.remove('hidden');
+  } catch { /* The protocol link remains available as text. */ }
 }
 
 async function downloadMieruConfig() {
@@ -1582,25 +1588,49 @@ async function downloadUniversalConfig() {
   } catch (err) { toast(err.message, 'error'); }
 }
 
-// v1.8.7: subscription link. ONE smart URL the client pastes into their app
-// (Shadowrocket / Karing). The server auto-detects the client by User-Agent and
-// returns the right format (base64 URI list vs sing-box JSON), auto-pulling
-// every protocol the user has enabled. We copy it + show a QR, reusing the same
-// link box + QR as the other buttons.
-async function downloadSubLink(rotate = false) {
-  const userId = state.selectedUserId;
-  if (!userId || (rotate && !confirm(t('config.subLinkRotateConfirm')))) return;
-  try {
-    const url = `/api/users/${userId}/sub-link`;
-    const data = rotate ? await api('POST', `${url}/rotate`) : await api('GET', url);
-    if (state.selectedUserId !== userId) return;
+let activeSubscriptionRequest;
 
-    el('naive-link-box').textContent = data.link;
-    el('naive-link-box').classList.remove('hidden');
-    copyToClipboard(data.link);
-    toast(t(rotate ? 'config.subLinkRotated' : 'config.subLinkCopied'), 'success');
-    generateQR(data.link);
-  } catch (err) { toast(err.message, 'error'); }
+function clearSubscriptionDisplay() {
+  activeSubscriptionRequest = null;
+  document.querySelectorAll('#subscription-actions button').forEach(button => { button.disabled = false; });
+  el('sub-link-box').textContent = '';
+  el('sub-link-box').classList.add('hidden');
+  el('sub-qr-image').removeAttribute('src');
+  el('sub-qr-container').classList.add('hidden');
+}
+
+async function downloadSubLink(action = 'copy') {
+  const userId = state.selectedUserId;
+  const rotate = action === 'rotate';
+  if (!userId || activeSubscriptionRequest || (rotate && !confirm(t('config.subLinkRotateConfirm')))) return;
+  const request = {};
+  activeSubscriptionRequest = request;
+  const buttons = document.querySelectorAll('#subscription-actions button');
+  buttons.forEach(button => { button.disabled = true; });
+  try {
+    const url = '/api/users/' + encodeURIComponent(userId) + '/sub-link';
+    const { link } = rotate ? await api('POST', url + '/rotate') : await api('GET', url);
+    if (activeSubscriptionRequest !== request || state.selectedUserId !== userId) return;
+
+    el('sub-qr-container').classList.add('hidden');
+    el('sub-qr-image').removeAttribute('src');
+    el('sub-link-box').textContent = link;
+    el('sub-link-box').classList.remove('hidden');
+    if (action !== 'qr') {
+      copyToClipboard(link);
+      toast(t(rotate ? 'config.subLinkRotated' : 'config.subLinkCopied'), 'success');
+    }
+    el('sub-qr-image').src = qrImageSource(link);
+    el('sub-qr-container').classList.remove('hidden');
+    el('sub-qr-container').scrollIntoView?.({ block: 'nearest' });
+  } catch (error) {
+    if (activeSubscriptionRequest === request) toast(error.message || t('config.qrUnavailable'), 'error');
+  } finally {
+    if (activeSubscriptionRequest === request) {
+      activeSubscriptionRequest = null;
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  }
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -2962,9 +2992,9 @@ async function setupTotp() {
     const data = await api('POST', '/api/totp/setup', { password });
     el('totp-secret').textContent = data.secret;
     el('totp-setup-box').classList.remove('hidden');
-    if (typeof QRCode !== 'undefined') {
-      await QRCode.toCanvas(el('totp-qr'), data.otpauthUrl, { width: 200, margin: 2 });
-    }
+    el('totp-qr').removeAttribute('src');
+    try { el('totp-qr').src = qrImageSource(data.otpauthUrl); }
+    catch { /* The manual setup secret remains visible. */ }
     showMsg('totp-msg', t('settings.totpScan'), true);
   } catch (error) { showMsg('totp-msg', error.message, false); }
 }

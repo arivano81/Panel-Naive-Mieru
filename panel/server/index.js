@@ -2167,8 +2167,7 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc:      ["'self'"],
-      scriptSrc:       ["'self'",
-                        'https://cdn.jsdelivr.net'],
+      scriptSrc:       ["'self'"],
       // Bug CSP: script-src-attr 'none' prevents inline event handlers
       scriptSrcAttr:   ["'none'"],
       styleSrc:        ["'self'", "'unsafe-inline'",
@@ -2275,6 +2274,8 @@ app.use('/api/', async (req, res, next) => {
 app.use('/api/', operationBackupMiddleware(writeSafetyBackup));
 
 // Static files
+const qrBrowserScript = require.resolve('qrcode-generator');
+app.get('/assets/qrcode.js', (_req, res) => res.sendFile(qrBrowserScript));
 app.use(express.static(path.join(__dirname, '../public')));
 
 // ── Auth middleware ───────────────────────────────────────────────────────────

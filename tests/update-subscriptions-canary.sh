@@ -206,6 +206,13 @@ cmp "$panel/server/xrayConfig.js" "$root/panel/server/xrayConfig.js"
 for unit in caddy-naive mita xray pm2-root; do systemctl is-active --quiet "$unit"; done
 login
 capture "$work/after"
+curl -fsS "$api/" -D "$work/qr-csp" -o "$work/qr-panel"
+grep -Fq 'src="assets/qrcode.js"' "$work/qr-panel"
+grep -Eiq "^content-security-policy: .*script-src 'self';" "$work/qr-csp"
+curl -fsS "$api/assets/qrcode.js" -D "$work/qr-headers" -o "$work/qr-browser.js"
+grep -Eiq "^content-type: (text|application)/javascript" "$work/qr-headers"
+cmp "$work/qr-browser.js" "$panel/node_modules/qrcode-generator/dist/qrcode.js"
+echo "Panel serves the local QR generator with a self-only script policy"
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$api/api/users/export.xlsx")" = 401
 curl -fsS -b "$work/cookies" -D "$work/export-headers" "$api/api/users/export.xlsx" -o "$work/users.xlsx"
 grep -qi '^cache-control: no-store' "$work/export-headers"

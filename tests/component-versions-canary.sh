@@ -27,6 +27,7 @@
   echo 'Baseline planned to reinstall pinned Mita because its CLI omits v; fixed updater accepts the matching binary and Debian package'
 
   source "$root/tests/caddy-rollback-canary.sh"
+  source "$root/tests/xray-rollback-canary.sh"
 
   (
     export VERTAFLUX_UPDATE_LIBRARY_ONLY=1

@@ -111,7 +111,7 @@ NODE
 
 CANARY_OK=0
 for _ in $(seq 1 40); do
-  if [[ "$(curl -fsS --max-time 2 --socks5-hostname 127.0.0.1:18080 \
+  if [[ "$(curl -fsS --noproxy '' --max-time 2 --socks5-hostname 127.0.0.1:18080 \
       http://127.0.0.1:19080/canary 2>/dev/null || true)" == 'vless-reality-canary' ]]; then
     CANARY_OK=1
     break

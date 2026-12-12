@@ -525,7 +525,7 @@ migrate_close_legacy_8080() {
 }
 
 # ── Backup ────────────────────────────────────────────────────────────────────
-auto_backup() {
+auto_backup() (
   local ts; ts=$(date +%Y-%m-%d-%H%M%S)
   local bdir="$BACKUP_DIR/$ts"
 
@@ -538,40 +538,38 @@ auto_backup() {
 
   $DRY_RUN && { log_dry "Would create backup at $bdir"; echo "$bdir"; return; }
 
-  mkdir -p "$bdir"
-  [[ -f "$CADDY_FILE"      ]] && cp "$CADDY_FILE"       "$bdir/Caddyfile"      || true
-  [[ -f "$MITA_STATE_FILE" ]] && cp "$MITA_STATE_FILE"  "$bdir/mita-state.json" || true
-  [[ -f "$PANEL_CONFIG"    ]] && cp "$PANEL_CONFIG"     "$bdir/config.json"    || true
-  [[ -f "$VERSION_FILE"    ]] && cp "$VERSION_FILE"     "$bdir/version"        || true
-  [[ -f "$COMPONENT_REGISTRY" ]] && cp "$COMPONENT_REGISTRY" "$bdir/components.json" || true
-  [[ -f /etc/hysteria/config.yaml ]] && cp /etc/hysteria/config.yaml "$bdir/hysteria-config.yaml" || true
-  # Bug 99: back up the user DB too (it holds all issued keys). Use SQLite's
-  # online backup when available so a live/WAL DB is copied consistently; fall
-  # back to a plain cp otherwise.
-  if [[ -f "$DB_PATH" ]]; then
-    if command -v sqlite3 &>/dev/null; then
-      sqlite3 "$DB_PATH" ".backup '$bdir/db.sqlite'" 2>/dev/null || cp "$DB_PATH" "$bdir/db.sqlite" 2>/dev/null || true
-    else
-      cp "$DB_PATH" "$bdir/db.sqlite" 2>/dev/null || true
-    fi
-  fi
-  [[ -f /etc/systemd/system/caddy-naive.service ]] && \
-    cp /etc/systemd/system/caddy-naive.service "$bdir/" || true
-  [[ -f /etc/systemd/system/mita.service ]] && \
-    cp /etc/systemd/system/mita.service "$bdir/" || true
-  [[ -f /etc/systemd/system/hysteria-server.service ]] && \
-    cp /etc/systemd/system/hysteria-server.service "$bdir/" || true
+  umask 077
+  mkdir -p "$BACKUP_DIR" || return 1
+  local staged
+  staged=$(mktemp -d "$BACKUP_DIR/.incomplete.XXXXXX") || return 1
+  trap "$(printf 'rm -rf -- %q' "$staged")" EXIT
+  backup_file() {
+    [[ ! -f "$1" ]] || cp "$1" "$staged/$2"
+  }
+  cp "$PANEL_CONFIG" "$staged/config.json" || return 1
+  [[ -f "$DB_PATH" ]] || { log_error "Panel database is missing"; return 1; }
+  sqlite3 "$DB_PATH" ".backup '$staged/db.sqlite'" || return 1
+  [[ $(sqlite3 "$staged/db.sqlite" 'PRAGMA quick_check;') == ok ]] || return 1
+  backup_file "$CADDY_FILE" Caddyfile || return 1
+  backup_file "$MITA_STATE_FILE" mita-state.json || return 1
+  backup_file "$VERSION_FILE" version || return 1
+  backup_file "$COMPONENT_REGISTRY" components.json || return 1
+  backup_file /etc/hysteria/config.yaml hysteria-config.yaml || return 1
+  backup_file /etc/xray/config.json xray-config.json || return 1
+  backup_file /etc/xray/reality-public.json xray-reality-public.json || return 1
+  local unit
+  for unit in caddy-naive.service mita.service hysteria-server.service; do
+    backup_file "/etc/systemd/system/$unit" "$unit" || return 1
+  done
   if [[ -d "$PANEL_DIR" ]]; then
     tar --exclude='./node_modules' --exclude='./.git' --exclude='./logs' \
-      -czf "$bdir/panel-files.tar.gz" -C "$PANEL_DIR" . 2>/dev/null || \
-      log_warn "Could not archive panel files in backup"
+      -czf "$staged/panel-files.tar.gz" -C "$PANEL_DIR" . || return 1
   fi
   jq -n --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --arg version "$(get_current_version)" --arg source "$REPO_URL" \
     '{schema:1,createdAt:$created,panelVersion:$version,source:$source}' \
-    > "$bdir/manifest.json"
-  chmod 700 "$bdir"
-  find "$bdir" -type f -exec chmod 600 {} + 2>/dev/null || true
+    > "$staged/manifest.json" || return 1
+  mv -T -- "$staged" "$bdir" || return 1
 
   log_info "Backup created: $bdir"
 
@@ -581,7 +579,7 @@ auto_backup() {
     log_info "Old backups pruned (kept 10 most recent)"
   fi
   echo "$bdir"
-}
+)
 
 # ── Architecture detection ────────────────────────────────────────────────────
 detect_arch() {
@@ -1689,11 +1687,22 @@ update_mieru() {
 #     "already up-to-date" and never re-copied the panel files.
 # Now: clone (or fall back to the local checkout), copy ALL panel files, run
 # npm install non-fatally, restart PM2, and verify a known sentinel landed.
+wait_for_panel() {
+  local port attempt
+  port=$(jq -er '.panelPort // 3000' "$PANEL_CONFIG") || return 1
+  for attempt in {1..15}; do
+    curl -fsS --max-time 2 "http://127.0.0.1:$port/" -o /dev/null 2>/dev/null && return 0
+    sleep 1
+  done
+  log_error "Panel did not respond on its configured loopback port"
+  return 1
+}
+
 update_panel() {
   log_step "Updating web panel"
   $DRY_RUN && { log_dry "Would pull latest panel from $REPO_URL"; return; }
 
-  local tmp; tmp=$(mktemp -d)
+  local tmp; tmp=$(mktemp -d) || return 1
   local src="" token; token=$(github_read_token)
   local fetched=false
   if git clone --depth 1 "${REPO_URL}.git" "$tmp" 2>/dev/null && [[ -d "$tmp/panel" ]]; then
@@ -1725,30 +1734,52 @@ update_panel() {
   else
     log_warn "No panel source available (private fetch failed, no local ./panel)."
     log_warn "Provide a read-only token in PANEL_GITHUB_TOKEN or run from an authenticated checkout."
-    rm -rf "$tmp"; return
+    rm -rf "$tmp"; return 1
   fi
 
   # repo_root is the dir that CONTAINS panel/ (holds VERSION + deploy scripts).
   local repo_root; repo_root="$(dirname "$src")"
+  local release="$tmp/release" source_version f
+  source_version=$(cat "$repo_root/VERSION") || { rm -rf "$tmp"; return 1; }
+  if ! [[ "$source_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+     ! mkdir "$release" ||
+     ! cp -a "$src/." "$release/" ||
+     ! (cd "$release" && npm ci --omit=dev --silent && node --check server/index.js); then
+    log_error "Panel source or dependency preparation failed"
+    rm -rf "$tmp"
+    return 1
+  fi
+  for f in install.sh update.sh uninstall.sh VERSION CHANGELOG.md; do
+    [[ ! -f "$repo_root/$f" ]] || cp "$repo_root/$f" "$release/$f" || { rm -rf "$tmp"; return 1; }
+  done
+  TARGET_VERSION="$source_version"
 
   # Move legacy data to the branded paths while retaining compatibility links
   # for rollback releases and helper scripts not migrated yet.
-  bash "$repo_root/panel/scripts/migrate_storage.sh"
+  PANEL_ACTIVATION_STARTED=true
+  bash "$release/scripts/migrate_storage.sh" || { rm -rf "$tmp"; return 1; }
+  pm2 stop panel-naive-mieru 2>/dev/null || { rm -rf "$tmp"; return 1; }
 
-  pm2 stop panel-naive-mieru 2>/dev/null || true
-
-  mkdir -p "$PANEL_DIR"
+  mkdir -p "$PANEL_DIR" || { rm -rf "$tmp"; return 1; }
   # Copy everything including dotfiles; cp -a preserves structure.
   # NOTE: this only touches $PANEL_DIR (/opt/...). The user DB
   # in the canonical VertaFlux data and configuration directories.
   # live OUTSIDE $PANEL_DIR and are never overwritten here → users are safe.
-  cp -a "$src/." "$PANEL_DIR/"
-
-  # Bug 99: refresh the on-prod deploy scripts + VERSION so the NEXT update can
-  # run the latest update.sh straight from /opt/panel-naive-mieru.
-  for f in install.sh update.sh uninstall.sh VERSION CHANGELOG.md; do
-    [[ -f "$repo_root/$f" ]] && cp "$repo_root/$f" "$PANEL_DIR/$f" 2>/dev/null || true
-  done
+  local old_deps
+  if [[ -d "$PANEL_DIR/node_modules" ]]; then
+    old_deps=$(mktemp -d "$PANEL_DIR/.previous-deps.XXXXXX") || { rm -rf "$tmp"; return 1; }
+    if ! mv "$PANEL_DIR/node_modules" "$old_deps/"; then
+      rmdir "$old_deps"
+      rm -rf "$tmp"
+      return 1
+    fi
+    PANEL_PREVIOUS_DEPS="$old_deps"
+  fi
+  if ! cp -a "$release/." "$PANEL_DIR/"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  rm -rf "$tmp"
   chmod +x "$PANEL_DIR/update.sh" "$PANEL_DIR/install.sh" "$PANEL_DIR/uninstall.sh" 2>/dev/null || true
 
   # v1.8.0 (Hy2 Sub-stage C): make the shipped helper scripts executable so the
@@ -1765,16 +1796,12 @@ update_panel() {
     done
   done
 
-  # npm install must NOT be fatal — keep going even on a transient failure.
-  ( cd "$PANEL_DIR" && npm install --omit=dev --silent ) \
-    || ( cd "$PANEL_DIR" && npm install --production --silent ) \
-    || log_warn "npm install reported a problem — continuing (deps may already be present)"
-
   # The panel and its configuration workers must load the same version that
   # the updater writes to disk. Otherwise a failed restore can write it back.
-  sync_config_version
+  sync_config_version || return 1
   pm2 restart panel-naive-mieru --update-env 2>/dev/null \
-    || pm2 start "$PANEL_DIR/server/index.js" --name panel-naive-mieru --time
+    || pm2 start "$PANEL_DIR/server/index.js" --name panel-naive-mieru --time || return 1
+  wait_for_panel || return 1
   if [[ -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
     bash "$PANEL_DIR/scripts/hy2-traffic-stop.sh" || log_warn "Hy2: could not install the traffic checkpoint hook"
   fi
@@ -1789,7 +1816,6 @@ update_panel() {
   else
     log_warn "Panel files copied but expected marker not found — check $PANEL_DIR"
   fi
-  rm -rf "$tmp"
 }
 
 # ── Smoke tests ───────────────────────────────────────────────────────────────
@@ -2121,8 +2147,8 @@ do_doctor() {
 resolve_rollback_backup() {
   local requested="${1:-latest}" candidate=""
   if [[ "$requested" == "latest" ]]; then
-    candidate=$(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null \
-      | sort -r | head -n1)
+    candidate=$(find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -name '20*' -printf '%f\n' 2>/dev/null \
+      | sort -r | sed -n '1p')
   else
     # IDs are directory basenames created by auto_backup; reject paths/globs.
     [[ "$requested" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}(-[0-9]{2})?$ ]] || return 1
@@ -2136,7 +2162,7 @@ validate_rollback_backup() {
   local dir="$1"
   [[ -f "$dir/config.json" && -f "$dir/db.sqlite" ]] || {
     log_error "Backup is incomplete: config.json and db.sqlite are required"; return 1; }
-  jq empty "$dir/config.json" >/dev/null 2>&1 || {
+  jq -e 'type == "object"' "$dir/config.json" >/dev/null 2>&1 || {
     log_error "Backup config.json is invalid"; return 1; }
   if command -v sqlite3 >/dev/null 2>&1; then
     [[ "$(sqlite3 "$dir/db.sqlite" 'PRAGMA quick_check;' 2>/dev/null || true)" == "ok" ]] || {
@@ -2148,6 +2174,10 @@ validate_rollback_backup() {
   fi
   [[ ! -f "$dir/mita-state.json" ]] || jq empty "$dir/mita-state.json" >/dev/null 2>&1 || {
     log_error "Backup Mieru state is invalid"; return 1; }
+  if [[ -f "$dir/xray-config.json" ]]; then
+    /usr/local/bin/xray run -test -config "$dir/xray-config.json" >/dev/null 2>&1 || {
+      log_error "Backup Xray configuration does not validate"; return 1; }
+  fi
   if [[ -f "$dir/panel-files.tar.gz" ]]; then
     tar -tzf "$dir/panel-files.tar.gz" >/dev/null 2>&1 || {
       log_error "Backup panel archive is corrupt"; return 1; }
@@ -2158,62 +2188,75 @@ validate_rollback_backup() {
   return 0
 }
 
-restore_backup_files() {
-  local dir="$1" staging=""
-  pm2 stop panel-naive-mieru >/dev/null 2>&1 || true
+restore_file() {
+  install -m "$3" "$1" "$2.rollback-new" && mv -f "$2.rollback-new" "$2"
+}
 
-  install -m 600 "$dir/config.json" "${PANEL_CONFIG}.rollback-new"
-  mv "${PANEL_CONFIG}.rollback-new" "$PANEL_CONFIG"
-  install -m 600 "$dir/db.sqlite" "${DB_PATH}.rollback-new"
-  # A WAL from the newer database must never be replayed over the restored DB.
-  rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
-  mv "${DB_PATH}.rollback-new" "$DB_PATH"
-  if [[ -f "$dir/Caddyfile" ]]; then
-    install -m 640 "$dir/Caddyfile" "${CADDY_FILE}.rollback-new"; mv "${CADDY_FILE}.rollback-new" "$CADDY_FILE"
-  fi
-  if [[ -f "$dir/mita-state.json" ]]; then
-    install -m 600 "$dir/mita-state.json" "${MITA_STATE_FILE}.rollback-new"; mv "${MITA_STATE_FILE}.rollback-new" "$MITA_STATE_FILE"
-  fi
-  if [[ -f "$dir/hysteria-config.yaml" ]]; then
-    install -m 640 "$dir/hysteria-config.yaml" /etc/hysteria/config.yaml.rollback-new
-    mv /etc/hysteria/config.yaml.rollback-new /etc/hysteria/config.yaml
-    if id hysteria >/dev/null 2>&1; then
-      chown hysteria:hysteria /etc/hysteria/config.yaml 2>/dev/null || true
-    fi
-  fi
-  if [[ -f "$dir/version" ]]; then
-    install -m 644 "$dir/version" "${VERSION_FILE}.rollback-new"; mv "${VERSION_FILE}.rollback-new" "$VERSION_FILE"
-  fi
-  if [[ -f "$dir/components.json" ]]; then
-    install -m 644 "$dir/components.json" "${COMPONENT_REGISTRY}.rollback-new"
-    mv "${COMPONENT_REGISTRY}.rollback-new" "$COMPONENT_REGISTRY"
-  fi
-  for unit in caddy-naive.service mita.service hysteria-server.service; do
-    [[ ! -f "$dir/$unit" ]] || install -m 644 "$dir/$unit" "/etc/systemd/system/$unit"
-  done
+restore_backup_files() {
+  local dir="$1" scope="${2:-full}" staging unit
+  local xray_config=/etc/xray/config.json
+  ROLLBACK_XRAY_CHANGED=false
 
   if [[ -f "$dir/panel-files.tar.gz" ]]; then
-    staging=$(mktemp -d)
-    tar -xzf "$dir/panel-files.tar.gz" -C "$staging"
-    mkdir -p "$PANEL_DIR"
-    cp -a "$staging/." "$PANEL_DIR/"
+    staging=$(mktemp -d) || return 1
+    if ! tar -xzf "$dir/panel-files.tar.gz" -C "$staging"; then
+      rm -rf "$staging"
+      return 1
+    fi
+    if ! pm2 stop panel-naive-mieru >/dev/null 2>&1 ||
+       ! cp -a "$staging/." "$PANEL_DIR/"; then
+      rm -rf "$staging"
+      return 1
+    fi
     rm -rf "$staging"
   else
     log_warn "Legacy backup has no panel archive; data/config will be restored, code stays current"
+    pm2 stop panel-naive-mieru >/dev/null 2>&1 || return 1
   fi
+
+  restore_file "$dir/config.json" "$PANEL_CONFIG" 600 || return 1
+  install -m 600 "$dir/db.sqlite" "${DB_PATH}.rollback-new" || return 1
+  # A WAL from the newer database must never be replayed over the restored DB.
+  rm -f "${DB_PATH}-wal" "${DB_PATH}-shm" || return 1
+  mv "${DB_PATH}.rollback-new" "$DB_PATH" || return 1
+  [[ ! -f "$dir/version" ]] || restore_file "$dir/version" "$VERSION_FILE" 644 || return 1
+  [[ ! -f "$dir/components.json" ]] || restore_file "$dir/components.json" "$COMPONENT_REGISTRY" 644 || return 1
+  [[ "$scope" != panel ]] || return 0
+
+  [[ ! -f "$dir/Caddyfile" ]] || restore_file "$dir/Caddyfile" "$CADDY_FILE" 640 || return 1
+  [[ ! -f "$dir/mita-state.json" ]] || restore_file "$dir/mita-state.json" "$MITA_STATE_FILE" 600 || return 1
+  if [[ -f "$dir/hysteria-config.yaml" ]]; then
+    restore_file "$dir/hysteria-config.yaml" /etc/hysteria/config.yaml 640 || return 1
+    if id hysteria >/dev/null 2>&1; then
+      chown hysteria:hysteria /etc/hysteria/config.yaml || return 1
+    fi
+  fi
+  if [[ -f "$dir/xray-config.json" ]] && ! cmp -s "$dir/xray-config.json" "$xray_config"; then
+    restore_file "$dir/xray-config.json" "$xray_config" 640 || return 1
+    if id xray >/dev/null 2>&1; then chown root:xray "$xray_config" || return 1; fi
+    ROLLBACK_XRAY_CHANGED=true
+  fi
+  [[ ! -f "$dir/xray-reality-public.json" ]] ||
+    restore_file "$dir/xray-reality-public.json" /etc/xray/reality-public.json 644 || return 1
+  for unit in caddy-naive.service mita.service hysteria-server.service; do
+    [[ ! -f "$dir/$unit" ]] || install -m 644 "$dir/$unit" "/etc/systemd/system/$unit" || return 1
+  done
   systemctl daemon-reload
-  return 0
 }
 
-activate_rollback() {
-  load_config
-  fix_caddy_perms
-  if [[ -f "$MITA_STATE_FILE" ]]; then
-    mita apply config "$MITA_STATE_FILE" >/dev/null 2>&1 || return 1
-  fi
+activate_rollback_services() {
+  load_config || return 1
+  fix_caddy_perms || return 1
   systemctl reset-failed caddy-naive mita hysteria-server 2>/dev/null || true
   systemctl restart caddy-naive >/dev/null 2>&1 || return 1
   if [[ "$(jq '.users | length' "$MITA_STATE_FILE" 2>/dev/null || echo 0)" -gt 0 ]]; then
+    local verb=apply
+    if [[ -f "$PANEL_DIR/server/mieruAdoption.js" ]]; then
+      verb=$(mita version | node -e 'const fs = require("node:fs"); console.log(require(process.argv[1]).mitaWriteVerb(fs.readFileSync(0, "utf8")))' \
+        "$PANEL_DIR/server/mieruAdoption.js") || return 1
+    fi
+    systemctl start mita >/dev/null 2>&1 || return 1
+    mita "$verb" config "$MITA_STATE_FILE" >/dev/null 2>&1 || return 1
     systemctl restart mita >/dev/null 2>&1 || return 1
   else
     systemctl stop mita >/dev/null 2>&1 || true
@@ -2222,17 +2265,26 @@ activate_rollback() {
   if [[ -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
     systemctl restart hysteria-server >/dev/null 2>&1 || return 1
   fi
-  ( cd "$PANEL_DIR" && npm install --omit=dev --silent ) || \
-    log_warn "Dependency refresh failed; trying the preserved node_modules"
+  if $ROLLBACK_XRAY_CHANGED; then
+    systemctl restart xray && systemctl is-active --quiet xray || return 1
+  fi
+}
+
+activate_rollback() {
+  local scope="${1:-full}"
+  if [[ -n "${PANEL_PREVIOUS_DEPS:-}" ]]; then
+    rm -rf -- "$PANEL_DIR/node_modules" || return 1
+    mv "$PANEL_PREVIOUS_DEPS/node_modules" "$PANEL_DIR/" || return 1
+    rmdir "$PANEL_PREVIOUS_DEPS"
+    PANEL_PREVIOUS_DEPS=
+  else
+    ( cd "$PANEL_DIR" && npm ci --omit=dev --silent ) || return 1
+  fi
   pm2 restart panel-naive-mieru --update-env >/dev/null 2>&1 \
     || pm2 start "$PANEL_DIR/server/index.js" --name panel-naive-mieru --time >/dev/null 2>&1 \
     || return 1
-  local attempt
-  for attempt in 1 2 3 4 5; do
-    curl -fsS --max-time 3 http://127.0.0.1:3000/ -o /dev/null 2>/dev/null && return 0
-    sleep 1
-  done
-  return 1
+  wait_for_panel || return 1
+  [[ "$scope" == panel ]] || activate_rollback_services
 }
 
 write_rollback_report() {
@@ -2269,7 +2321,7 @@ do_rollback() {
   fi
   $DRY_RUN && { log_dry "Would restore $target after creating a safety snapshot"; return 0; }
 
-  safety=$(auto_backup | tail -n1)
+  safety=$(auto_backup | tail -n1) || die "Could not create pre-rollback snapshot"
   validate_rollback_backup "$safety" || die "Safety snapshot validation failed; server unchanged"
   log_info "Safety snapshot: $safety"
 
@@ -2620,11 +2672,43 @@ maybe_prompt_external_access() {
 }
 
 # ── Main update flow ──────────────────────────────────────────────────────────
+write_update_report() (
+  umask 077
+  local report=/root/vertaflux-update-report.txt
+  {
+    printf 'Outcome: %s\nPrevious version: %s\nInstalled version: %s\nBackup: %s\n' \
+      "$1" "$2" "$(get_current_version)" "$3"
+    printf 'Time (UTC): %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "$report"
+  chmod 600 "$report"
+  log_info "Report: $report"
+)
+
+recover_failed_update() {
+  local backup="$1" previous="$2" scope="$3" phase="$4"
+  log_error "Update failed during $phase"
+  if restore_backup_files "$backup" "$scope" && activate_rollback "$scope"; then
+    log_warn "Pre-update snapshot restored and panel health check passed"
+    write_update_report "failed; pre-update snapshot restored ($phase)" "$previous" "$backup"
+    return 1
+  fi
+  log_error "Automatic recovery failed; review the snapshot at $backup"
+  write_update_report "CRITICAL: automatic recovery failed ($phase)" "$previous" "$backup"
+  return 2
+}
+
+discard_previous_panel_dependencies() {
+  if [[ -n "${PANEL_PREVIOUS_DEPS:-}" ]]; then
+    rm -rf -- "$PANEL_PREVIOUS_DEPS"
+    PANEL_PREVIOUS_DEPS=
+  fi
+}
+
 do_panel_only() {
   resolve_target_version
   log_step "Updating panel only to v${TARGET_VERSION}"
   $DRY_RUN && { log_dry "Would update panel files and PM2 only; proxy services remain untouched"; return; }
-  local before after
+  local before after backup previous PANEL_ACTIVATION_STARTED=false PANEL_PREVIOUS_DEPS=
   proxy_snapshot() {
     local unit file
     for unit in caddy-naive mita hysteria-server xray 'openflux-exit@*.service'; do
@@ -2637,8 +2721,13 @@ do_panel_only() {
     done
   }
   before=$(proxy_snapshot | sha256sum | awk '{print $1}')
-  auto_backup >/dev/null
-  update_panel
+  previous=$(get_current_version)
+  backup=$(auto_backup | tail -n1) || die "Could not create pre-update snapshot"
+  if ! update_panel; then
+    if $PANEL_ACTIVATION_STARTED; then recover_failed_update "$backup" "$previous" panel "panel activation"; return $?; fi
+    write_update_report "failed; panel source preparation" "$previous" "$backup"
+    return 1
+  fi
   if [[ -f "$VERSION_FILE" ]]; then
     sed -i "s|^panel_version=.*|panel_version=${TARGET_VERSION}|" "$VERSION_FILE" 2>/dev/null || \
       echo "panel_version=${TARGET_VERSION}" >> "$VERSION_FILE"
@@ -2648,6 +2737,8 @@ do_panel_only() {
   write_component_registry
   after=$(proxy_snapshot | sha256sum | awk '{print $1}')
   [[ "$before" == "$after" ]] || die "a proxy service, executable or config changed during panel-only update"
+  discard_previous_panel_dependencies
+  write_update_report success "$previous" "$backup"
   log_info "Panel-only update complete; proxy processes, executables and configs unchanged ✓"
 }
 
@@ -2661,7 +2752,8 @@ do_update() {
 
   log_step "Updating Panel Naive + Mieru to v${TARGET_VERSION}"
 
-  local current; current=$(get_current_version)
+  local current backup PANEL_ACTIVATION_STARTED=false PANEL_PREVIOUS_DEPS=
+  current=$(get_current_version)
   log_info "Installed version: $current  |  Target: $TARGET_VERSION"
 
   # v1.8.3: an explicit maintenance action (HY2_ENROLL_ALL=1) must ALWAYS run to
@@ -2690,7 +2782,7 @@ do_update() {
     [[ "${confirm^^}" == "N" ]] && { log_info "Aborted."; exit 0; }
   fi
 
-  auto_backup >/dev/null
+  backup=$(auto_backup | tail -n1) || die "Could not create pre-update snapshot"
 
   # Bug 81: migrate config (set probeMode='bare' for pre-Bug 81 installs).
   # v1.4.0: also adds external-access fields (SSH-only default) and closes any
@@ -2704,10 +2796,18 @@ do_update() {
   #   • SSH-only + -y (non-interactive) → keep current mode (safe default).
   maybe_prompt_external_access
 
-  # Update components
+  if ! update_panel; then
+    recover_failed_update "$backup" "$current" panel "panel activation"
+    return $?
+  fi
+  if ! $DRY_RUN && ! node "$PANEL_DIR/scripts/reconcile-xray.js" "$PANEL_CONFIG"; then
+    recover_failed_update "$backup" "$current" panel "Xray reconciliation"
+    return $?
+  fi
+
+  # Update components after the panel and existing Xray configuration pass validation.
   update_caddy_naive     # replaces update_naiveproxy() from v1.2.x
   update_mieru
-  update_panel
 
   # Older installs could rely on the package reinstall to start Mita. Recover
   # an inactive unit with existing users without replacing a matching package.
@@ -2751,7 +2851,10 @@ do_update() {
   # Older `do_update` only restarted caddy without re-rendering the config, so the
   # stale Caddyfile kept the old probe_resistance secret and lacked the protocols
   # block. rebuild_caddyfile_direct uses caddyTemplate.js (single source of truth).
-  rebuild_and_reload_caddy || log_warn "Caddy configuration was not applied — check above"
+  if ! rebuild_and_reload_caddy; then
+    recover_failed_update "$backup" "$current" full "Caddy configuration"
+    return $?
+  fi
 
   # Update version file
   if [[ -f "$VERSION_FILE" ]]; then
@@ -2763,6 +2866,7 @@ do_update() {
   log_info "Version file updated to $TARGET_VERSION ✓"
 
   write_component_registry
+  discard_previous_panel_dependencies
 
   # Remove legacy naive paths if present (migration cleanup)
   if [[ -f "$LEGACY_NAIVE_BIN" ]]; then
@@ -2774,8 +2878,13 @@ do_update() {
     log_info "Legacy /etc/naive directory removed ✓"
   fi
 
-  smoke_test && log_info "Update completed successfully ✓" || \
+  if smoke_test; then
+    write_update_report success "$current" "$backup"
+    log_info "Update completed successfully ✓"
+  else
+    write_update_report "completed with service warnings; run --doctor" "$current" "$backup"
     log_warn "Update completed with warnings — check services"
+  fi
 }
 
 # ── Entry point ───────────────────────────────────────────────────────────────

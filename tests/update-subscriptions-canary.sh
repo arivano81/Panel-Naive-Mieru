@@ -133,6 +133,8 @@ capture() {
   local dir=$1 id name uuid token link
   mkdir "$dir"
   identities "$db" >"$dir/identities"
+  sqlite3 -batch "$db" 'SELECT username, password, passHash FROM users ORDER BY username;' |
+    sha256sum >"$dir/credential-hash"
   [[ $(wc -l <"$dir/identities") -eq 2 ]]
   while IFS='|' read -r id name uuid token; do
     link=$(curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er '.link')
@@ -173,11 +175,20 @@ system_ipv6_policy() {
 }
 system_ipv6_policy > "$work/before-ipv6-policy"
 caddy_pid_before_update=$(systemctl show caddy-naive -p MainPID --value)
+# Model 1.21.1 with committed accounts that never reached the running Xray config.
+jq '.inbounds[0].settings.clients = []' /etc/xray/config.json > "$work/xray-empty.json"
+cat "$work/xray-empty.json" > /etc/xray/config.json
+systemctl restart xray
+systemctl is-active --quiet xray
 # Force the updater's local-source fallback so the installed files come from this SHA.
-env -u PANEL_GITHUB_TOKEN -u GITHUB_TOKEN -u GH_TOKEN \
-  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$work/no-remote.insteadOf" \
-  GIT_CONFIG_VALUE_0=https://github.com/arivano81/Panel-Naive-Mieru.git \
-  bash update.sh -y
+local_update() {
+  env -u PANEL_GITHUB_TOKEN -u GITHUB_TOKEN -u GH_TOKEN \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$work/no-remote.insteadOf" \
+    GIT_CONFIG_VALUE_0=https://github.com/arivano81/Panel-Naive-Mieru.git \
+    bash "$root/update.sh" -y "$@"
+}
+local_update | tee "$work/update.log"
+grep -F 'Xray users reconciled' "$work/update.log"
 caddy_pid_after_update=$(systemctl show caddy-naive -p MainPID --value)
 if [[ $caddy_pid_after_update != "$caddy_pid_before_update" ]]; then
   echo "Full update restarted pinned Caddy: PID $caddy_pid_before_update -> $caddy_pid_after_update" >&2
@@ -194,8 +205,6 @@ cmp "$panel/server/xrayConfig.js" "$root/panel/server/xrayConfig.js"
 [[ $(node -p "require('$panel/node_modules/ws/package.json').version") == 8.23.0 ]]
 for unit in caddy-naive mita xray pm2-root; do systemctl is-active --quiet "$unit"; done
 login
-curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -X POST "$api/api/settings/vless/rebuild" |
-  jq -e '.ok and .active' >/dev/null
 capture "$work/after"
 diff -qr "$work/before" "$work/after"
 source "$root/tests/subscription-cache-canary.sh"
@@ -215,7 +224,35 @@ cmp "$work/before/identities" "$work/backup-identities"
 cut -d'|' -f3 "$work/after/identities" | sort >"$work/expected-xray-users"
 jq -r '.inbounds[0].settings.clients[].id' /etc/xray/config.json | sort >"$work/actual-xray-users"
 cmp "$work/expected-xray-users" "$work/actual-xray-users"
-echo 'Full update.sh: SQLite identity and backup, UUIDs, subscription URLs and both HTTP profile formats preserved'
+echo 'Full update.sh: recovered pending Xray users and preserved credentials, UUIDs, subscription URLs and both HTTP profile formats'
+
+# The candidate passes syntax and dependency staging but exits on launch.
+mkdir "$work/broken-release"
+cp -a "$root/panel" "$root/VERSION" "$work/broken-release/"
+printf '9.99.0\n' > "$work/broken-release/VERSION"
+sed -i '1i throw new Error("Canary: panel launch failure");' "$work/broken-release/panel/server/index.js"
+unit_ids() {
+  systemctl show caddy-naive mita xray -p MainPID -p InvocationID
+}
+unit_ids > "$work/pids-before-failed-update"
+cp "$config" "$work/config-before-failed-update"
+if (cd "$work/broken-release" && local_update) > "$work/failed-update.log" 2>&1; then
+  echo 'Broken candidate was reported as a successful update' >&2
+  exit 1
+fi
+if ! grep -F 'Pre-update snapshot restored and panel health check passed' "$work/failed-update.log"; then
+  cat "$work/failed-update.log" >&2
+  exit 1
+fi
+grep -F 'Outcome: failed; pre-update snapshot restored (panel activation)' /root/vertaflux-update-report.txt
+cmp "$root/panel/server/index.js" "$panel/server/index.js"
+cmp "$work/config-before-failed-update" "$config"
+unit_ids | cmp - "$work/pids-before-failed-update"
+login
+capture "$work/after-automatic-rollback"
+diff -qr "$work/before" "$work/after-automatic-rollback"
+[[ $(sqlite3 "$db" 'PRAGMA integrity_check;') == ok ]]
+echo 'Failed panel activation rolled back config, code and SQLite while VPN processes stayed active'
 
 # Exercise normal authenticated writes while one real worker is waiting on Xray.
 api_write() {

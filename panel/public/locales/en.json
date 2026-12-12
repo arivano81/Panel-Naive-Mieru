@@ -166,6 +166,15 @@
     "subLinkRotated": "Previous link revoked. New link copied"
   },
   "settings": {
+    "xrayLogLevel": "Xray log level",
+    "xrayLogWarning": "Warnings and errors",
+    "xrayLogError": "Errors only",
+    "xrayLogInfo": "Informational",
+    "xrayLogDebug": "Debug",
+    "xrayLogNone": "Off",
+    "xrayLogHint": "Information and debug levels record more connection details.",
+    "xrayLogSave": "Save log level",
+    "xrayLogConfirm": "Change the log level? Xray will restart and active VLESS connections may be interrupted.",
     "xrayVersionUnknown": "Xray version unavailable",
     "xrayUsers": "Users: {{count}}",
     "xrayRestarted": "Settings saved. Xray was restarted.",

@@ -775,6 +775,20 @@
               <button class="btn btn-secondary mt-2" data-action="rebuild-vless">Проверить и пересобрать конфигурацию</button>
               <div id="vless-target-msg" class="msg-inline hidden"></div>
               <div id="vless-rebuild-msg" class="msg-inline hidden"></div>
+              <div class="form-group">
+                <label for="s-xray-log-level" data-i18n="settings.xrayLogLevel">Xray log level</label>
+                <select id="s-xray-log-level" aria-describedby="xray-log-hint">
+                  <option value="warning" data-i18n="settings.xrayLogWarning">Warnings and errors</option>
+                  <option value="error" data-i18n="settings.xrayLogError">Errors only</option>
+                  <option value="info" data-i18n="settings.xrayLogInfo">Informational</option>
+                  <option value="debug" data-i18n="settings.xrayLogDebug">Debug</option>
+                  <option value="none" data-i18n="settings.xrayLogNone">Off</option>
+                </select>
+                <p id="xray-log-hint" class="card-desc" data-i18n="settings.xrayLogHint">Information and debug levels record more connection details.</p>
+              </div>
+              <button type="button" class="btn btn-secondary" data-action="save-xray-log-level" id="btn-save-xray-log-level" data-i18n="settings.xrayLogSave">Save log level</button>
+              <div id="xray-log-msg" class="msg-inline hidden" role="status"></div>
+
               <hr />
               <h3>Оптимизация Xray/VLESS</h3>
               <p class="card-desc">Анализ работает только на чтение. Применение валидирует конфигурацию, перезапускает только Xray и автоматически откатывается при ошибке.</p>

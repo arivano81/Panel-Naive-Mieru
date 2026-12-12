@@ -382,7 +382,7 @@ if [[ \${1:-} == run && \${2:-} == -test && -s '$mode' ]]; then
   sleep 4
   if [[ \$mode == reject ]]; then echo 'fixture rejected Xray configuration'; exit 23; fi
 fi
-if [[ \${1:-} == run && \${2:-} == -config ]] && grep -q '"tcpKeepAliveIdle": 123' "\$3"; then
+if [[ \${1:-} == run && \${2:-} == -config ]] && grep -Eq '"tcpKeepAliveIdle": 123|"loglevel": "debug"' "\$3"; then
   echo 'fixture rejected Xray startup' >&2
   exit 1
 fi
@@ -478,6 +478,41 @@ NODE
   identities "$db" | cmp - "$work/before-tuning-identities"
   unit_identity caddy-naive mita | cmp - "$work/before-exclusive-other-pids"
   echo 'Targeted tuning kept HTTP responsive, rolled back startup failure and skipped restart on a repeated setting'
+
+  log_route="$api/api/settings/vless/log-level"
+  cp /etc/xray/config.json "$work/before-log-xray"
+  jq -S . "$config" > "$work/before-log-settings"
+  curl -fsS -b "$work/cookies" "$api/api/users/$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")/sub-link" |
+    jq -er '.link' > "$work/before-log-subscription"
+  status=$(api_write --no-fail -o "$work/xray-log-invalid.json" -w '%{http_code}' \
+    --data '{"logLevel":"trace"}' "$log_route")
+  [[ $status == 400 ]]
+  status=$(api_write --no-fail -o "$work/xray-log-failed.json" -w '%{http_code}' \
+    --data '{"logLevel":"debug"}' "$log_route")
+  [[ $status == 409 ]]
+  jq -e '.rolledBack and .settingsRestored' "$work/xray-log-failed.json" >/dev/null
+  cmp /etc/xray/config.json "$work/before-log-xray"
+  jq -S . "$config" | cmp - "$work/before-log-settings"
+  systemctl is-active --quiet xray
+
+  api_write --data '{"logLevel":"error"}' "$log_route" |
+    jq -e '.ok and .logLevel == "error" and .xrayRestarted' >/dev/null
+  unit_identity xray > "$work/after-log-xray-unit"
+  api_write --data '{"logLevel":"error"}' "$log_route" |
+    jq -e '.ok and (.xrayRestarted == false)' >/dev/null
+  api_write --data '{}' "$api/api/settings/vless/rebuild" |
+    jq -e '.ok and .skipped == "unchanged"' >/dev/null
+  unit_identity xray | cmp - "$work/after-log-xray-unit"
+  jq -e '.log.loglevel == "error"' /etc/xray/config.json >/dev/null
+  jq -S 'del(.log)' "$work/before-log-xray" > "$work/before-log-transport"
+  jq -S 'del(.log)' /etc/xray/config.json | cmp - "$work/before-log-transport"
+  identities "$db" | cmp - "$work/before-tuning-identities"
+  curl -fsS -b "$work/cookies" "$api/api/users/$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")/sub-link" |
+    jq -er '.link' | cmp - "$work/before-log-subscription"
+  unit_identity caddy-naive mita | cmp - "$work/before-exclusive-other-pids"
+  api_write --data '{"logLevel":"warning"}' "$log_route" | jq -e '.ok' >/dev/null
+  echo 'Xray log level rolled back startup failure, survived rebuild, and preserved VPN identities and other services'
+
 )
 
 (

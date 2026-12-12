@@ -10,10 +10,16 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
 const SHORT_ID_RE = /^(?:[0-9a-f]{2}){1,8}$/i;
 const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const XRAY_LOG_LEVELS = new Set(['debug', 'info', 'warning', 'error', 'none']);
 const XHTTP_PATH_RE = /^\/[a-zA-Z0-9_-]{16,96}$/;
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function normalizeXrayLogLevel(level = 'warning') {
+  assert(XRAY_LOG_LEVELS.has(level), 'Unsupported Xray log level');
+  return level;
 }
 
 function normalizeRealitySettings(input) {
@@ -76,7 +82,7 @@ function buildXrayRealityConfig(settings, users, xhttpSettings) {
   const tuning = normalizeXrayTuning(settings.tuning);
   const clients = normalizeVlessUsers(users);
   const config = {
-    log: { loglevel: 'warning' },
+    log: { loglevel: normalizeXrayLogLevel(settings.logLevel) },
     api: { tag: 'api', listen: '127.0.0.1:10085', services: ['StatsService'] },
     stats: {},
     policy: {
@@ -172,7 +178,7 @@ function validateXrayConfigFile(binary, file) {
 }
 
 module.exports = {
-  normalizeRealitySettings, normalizeXhttpSettings, normalizeVlessUsers,
+  normalizeRealitySettings, normalizeXhttpSettings, normalizeVlessUsers, normalizeXrayLogLevel,
   buildXhttpInbound, buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildCaddyXhttpRoute, validateXrayConfigFile,
 };

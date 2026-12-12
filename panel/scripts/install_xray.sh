@@ -97,13 +97,16 @@ fi
 
 XRAY_ADAPTER="$ADAPTER" XRAY_OUT="$WORK/config.json" XRAY_PORT="$PORT" \
 XRAY_SERVER_NAME="$SERVER_NAME" XRAY_TARGET="$TARGET" XRAY_PRIVATE_KEY="$PRIVATE_KEY" \
-XRAY_PUBLIC_KEY="$PUBLIC_KEY" XRAY_SHORT_ID="$SHORT_ID" node <<'NODE'
+XRAY_PUBLIC_KEY="$PUBLIC_KEY" XRAY_SHORT_ID="$SHORT_ID" XRAY_PANEL_CONFIG="$PANEL_CONFIG" node <<'NODE'
 const fs = require('fs');
 const { buildXrayRealityConfig } = require(process.env.XRAY_ADAPTER);
+const panelConfig = fs.existsSync(process.env.XRAY_PANEL_CONFIG)
+  ? JSON.parse(fs.readFileSync(process.env.XRAY_PANEL_CONFIG, 'utf8')) : {};
 const config = buildXrayRealityConfig({
   port: Number(process.env.XRAY_PORT), serverName: process.env.XRAY_SERVER_NAME,
   target: process.env.XRAY_TARGET, privateKey: process.env.XRAY_PRIVATE_KEY,
   publicKey: process.env.XRAY_PUBLIC_KEY, shortId: process.env.XRAY_SHORT_ID,
+  logLevel: panelConfig.xrayLogLevel,
 }, []);
 fs.writeFileSync(process.env.XRAY_OUT, JSON.stringify(config, null, 2), { mode: 0o600 });
 NODE

@@ -166,6 +166,10 @@
     "subLinkRotated": "Прежняя ссылка отозвана. Новая ссылка скопирована"
   },
   "settings": {
+    "xrayVersionUnknown": "Версия Xray недоступна",
+    "xrayUsers": "Пользователей: {{count}}",
+    "xrayRestarted": "Настройки сохранены. Перезапущен Xray.",
+    "xrayAlreadyApplied": "Настройки сохранены без перезапуска Xray.",
     "title": "Настройки сервера",
     "externalTitle": "Внешний доступ к панели",
     "externalDesc": "Открыть панель через поддомен с TLS (https://panel.<домен>/<webBasePath>/), защищённый basic auth. Панель всегда остаётся на 127.0.0.1:3000; Caddy проксирует к ней. Корень и пути вне webBasePath показывают статическую заглушку.",

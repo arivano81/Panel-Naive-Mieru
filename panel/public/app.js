@@ -2420,10 +2420,12 @@ function renderVlessCard(v) {
   el('vless-installed')?.classList.toggle('hidden', !installed);
   if (el('s-vless-server-name')) el('s-vless-server-name').value = state.config?.domain || '';
   if (installed) {
-    const status = v.active ? 'active' : 'inactive';
+    const status = t('monitoring.state.' + (v.state || (v.active ? 'active' : 'unknown')));
     const target = v.serverName || '—';
     if (el('vless-status-txt'))
-      el('vless-status-txt').textContent = `${status} · ${v.port}/tcp · SNI ${target} · ${v.users || 0} users`;
+      el('vless-status-txt').textContent = [v.version || t('settings.xrayVersionUnknown'), status,
+        v.port + '/tcp', 'SNI ' + target, t('settings.xrayUsers', { count: v.users ?? 0 }),
+        v.applyFailed ? t('monitoring.applyFailed') : ''].filter(Boolean).join(' · ');
     const xhttp = v.xhttp || {};
     state.vlessXhttpEnabled = !!xhttp.enabled;
     if (el('s-vless-xhttp-enabled')) el('s-vless-xhttp-enabled').checked = !!xhttp.enabled;
@@ -2493,7 +2495,7 @@ async function applyXrayTuning() {
   try {
     const result = await api('POST', '/api/settings/vless/tuning', settings);
     renderXrayTuning(result.tuning);
-    showMsg('xray-tuning-msg', 'Настройки применены. Перезапущен только Xray.', true);
+    showMsg('xray-tuning-msg', t(result.xrayRestarted ? 'settings.xrayRestarted' : 'settings.xrayAlreadyApplied'), true);
     toast('Оптимизация Xray применена', 'success');
   } catch (error) { showMsg('xray-tuning-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }

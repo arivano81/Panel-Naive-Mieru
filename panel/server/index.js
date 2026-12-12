@@ -3670,29 +3670,29 @@ function changeMieruPorts(req, res) {
 
 // ── Hy2 (Hysteria2) settings ─────────────────────────────────────────────────
 
-// Status: is Hy2 installed, on which port, and is the service active + how many
-// users in the shared pool have hy2 enabled.
-app.get('/api/settings/vless', requireAuth, (_req, res) => {
-  let active = false;
+// Installed Xray version and service state share the monitoring probes.
+app.get('/api/settings/vless', requireAuth, async (_req, res, next) => {
   try {
-    active = execFileSync('systemctl', ['is-active', 'xray'], { timeout: 5000 })
-      .toString().trim() === 'active';
-  } catch {}
-  const reality = cfg.vlessReality || {};
-  res.json({
-    installed: xrayInstalled(), enabled: !!(cfg.stack && cfg.stack.vless), active,
-    port: Number(cfg.vlessPort) || 8443,
-    serverName: reality.serverName || '', target: reality.target || '',
-    publicKey: reality.publicKey || '', shortId: reality.shortId || '',
-    users: getVlessUsers().length,
-    tuning: normalizeXrayTuning(cfg.xrayTuning),
-    xhttp: {
-      enabled: !!(cfg.stack && cfg.stack.vlessXhttp),
-      port: Number(cfg.vlessXhttpPort) || 10443,
-      host: String(cfg.vlessXhttp && cfg.vlessXhttp.host || ''),
-      path: String(cfg.vlessXhttp && cfg.vlessXhttp.path || ''),
-    },
-  });
+    const installed = xrayInstalled();
+    const [snapshot, version] = await Promise.all([vpnStatusSnapshot(), installed ? readVpnVersion(XRAY_BIN) : '']);
+    const service = snapshot.services.vless;
+    const reality = cfg.vlessReality || {};
+    res.set('Cache-Control', 'no-store').json({
+      installed, enabled: !!cfg.stack?.vless, active: service.active,
+      state: service.state, version, applyFailed: service.applyFailed,
+      port: Number(cfg.vlessPort) || 8443,
+      serverName: reality.serverName || '', target: reality.target || '',
+      publicKey: reality.publicKey || '', shortId: reality.shortId || '',
+      users: getVlessUsers().length,
+      tuning: normalizeXrayTuning(cfg.xrayTuning),
+      xhttp: {
+        enabled: !!(cfg.stack && cfg.stack.vlessXhttp),
+        port: Number(cfg.vlessXhttpPort) || 10443,
+        host: String(cfg.vlessXhttp && cfg.vlessXhttp.host || ''),
+        path: String(cfg.vlessXhttp && cfg.vlessXhttp.path || ''),
+      },
+    });
+  } catch (error) { next(error); }
 });
 
 app.post('/api/settings/vless/xhttp', requireAuth, offloadConfigOperation(changeXhttp));
@@ -6286,6 +6286,13 @@ app.put('/api/users/:id/bonus-links', requireAuth, (req, res) => {
 });
 
 // ── Monitoring — /api/status ──────────────────────────────────────────────────
+async function readVpnVersion(bin, arg = 'version') {
+  try {
+    const { stdout } = await execFileAsync(bin, [arg], { timeout: 3000 });
+    return stdout.trim().split(/\r?\n/, 1)[0];
+  } catch { return ''; }
+}
+
 async function vpnStatusSnapshot() {
   const { states, checkedAt } = await readVpnUnitStates();
   const services = buildVpnServiceStatus(states, {
@@ -6302,17 +6309,11 @@ app.get('/api/status', requireAuth, async (req, res) => {
     const [cpu, mem, disk, osInfo, snapshot] = await Promise.all([
       si.currentLoad(), si.mem(), si.fsSize(), si.osInfo(), vpnStatusSnapshot(),
     ]);
-    const readVersion = async (bin, arg = 'version') => {
-      try {
-        const { stdout } = await execFileAsync(bin, [arg], { timeout: 3000 });
-        return stdout.trim().split(/\r?\n/, 1)[0];
-      } catch { return ''; }
-    };
     const [caddyVersion, mitaVersion, hy2Version, xrayVersion] = await Promise.all([
-      readVersion(resolvedCaddyBin).then(version => version || readVersion(resolvedCaddyBin, '--version')),
-      readVersion('mita'),
-      snapshot.services.hy2.installed ? readVersion('/usr/local/bin/hysteria') : '',
-      snapshot.services.vless.installed ? readVersion(XRAY_BIN) : '',
+      readVpnVersion(resolvedCaddyBin).then(version => version || readVpnVersion(resolvedCaddyBin, '--version')),
+      readVpnVersion('mita'),
+      snapshot.services.hy2.installed ? readVpnVersion('/usr/local/bin/hysteria') : '',
+      snapshot.services.vless.installed ? readVpnVersion(XRAY_BIN) : '',
     ]);
 
     res.json({

@@ -213,6 +213,11 @@ curl -fsS "$api/assets/qrcode.js" -D "$work/qr-headers" -o "$work/qr-browser.js"
 grep -Eiq "^content-type: (text|application)/javascript" "$work/qr-headers"
 cmp "$work/qr-browser.js" "$panel/node_modules/qrcode-generator/dist/qrcode.js"
 echo "Panel serves the local QR generator with a self-only script policy"
+curl -fsS -b "$work/cookies" "$api/api/settings/vless" | jq -e '
+  .installed and .enabled and .active and .state == "active" and
+  (.version | startswith("Xray 26.11.9")) and (has("privateKey") | not)
+' >/dev/null
+echo "Xray settings report the running binary and service state without private keys"
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$api/api/users/export.xlsx")" = 401
 curl -fsS -b "$work/cookies" -D "$work/export-headers" "$api/api/users/export.xlsx" -o "$work/users.xlsx"
 grep -qi '^cache-control: no-store' "$work/export-headers"

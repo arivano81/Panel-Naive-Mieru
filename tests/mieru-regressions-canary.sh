@@ -23,10 +23,12 @@
   ready_apply() {
     for _ in {1..100}; do
       if curl -fsS -b "$work/cookies" "$api/api/apply-status" |
-        jq -e '(.running == false) and .mieruOk' >/dev/null; then return; fi
+        jq -e '(.running == false) and .mitaOk' >/dev/null; then return; fi
       sleep 0.25
     done
     echo 'Mita failed to apply the regression fixture' >&2
+    curl -fsS -b "$work/cookies" "$api/api/apply-status" |
+      jq '{running,mitaOk,mitaError}' >&2
     return 1
   }
   change_user() {
@@ -105,6 +107,15 @@ NODE
     node -e 'const u = new URL(require("fs").readFileSync(0,"utf8").trim());
       if (u.protocol !== "mierus:" || decodeURIComponent(u.password) !== process.argv[1]) process.exit(1)' "$new_password"
   echo 'Mieru password reset replaced an imported hash, retained the URL and issued working credentials'
+
+  sqlite3 "$db" "UPDATE users SET usedMB=6 WHERE id='$id';"
+  change_user '{"quotaMB":5}'
+  start_client 19186 "$new_password"
+  rejected 19186 "$private"
+  change_user '{"quotaMB":0}'
+  start_client 19188 "$new_password"
+  request 19188 "$private"
+  echo 'Mieru applied and lifted the quota restriction using persisted consumption'
 
   change_user '{"expiry":"2000-01-01T00:00:00Z"}'
   start_client 19178 "$new_password"

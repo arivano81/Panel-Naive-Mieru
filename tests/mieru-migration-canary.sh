@@ -15,7 +15,8 @@ http_pid=""
 cleanup() {
   local result=$? pid
   if $package_mode; then
-    if (( result != 0 )); then journalctl -u mita -n 25 --no-pager >&2 || true; fi
+    if (( result != 0 )); then journalctl -u mita -u mieru -n 35 --no-pager >&2 || true; fi
+    systemctl stop mieru 2>/dev/null || true
     systemctl stop mita 2>/dev/null || true
     mita_pid=""
   fi
@@ -86,9 +87,9 @@ stop_mita() {
 }
 
 check_client() {
-  local result
+  local result socks_port=${1:-18080}
   for ((i=0; i<8; i++)); do
-    if result=$(curl -fsS --max-time 5 --noproxy '' --socks5-hostname 127.0.0.1:18080 \
+    if result=$(curl -fsS --max-time 5 --noproxy '' --socks5-hostname "127.0.0.1:$socks_port" \
       http://127.0.0.1:19090/result.txt 2>/dev/null) && [[ "$result" == mieru-canary-ok ]]; then return; fi
     sleep 1
   done
@@ -96,6 +97,42 @@ check_client() {
   tail -n 25 "$work/client.log" >&2
   return 1
 }
+
+check_cascade_client_rollback() (
+  local previous=3.38.0 manifest client_release next_version next_sha version
+  manifest="$root/supply-chain/components.json"
+  client_release=$(jq -er '.components[] | select(.name == "mieru-client")' "$manifest")
+  next_version=$(jq -er .version <<<"$client_release")
+  next_sha=$(jq -er '.artifacts[] | select(.arch == "linux-amd64").sha256' <<<"$client_release")
+  fetch mieru "$previous" 648e382183eb87480c5ac52726f0417a2fd970cf79831d00137bf7bc4798abae
+  fetch mieru "$next_version" "$next_sha"
+
+  # Use the cascade's config and unit generators with isolated listener ports.
+  source <(sed '/^case "\$ACTION" in/,$d' "$root/panel/scripts/cascade_mieru.sh") \
+    status --exit-host 127.0.0.1 --exit-port-start 10000 --exit-port-end 10000 \
+    --exit-user StaffOne --exit-pass-stdin <<< 'synthetic-test-password'
+  MIERU_CLIENT_CONFIG="$work/cascade-client.json"
+  RPC_PORT=18965
+  SOCKS5_PORT=18081
+  write_mieru_client_config
+  write_mieru_service
+  systemctl daemon-reload
+  sha256sum "$MIERU_CLIENT_CONFIG" "$MITA_CONFIG_FILE" > "$work/client-upgrade-configs"
+  systemctl show mita caddy-naive pm2-root -p MainPID -p InvocationID > "$work/client-upgrade-services"
+
+  for version in "$previous" "$next_version" "$previous"; do
+    systemctl stop mieru
+    dpkg -i "$work/mieru_${version}_amd64.deb"
+    [[ $(dpkg-query -W -f='${Version}' mieru) == "$version" ]]
+    systemctl start mieru
+    check_client "$SOCKS5_PORT"
+    sha256sum --quiet -c "$work/client-upgrade-configs"
+    systemctl show mita caddy-naive pm2-root -p MainPID -p InvocationID | cmp - "$work/client-upgrade-services"
+    echo "Cascade Mieru Client $version transferred traffic through Mita $target with the same profile"
+  done
+  systemctl stop mieru
+  echo 'Client package rollback preserved the profile and left Mita, Caddy and the panel running'
+)
 
 start_mita 3.34.0
 "$mita" apply config "$work/source.json"
@@ -187,6 +224,7 @@ if $package_mode; then
   check_client
   "$mita" describe config | jq -S '{users, portBindings, dns}' | cmp - "$work/before-mita-upgrade.json"
   echo "Production updater installed Mita $target; Mieru 3.34.0 reused its original account and transferred data"
+  check_cascade_client_rollback
 
   stop_mita
   cp -p "$work/before-mita-upgrade.pb" "$MITA_CONFIG_FILE"

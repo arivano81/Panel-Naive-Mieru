@@ -718,6 +718,7 @@ Entry: hysteria-server ── iptables ──▶ redsocks ──▶ mieru-client
   4. `watchdog` (cron) перезапускает `mieru-client` после 3 подряд неудачных проверок.
 
   Entry-`mita` остаётся обычным сервером — в `mita-state.json` ничего не дописывается. Всю цепочку настраивает и сносит скрипт `panel/scripts/cascade_mieru.sh` (`setup` / `teardown` / `status`), который панель вызывает из API. `mieru-client` и `redsocks` ставятся **лениво** при первом включении каскада.
+  Если клиента ещё нет, скрипт устанавливает официальный Mieru Client 3.40.0 с проверкой SHA-256. Уже установленный исправный клиент продолжает использоваться.
 
 ### Предусловия
 

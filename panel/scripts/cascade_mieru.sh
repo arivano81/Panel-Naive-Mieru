@@ -50,10 +50,10 @@ SOCKS5_PORT=1080          # mieru-client local SOCKS5 listener (127.0.0.1 only)
 REDSOCKS_PORT=12345       # redsocks transparent redirector (127.0.0.1 only)
 RPC_PORT=8964             # mieru-client RPC port
 
-MIERU_VERSION="3.38.0"
+MIERU_VERSION="3.40.0"
 MIERU_RELEASE_BASE="https://github.com/enfein/mieru/releases/download/v${MIERU_VERSION}"
-MIERU_CLIENT_SHA256_AMD64="648e382183eb87480c5ac52726f0417a2fd970cf79831d00137bf7bc4798abae"
-MIERU_CLIENT_SHA256_ARM64="7dc6dcd8f1dca9ee97c71dbc98d28d87d25b3e6c3dd0562c64614f0d95001be9"
+MIERU_CLIENT_SHA256_AMD64="c45bfaa30178bd98130ff5480e48065b6bc35cc6da4d3ce4d3db488501062af1"
+MIERU_CLIENT_SHA256_ARM64="f6316c6fb513d500907a96dc0cf26ed4261df2a7468c9d53f050dcdd1faf7d1e"
 
 log()  { echo "[cascade] $*"; }
 err()  { echo "[cascade][ERROR] $*" >&2; }

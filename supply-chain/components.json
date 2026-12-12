@@ -38,21 +38,21 @@
     },
     {
       "name": "mieru-client",
-      "version": "3.38.0",
+      "version": "3.40.0",
       "source": "https://github.com/enfein/mieru",
-      "sourceRef": "v3.38.0",
-      "sourceCommit": "b961978c3be9dd26b94158487c760858e19d1db2",
+      "sourceRef": "v3.40.0",
+      "sourceCommit": "9812207bb8aefc3dd4dcc6a5ce268bf5e28b6c54",
       "license": "NOASSERTION",
       "artifacts": [
         {
           "arch": "linux-amd64",
-          "url": "https://github.com/enfein/mieru/releases/download/v3.38.0/mieru_3.38.0_amd64.deb",
-          "sha256": "648e382183eb87480c5ac52726f0417a2fd970cf79831d00137bf7bc4798abae"
+          "url": "https://github.com/enfein/mieru/releases/download/v3.40.0/mieru_3.40.0_amd64.deb",
+          "sha256": "c45bfaa30178bd98130ff5480e48065b6bc35cc6da4d3ce4d3db488501062af1"
         },
         {
           "arch": "linux-arm64",
-          "url": "https://github.com/enfein/mieru/releases/download/v3.38.0/mieru_3.38.0_arm64.deb",
-          "sha256": "7dc6dcd8f1dca9ee97c71dbc98d28d87d25b3e6c3dd0562c64614f0d95001be9"
+          "url": "https://github.com/enfein/mieru/releases/download/v3.40.0/mieru_3.40.0_arm64.deb",
+          "sha256": "f6316c6fb513d500907a96dc0cf26ed4261df2a7468c9d53f050dcdd1faf7d1e"
         }
       ]
     },

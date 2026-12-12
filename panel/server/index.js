@@ -6138,10 +6138,18 @@ app.get('/api/status', requireAuth, async (req, res) => {
     const [cpu, mem, disk, osInfo, snapshot] = await Promise.all([
       si.currentLoad(), si.mem(), si.fsSize(), si.osInfo(), vpnStatusSnapshot(),
     ]);
-    const exec_ = cmd => { try { return execSync(cmd, { timeout: 3000 }).toString().trim(); } catch { return ''; } };
-
-    const caddyVersion = exec_(`${resolvedCaddyBin} version 2>/dev/null | head -1`) ||
-                         exec_(`${resolvedCaddyBin} --version 2>/dev/null | head -1`);
+    const readVersion = async (bin, arg = 'version') => {
+      try {
+        const { stdout } = await execFileAsync(bin, [arg], { timeout: 3000 });
+        return stdout.trim().split(/\r?\n/, 1)[0];
+      } catch { return ''; }
+    };
+    const [caddyVersion, mitaVersion, hy2Version, xrayVersion] = await Promise.all([
+      readVersion(resolvedCaddyBin).then(version => version || readVersion(resolvedCaddyBin, '--version')),
+      readVersion('mita'),
+      snapshot.services.hy2.installed ? readVersion('/usr/local/bin/hysteria') : '',
+      snapshot.services.vless.installed ? readVersion(XRAY_BIN) : '',
+    ]);
 
     res.json({
       serviceCheckedAt: snapshot.serviceCheckedAt,
@@ -6152,18 +6160,18 @@ app.get('/api/status', requireAuth, async (req, res) => {
         },
         mieru: {
           ...snapshot.services.mieru,
-          version: exec_('mita version 2>/dev/null | head -1')
+          version: mitaVersion
         },
         // Hy2: only report as a service if installed; UI hides the card
         // otherwise. `installed:false` lets the UI show a "Доустановить Hy2".
         hy2: {
           ...snapshot.services.hy2,
-          version:   snapshot.services.hy2.installed ? exec_('/usr/local/bin/hysteria version 2>/dev/null | head -1') : '',
+          version:   hy2Version,
           port:      parseInt(cfg.hy2Port, 10) || 443
         },
         vless: {
           ...snapshot.services.vless,
-          version: snapshot.services.vless.installed ? exec_('/usr/local/bin/xray version 2>/dev/null | head -1') : '',
+          version: xrayVersion,
           port: parseInt(cfg.vlessPort, 10) || 8443
         },
         panel: { active: true }
@@ -6193,8 +6201,13 @@ async function readXrayTraffic() {
     const { stdout } = await execFileAsync(XRAY_BIN, [
       'api', 'statsquery', '--server=127.0.0.1:10085', '-pattern', 'user>>>',
     ], { timeout: 7000 });
-    const live = parseXrayStats(stdout);
-    return db && !exclusiveConfigOperation ? accumulateXrayStats(db, live, getAllUsers()) : live;
+    const payload = JSON.parse(stdout);
+    if (!Array.isArray(payload?.stat)) return {};
+    const live = parseXrayStats(payload);
+    if (!db || exclusiveConfigOperation) return live;
+    const totals = accumulateXrayStats(db, live, getAllUsers());
+    return Object.fromEntries(Object.entries(totals)
+      .filter(([name, sample]) => Object.hasOwn(live, name) || sample.usedMB > 0));
   } catch { return {}; }
 }
 
@@ -6225,114 +6238,52 @@ app.get('/api/stats/users', requireAuth, (req, res, next) => {
 });
 
 function sendUserTraffic(res, live, naiveServerTotalMB, hy2, vless) {
-  // BUG-160 (regression, v1.5.1): in v1.5.0 BOTH the «Naive (МБ)» and
-  //   «Mieru (МБ)» columns dropped to 0.0 for every user. Mieru worked before
-  //   the v1.5.0 refactor, so the failure was in the COMMON aggregator — if
-  //   either source (mita exec OR the Caddy log read) threw, the unguarded
-  //   handler 500'd and the UI rendered its 0.0 fallback for BOTH sources.
-  //   Fix: isolate each source in its own try/catch so one failing source can
-  //   NEVER zero the other, and log the failure so it is diagnosable instead of
-  //   silently returning zeros.
-
-  // ── Naive source (Caddy access log) — fully isolated ────────────────────────
-  // Bug 97: also account NaiveProxy traffic from the Caddy access log so
-  //   naive-only users no longer show 0.0. Mieru + Naive figures are summed.
-  // BUG-160: the access log only captures the RARE plain-HTTP request — it does
-  //   NOT capture CONNECT tunnels (forward_proxy hijacks the connection, so a
-  //   successful tunnel is never logged and bytes_read/size are 0). So this is
-  //   best-effort per-user data; the authoritative Naive total comes from the
-  //   kernel via systemd IP accounting (naiveTotalMB below).
-  let naive = {};
-  try {
-    naive = parseCaddyTraffic(LOG_CADDY) || {};
-  } catch (e) {
-    naive = {};
-    try { console.error('[stats/users] naive source failed:', e && e.message); } catch {}
-  }
-
-  // BUG-163 (honest accounting): authoritative server-wide NaiveProxy traffic
-  //   from the kernel (systemd IPAccounting on caddy-naive.service). Per-user
-  //   Naive is IMPOSSIBLE: forward_proxy hijacks the CONNECT connection, so the
-  //   access log records nothing for a live tunnel and there is no per-key byte
-  //   signal anywhere. Earlier (v1.5.1) we spread the server total evenly across
-  //   users — that was MISLEADING (it invented per-user numbers). We now report
-  //   Naive ONLY as an accurate server-wide total, and keep Mieru per-key.
-
-  const allUsers = getAllUsers();
-
-  const users = allUsers.map(u => {
-    const s = live.find(x => x.username === u.username) || {};
-    const n = naive[u.username] || {};
-    const hy = hy2[u.username] || {};
-    const xv = vless[u.username] || {};
-    const mieruUp   = s.uploadMB   || 0;
-    const mieruDown = s.downloadMB || 0;
-    const hy2Up     = hy.uploadMB   || 0;
-    const hy2Down   = hy.downloadMB || 0;
-    const vlessUp   = xv.uploadMB || 0;
-    const vlessDown = xv.downloadMB || 0;
-    // Per-user Naive = only what the access log actually attributed (rare plain
-    //   HTTP requests). CONNECT tunnels are never logged → this is usually 0.
-    //   The real Naive figure is server-wide (naiveServerTotalMB), shown apart.
-    const naiveUp   = n.uploadMB   || 0;
-    const naiveDown = n.downloadMB || 0;
-    const uploadMB   = mieruUp   + naiveUp   + hy2Up   + vlessUp;
-    const downloadMB = mieruDown + naiveDown + hy2Down + vlessDown;
-    const observed = (s.usedMB || 0) + (n.usedMB || 0) + (hy.usedMB || 0);
-    const usedMB = Math.max(measuredUsageMB(u), observed + (xv.usedMB || 0));
-    // Most recent activity across all protocols.
-    const seenCandidates = [s.lastSeen, n.lastSeen, u.lastSeen].filter(Boolean);
-    const lastSeen = seenCandidates.length
-      ? seenCandidates.sort().slice(-1)[0]
-      : null;
+  // Naive CONNECT is not attributed to users by Caddy's access log. The
+  // entries it does record can still contribute to the existing quota total.
+  const naive = parseCaddyTraffic(LOG_CADDY);
+  const mieru = new Map(live.map(sample => [sample.username, sample]));
+  const users = getAllUsers().map(user => {
+    const { username, email, expiry, quotaMB } = user;
+    const configured = parseUserRow(user).protocols;
+    const protocols = Array.isArray(configured) ? configured : [];
+    const samples = {
+      naive: Object.hasOwn(naive, username) ? naive[username] : null,
+      mieru: mieru.get(username),
+      hy2: Object.hasOwn(hy2, username) ? hy2[username] : null,
+      vless: Object.hasOwn(vless, username) ? vless[username] : null,
+    };
+    const reported = protocols.map(protocol => samples[protocol]);
+    const sumDirection = key => reported.length && reported.every(sample => Number.isFinite(sample?.[key]))
+      ? reported.reduce((sum, sample) => sum + sample[key], 0) : null;
+    const observed = Object.values(samples).reduce((sum, sample) => sum + (sample?.usedMB || 0), 0);
+    const lastSeen = [samples.mieru?.lastSeen, samples.naive?.lastSeen, user.lastSeen].filter(Boolean).sort().at(-1) || null;
     return {
-      username:   u.username,
-      email:      u.email,
-      expiry:     u.expiry,
-      // BUG-160: never let a single malformed protocols blob 500 the whole
-      //   stats endpoint (which would zero EVERY user's counters).
-      protocols:  (() => { try { return JSON.parse(u.protocols || '[]'); } catch { return []; } })(),
-      quotaMB:    u.quotaMB,
-      usedMB,
-      uploadMB,
-      downloadMB,
-      // BUG-163: per-user Naive is only the (rare) logged HTTP bytes — usually
-      //   0. The real Naive number is server-wide (see naiveServerTotalMB).
-      naiveMB:    naiveUp + naiveDown,
-      mieruMB:    mieruUp + mieruDown,
-      hy2MB:      hy2Up + hy2Down,
-      vlessMB:    vlessUp + vlessDown,
-      lastSeen
+      username, email, expiry, protocols, quotaMB, lastSeen,
+      usedMB: Math.max(measuredUsageMB(user), observed),
+      uploadMB: sumDirection('uploadMB'),
+      downloadMB: sumDirection('downloadMB'),
+      naiveMB: samples.naive?.usedMB ?? null,
+      mieruMB: samples.mieru?.usedMB ?? null,
+      hy2MB: samples.hy2?.usedMB ?? null,
+      vlessMB: samples.vless?.usedMB ?? null,
     };
   });
-  // BUG-163: return an object so the UI can show the honest server-wide Naive
-  //   total separately from the per-key Mieru figures. `users` keeps the same
-  //   shape; `naiveServerTotalMB` is the kernel-measured caddy-naive total.
-  res.json({
-    users,
-    naiveServerTotalMB,
-    naivePerUser: false,   // explicit: Naive cannot be broken down per key
-  });
+
+  res.json({ users, naiveServerTotalMB, naivePerUser: false });
 }
 
-// BUG-160: read the kernel-measured server-wide NaiveProxy traffic from
-//   systemd IPAccounting on caddy-naive.service. Returns total MB (in+out), or
-//   0 if accounting is unavailable. This is the only reliable Naive figure
-//   because forward_proxy hijacks CONNECT tunnels (never logged).
 async function readNaiveTotalMB() {
-  let out = '';
   try {
-    ({ stdout: out } = await execFileAsync(
+    const { stdout } = await execFileAsync(
       'systemctl', ['show', 'caddy-naive', '-p', 'IPIngressBytes', '-p', 'IPEgressBytes'],
       { timeout: 5000 }
-    ));
-  } catch { return 0; }
-  let bytes = 0;
-  for (const line of out.split('\n')) {
-    const m = line.match(/^IP(?:Ingress|Egress)Bytes=(\d+)$/);
-    if (m) bytes += Number(m[1]) || 0;
-  }
-  return bytes / 1048576;
+    );
+    const counters = [...stdout.matchAll(/^IP(?:Ingress|Egress)Bytes=(\d+)$/gm)].map(match => Number(match[1]));
+    if (counters.length === 2 && counters.every(Number.isSafeInteger)) {
+      return (counters[0] + counters[1]) / 1048576;
+    }
+  } catch { /* No systemd accounting sample. */ }
+  return null;
 }
 
 async function readHy2Traffic() {

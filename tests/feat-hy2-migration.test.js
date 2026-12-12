@@ -448,7 +448,7 @@ console.log('\n[13] Hy2 traffic / enroll / async-apply / logs');
 {
   ok(/function readHy2Traffic\(/.test(serverSrc), 'server: readHy2Traffic() helper defined');
   ok(/sample = await collectHy2Sample\(\)/.test(serverSrc), 'server: requests a sample from the Hysteria2 traffic collector');
-  ok(/hy2MB:\s+hy2Up \+ hy2Down/.test(serverSrc), 'server: stats endpoint returns per-user hy2MB');
+  ok(serverSrc.includes('hy2MB: samples.hy2?.usedMB ?? null'), 'server: stats endpoint returns per-user hy2MB when measured');
   ok(/function enrollAllHy2\(/.test(serverSrc), 'server: enrollAllHy2() helper defined');
   ok(/if \(protocols\.includes\('hy2'\)\) continue;/.test(serverSrc), 'server: enroll is idempotent (skips users already on hy2)');
   ok(/app\.post\('\/api\/settings\/hy2\/enroll-all'/.test(serverSrc), 'server: /api/settings/hy2/enroll-all route present');

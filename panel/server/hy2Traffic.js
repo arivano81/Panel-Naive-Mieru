@@ -57,7 +57,7 @@ function accumulateHy2Traffic(db, sample) {
         const used = Math.max(total, (Number(user.usedMB) || 0) + (previous.invocation ? delta : 0));
         update.run(used, JSON.stringify(user.stats), user.id);
       }
-      if (upload || download) output[user.username] = {
+      if (user.stats.invocation || upload || download) output[user.username] = {
         uploadMB: upload / MB, downloadMB: download / MB, usedMB: (upload + download) / MB,
       };
     }

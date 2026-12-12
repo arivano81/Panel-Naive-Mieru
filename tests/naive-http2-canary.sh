@@ -30,6 +30,7 @@
   log
   route {
     respond /ready before
+    reverse_proxy /api/* 127.0.0.1:3000
     forward_proxy {
       basic_auth alpha fixture-alpha-secret
       basic_auth beta fixture-beta-secret
@@ -46,7 +47,8 @@ ExecReload=/bin/kill -USR1 \$MAINPID
 EOF
   systemctl daemon-reload
   systemctl start "$unit"
-  node "$root/tests/naive-http2-canary.js" "$unit" "$caddy_config" "$cert" "$domain" "$fixture_ip"
+  NODE_EXTRA_CA_CERTS="$cert" VERTAFLUX_CANARY_ADMIN_PASSWORD="$admin_password" \
+    node "$root/tests/naive-http2-canary.js" "$unit" "$caddy_config" "$cert" "$domain" "$fixture_ip"
   journalctl -u "$unit" --no-pager -o cat > "$work/naive-h2-journal"
   # The upstream refuses one target independently of the canceled stream.
   grep -m 1 -E 'no allowed IP addresses|connection refused' "$work/naive-h2-journal"

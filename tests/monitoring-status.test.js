@@ -9,6 +9,7 @@ const { parseUnitStates, buildVpnServiceStatus } = require('../panel/server/vpnS
 const publicDir = path.join(__dirname, '../panel/public');
 const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8');
+const server = fs.readFileSync(path.join(__dirname, '../panel/server/index.js'), 'utf8');
 const section = html.match(/<section id="page-monitoring"[\s\S]*?<\/section>/)[0];
 const nodes = Object.fromEntries([...section.matchAll(/\bid="(m-[^"]+)"/g)]
   .map(([, id]) => [id, { textContent: '', innerHTML: '', hidden: false }]));
@@ -41,7 +42,41 @@ const sandbox = vm.createContext({ el: id => nodes[id], t: key => key, badge: Bo
 const monitoring = app.slice(app.indexOf('let monitoringTimer'), app.indexOf('function renderTrafficTable'));
 vm.runInContext(monitoring, sandbox);
 
+async function checkUnknownTraffic() {
+  let accounting = '';
+  const user = { username: 'fixture', protocols: ['mieru', 'hy2'], usedMB: 64 };
+  const source = server.slice(server.indexOf('function sendUserTraffic('), server.indexOf('async function readHy2Traffic()'));
+  const ctx = vm.createContext({ LOG_CADDY: 'fixture', parseCaddyTraffic: () => ({}),
+    getAllUsers: () => [user], parseUserRow: row => row, measuredUsageMB: row => row.usedMB,
+    execFileAsync: async () => ({ stdout: accounting }),
+  });
+  vm.runInContext(source + app.slice(app.indexOf('function fmtNum('), app.indexOf('function fmtUptime(')), ctx);
+  let payload;
+  const response = { json: result => { payload = result; } };
+  const hy2 = { fixture: { uploadMB: 1, downloadMB: 2, usedMB: 3 } };
+  ctx.sendUserTraffic(response, [], await ctx.readNaiveTotalMB(), hy2, {});
+  const [unavailable] = payload.users;
+  assert.equal(payload.naiveServerTotalMB, null);
+  assert.equal(unavailable.mieruMB, null);
+  assert.equal(unavailable.vlessMB, null);
+  assert.equal(unavailable.hy2MB, 3);
+  assert.equal(unavailable.uploadMB, null);
+  assert.equal(unavailable.usedMB, 64);
+  assert.equal(ctx.fmtNum(unavailable.mieruMB), '—');
+  accounting = 'IPIngressBytes=18446744073709551615\nIPEgressBytes=0\n';
+  assert.equal(await ctx.readNaiveTotalMB(), null);
+  accounting = 'IPIngressBytes=0\nIPEgressBytes=0\n';
+  ctx.sendUserTraffic(response, [{ username: 'fixture', uploadMB: 0, downloadMB: 0, usedMB: 0 }],
+    await ctx.readNaiveTotalMB(), hy2, {});
+  assert.equal(payload.naiveServerTotalMB, 0);
+  assert.equal(payload.users[0].mieruMB, 0);
+  assert.equal(payload.users[0].uploadMB, 1);
+  assert.equal(payload.users[0].downloadMB, 2);
+  assert.equal(ctx.fmtNum(payload.users[0].mieruMB), '0.0');
+}
+
 (async () => {
+  await checkUnknownTraffic();
   await sandbox.refreshStats();
   assert.match(nodes['m-hy2'].innerHTML, /state\.error/);
   assert.match(nodes['m-vless'].innerHTML, /state\.active/);
@@ -70,5 +105,5 @@ vm.runInContext(monitoring, sandbox);
       assert.ok(locale.monitoring.state[key], `${language}: ${key}`);
     }
   }
-  console.log('Monitoring renders all VPN services, preserves stale readings and recovers after the next successful check');
+  console.log('Monitoring preserves stale service status and distinguishes unavailable traffic, measured zero and saved usage');
 })().catch(error => { console.error(error); process.exitCode = 1; });

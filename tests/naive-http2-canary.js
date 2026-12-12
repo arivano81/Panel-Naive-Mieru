@@ -4,8 +4,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const net = require('node:net');
 const http2 = require('node:http2');
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
+const { promisify } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const [unit, config, cert, domain, origin] = process.argv.slice(2);
@@ -13,7 +14,8 @@ const sessions = new Set();
 const sockets = new Set();
 const servers = [];
 const property = name => execFileSync('systemctl', ['show', unit, '-p', name, '--value'], { encoding: 'utf8' }).trim();
-const limit = setTimeout(() => { throw new Error('HTTP/2 tunnel test exceeded its deadline'); }, 25000);
+const limit = setTimeout(() => { throw new Error('HTTP/2 tunnel and panel recovery test exceeded its deadline'); }, 60000);
+const pm2 = promisify(execFile);
 
 function client() {
   const session = http2.connect(`https://${domain}:19130`, { ca: fs.readFileSync(cert) });
@@ -64,6 +66,71 @@ async function ready() {
   return body;
 }
 
+async function checkPanelRecovery(keep, peer) {
+  const serviceIds = () => execFileSync('systemctl', ['show', unit, 'caddy-naive', 'mita', 'xray',
+    '-p', 'MainPID', '-p', 'InvocationID'], { encoding: 'utf8' });
+  const initialIds = serviceIds();
+  const api = (path, options = {}) => fetch(`https://${domain}:19130/api/${path}`, {
+    signal: AbortSignal.timeout(5000), ...options,
+  });
+  async function login() {
+    const response = await api('login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: process.env.VERTAFLUX_CANARY_ADMIN_PASSWORD }),
+    });
+    assert.equal(response.status, 200);
+    return response.headers.get('set-cookie').split(';', 1)[0];
+  }
+  async function waitForStatus(probe, expected) {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const response = await probe();
+      await response.text();
+      if (response.status === expected) return;
+      await delay(250);
+    }
+    assert.fail(`Panel did not reach HTTP ${expected}`);
+  }
+
+  const oldCookie = await login();
+  const oldProbe = () => api('me', { headers: { Cookie: oldCookie } });
+  await waitForStatus(oldProbe, 200);
+  let running = true;
+  const bytes = [0, 0];
+  const traffic = Promise.all([keep, peer].map(async (stream, index) => {
+    while (running) {
+      await echo(stream, 65536);
+      bytes[index] += 65536;
+      await delay(125);
+    }
+  }));
+  // Capture a failure while the administrative probes are still running.
+  const trafficResult = traffic.then(() => null, error => error);
+  try {
+    await Promise.all(['status', 'stats/users', 'users'].map(path =>
+      waitForStatus(() => api(path, { headers: { Cookie: oldCookie } }), 200)));
+    await pm2('pm2', ['stop', 'panel-naive-mieru'], { timeout: 10000 });
+    await waitForStatus(oldProbe, 502);
+    const duringStop = bytes.slice();
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await waitForStatus(oldProbe, 502);
+      await delay(1000);
+    }
+    assert.ok(bytes.every((value, index) => value > duringStop[index]), 'both VPN sessions must carry traffic with the backend stopped');
+  } finally {
+    try { await pm2('pm2', ['restart', 'panel-naive-mieru'], { timeout: 10000 }); }
+    finally { running = false; }
+    const error = await trafficResult;
+    if (error) throw error;
+  }
+  // Sessions are held in memory. An actual process restart requires reauthentication.
+  await waitForStatus(oldProbe, 401);
+  const cookie = await login();
+  await waitForStatus(() => api('me', { headers: { Cookie: cookie } }), 200);
+  await Promise.all([echo(keep, 65536), echo(peer, 65536)]);
+  assert.equal(serviceIds(), initialIds);
+  console.log('Panel recovery: HTTP 200, 502 during real PM2 stop, 401 after restart, then 200 after login; both VPN streams stayed live');
+}
+
 async function main() {
   await originServer(19131, socket => socket.pipe(socket));
   await originServer(19132, socket => socket.once('data', () => {
@@ -103,6 +170,7 @@ async function main() {
   await Promise.all([echo(keep, 262144), echo(peer, 262144)]);
   const fresh = await tunnel(client(), 'beta');
   await echo(fresh, 65536);
+  await checkPanelRecovery(keep, peer);
   assert.ok(Number(property('IPIngressBytes')) >= 2 * 1048576);
   assert.ok(Number(property('IPEgressBytes')) >= 2 * 1048576);
   keep.end(); peer.end(); fresh.end();

@@ -721,10 +721,10 @@ async function loadUsers(opts = {}) {
     state.users = users.map(u => {
       const s = byName[u.username] || {};
       return Object.assign({}, u, {
-        naiveMB: s.naiveMB != null ? s.naiveMB : 0,
-        mieruMB: s.mieruMB != null ? s.mieruMB : 0,
-        hy2MB:   s.hy2MB   != null ? s.hy2MB   : 0,
-        vlessMB: s.vlessMB != null ? s.vlessMB : 0,
+        naiveMB: s.naiveMB ?? null,
+        mieruMB: s.mieruMB ?? null,
+        hy2MB:   s.hy2MB   ?? null,
+        vlessMB: s.vlessMB ?? null,
       });
     });
     removeNaiveServerBanner();   // BUG-165: drop any stale server-wide banner
@@ -852,10 +852,10 @@ function renderUsersTable(users) {
       <td>${hasMieru ? '<span class="badge badge-blue">✓</span>' : '<span class="badge badge-gray">—</span>'}</td>
       <td>${hasHy2 ? '<span class="badge badge-blue">✓</span>' : '<span class="badge badge-gray">—</span>'}</td>
       <td>${hasVless ? '<span class="badge badge-blue">✓</span>' : '<span class="badge badge-gray">—</span>'}</td>
-      <td>${fmtNum(u.naiveMB != null ? u.naiveMB : 0)}</td>
-      <td>${fmtNum(u.mieruMB != null ? u.mieruMB : 0)}</td>
-      <td>${fmtNum(u.hy2MB != null ? u.hy2MB : 0)}</td>
-      <td>${fmtNum(u.vlessMB != null ? u.vlessMB : 0)}</td>
+      <td>${fmtNum(u.naiveMB)}</td>
+      <td>${fmtNum(u.mieruMB)}</td>
+      <td>${fmtNum(u.hy2MB)}</td>
+      <td>${fmtNum(u.vlessMB)}</td>
       <td>${u.quotaMB > 0 ? fmtNum(u.quotaMB) : '∞'}</td>
       <td>${quotaStr}</td>
       <td>${fmtLastSeen(u.lastSeen)}</td>
@@ -3197,8 +3197,8 @@ function renderTrafficTable(stats) {
   }
   tbody.innerHTML = stats.map(u => {
     const quotaMB = u.quotaMB || 0;
-    const usedMB  = u.usedMB  || 0;
-    const pct     = quotaMB > 0 ? Math.min(100, Math.round((usedMB / quotaMB) * 100)) : 0;
+    const usedMB  = u.usedMB;
+    const pct     = quotaMB > 0 && Number.isFinite(usedMB) ? Math.min(100, Math.round((usedMB / quotaMB) * 100)) : 0;
     const warn    = pct > 80;
     const danger  = pct > 95;
     const quotaCell = quotaMB > 0
@@ -3697,8 +3697,7 @@ function fmtMB(mb) {
 }
 
 function fmtNum(n) {
-  if (n === undefined || n === null) return '0';
-  return parseFloat(n).toFixed(1);
+  return Number.isFinite(n) ? n.toFixed(1) : '—';
 }
 
 function fmtUptime(seconds) {

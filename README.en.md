@@ -238,7 +238,9 @@ isolated compatibility.
 
 ### Monitoring, diagnostics, and federation
 
-The dashboard and Monitoring page report service state, ports, traffic, and quotas. **Diagnostics**
+The dashboard and Monitoring page report service state, ports, traffic, and quotas. A dash
+marks an unavailable traffic reading. A measured zero appears as `0.0`, and saved quota
+usage stays visible. A panel restart may require signing in again. **Diagnostics**
 is read-only and includes service/config health, time synchronization, public A/AAAA records,
 server-IP matching, and TLS certificate identity/lifetime for the VPN, panel, and subscription
 domains. The downloadable report uses a strict allowlist and contains no credentials or raw logs.

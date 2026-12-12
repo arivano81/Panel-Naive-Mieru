@@ -156,3 +156,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 cloud-image-utils
       - name: Generate profiles and verify WireGuard and routing rollback
         run: bash tests/mieru-migration-vm.sh --warp
+
+  openflux-systemd:
+    name: OpenFlux profiles and rollback on Debian 13 VM
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install virtual machine tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 cloud-image-utils
+      - name: Verify OpenFlux rollback and profile recovery after reboot
+        run: bash tests/mieru-migration-vm.sh --openflux

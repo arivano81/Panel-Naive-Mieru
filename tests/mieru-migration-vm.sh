@@ -42,6 +42,24 @@ fi
 git -C "$root" archive HEAD | "${guest[@]}" 'mkdir -p ~/vertaflux && tar -x -C ~/vertaflux'
 if [[ ${1:-} == --warp ]]; then
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/warp-systemd-canary.sh'
+elif [[ ${1:-} == --openflux ]]; then
+  "${guest[@]}" 'sudo apt-get install -y --no-install-recommends nodejs openssl'
+  "${guest[@]}" 'sudo install -d /etc/vertaflux && echo "{\"components\":{}}" | sudo tee /etc/vertaflux/components.json >/dev/null'
+  openflux_guest() {
+    "${guest[@]}" "cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/openflux-systemd-canary.sh $*"
+  }
+  openflux_guest prepare 127.0.0.1 18445
+  openflux_guest rollback
+  boot_id=$("${guest[@]}" 'cat /proc/sys/kernel/random/boot_id')
+  "${guest[@]}" 'sudo systemctl --no-block reboot'
+  for ((attempt=0; attempt<80; attempt++)); do
+    rebooted=$("${guest[@]}" 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)
+    if [[ -n "$rebooted" && "$rebooted" != "$boot_id" ]]; then break; fi
+    sleep 2
+  done
+  [[ -n "$rebooted" && "$rebooted" != "$boot_id" ]]
+  openflux_guest verify
+  openflux_guest cleanup
 elif [[ ${1:-} == --clean ]]; then
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/clean-install-canary.sh'
 elif [[ ${1:-} == --update ]]; then

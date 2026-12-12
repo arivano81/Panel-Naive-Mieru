@@ -95,6 +95,63 @@ verify() {
   log 'reboot persistence verified; run cleanup to test scoped uninstall'
 }
 
+test_reinstall_rollback() (
+  [[ $# -eq 1 && ${VERTAFLUX_DISPOSABLE_GUEST:-} == 1 ]] || die 'rollback requires the disposable CI guest'
+  read_state
+  assert_core_unchanged
+  local profile unit work invocation output
+  profile=$(jq -er .profile "$STATE")
+  unit="openflux-exit@$profile.service"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+
+  invocation=$(systemctl show -p InvocationID --value "$unit")
+  output=$(bash "$INSTALLER")
+  grep -F '"changed":false' <<<"$output" >/dev/null
+  [[ -n "$invocation" && "$(systemctl show -p InvocationID --value "$unit")" == "$invocation" ]]
+
+  export CANARY_UNIT=/etc/systemd/system/openflux-exit@.service
+  export CANARY_REGISTRY=/etc/vertaflux/components.json
+  export CANARY_WORK="$work"
+  export CANARY_SYSTEMCTL
+  CANARY_SYSTEMCTL=$(command -v systemctl)
+  cp "$CANARY_UNIT" "$work/canonical.service"
+  printf '\n# Local drift for the rollback canary\n' >> "$CANARY_UNIT"
+  if output=$(bash "$INSTALLER" 2>&1); then die 'replacement was allowed with an active profile'; fi
+  grep -F 'stop all OpenFlux profiles before update' <<<"$output" >/dev/null
+  [[ "$(systemctl show -p InvocationID --value "$unit")" == "$invocation" ]]
+  bash "$LIFECYCLE" stop "$profile" >/dev/null
+
+  jq '.components.openflux.canaryPrevious = true' "$CANARY_REGISTRY" > "$work/previous.json"
+  install -m 0644 "$work/previous.json" "$CANARY_REGISTRY"
+  sha256sum /usr/local/bin/openflux "$CANARY_UNIT" "$CANARY_REGISTRY" \
+    /etc/openflux/profiles/"$profile".{conf,json} /etc/openflux/secrets/"$profile".key \
+    /root/openflux-"$profile"-client/{client.conf,openflux.key} > "$work/before.sha256"
+
+  # Let the real installer replace its files, then fail its first daemon-reload.
+  # The rollback's own reload goes to systemd so the restored unit is exercised.
+  cat > "$work/systemctl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == daemon-reload && ! -e "$CANARY_WORK/fault-triggered" ]]; then
+  cmp -s "$CANARY_UNIT" "$CANARY_WORK/canonical.service"
+  jq -e '.components.openflux.installed and (.components.openflux | has("canaryPrevious") | not)' \
+    "$CANARY_REGISTRY" >/dev/null
+  touch "$CANARY_WORK/fault-triggered"
+  exit 1
+fi
+exec "$CANARY_SYSTEMCTL" "$@"
+SH
+  chmod 0755 "$work/systemctl"
+  if PATH="$work:$PATH" bash "$INSTALLER"; then die 'installer ignored a failed daemon-reload'; fi
+  [[ -f "$work/fault-triggered" ]] || die 'installer failed before replacing the files'
+  sha256sum --quiet -c "$work/before.sha256"
+  systemctl is-active --quiet "$unit" && die 'rollback started a stopped profile'
+  bash "$LIFECYCLE" start "$profile" >/dev/null
+  assert_core_unchanged
+  log 'reinstall rollback preserved the binary, unit, registry, profile and client bundle'
+)
+
 cleanup() {
   [[ $# -eq 1 ]] || die 'cleanup takes no arguments'
   read_state
@@ -116,6 +173,7 @@ require_root_debian13
 case "${1:-}" in
   prepare) prepare "$@" ;;
   verify) verify "$@" ;;
+  rollback) test_reinstall_rollback "$@" ;;
   cleanup) cleanup "$@" ;;
-  *) die 'usage: openflux-systemd-canary.sh prepare <public-host> [port] | verify | cleanup' ;;
+  *) die 'usage: openflux-systemd-canary.sh prepare <public-host> [port] | verify | rollback | cleanup' ;;
 esac

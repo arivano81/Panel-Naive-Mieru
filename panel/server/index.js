@@ -56,7 +56,7 @@ const { runConfigMigrations } = require('./configMigrations');
 const { BACKUP_FORMAT, BACKUP_SCHEMA, validateBackup, restoreBackupState } = require('./backupRestore');
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
-const { buildMitaUsers } = require('./mieruUsers');
+const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildCaddyXhttpRoute, normalizeXhttpSettings, validateXrayConfigFile } = require('./xrayConfig');
@@ -1131,7 +1131,7 @@ function clearMitaPersistedState() {
   }
 }
 
-function activateMitaConfig(file) {
+function activateMitaConfig(file, restartForLocalAccess = false) {
   try {
     let verb = 'apply';
     try { verb = mitaWriteVerb(execFileSync('mita', ['version'], { encoding: 'utf8', timeout: 5000 })); }
@@ -1186,7 +1186,9 @@ function activateMitaConfig(file) {
     try { status = execSync('mita status 2>/dev/null', { timeout: 10000 }).toString(); }
     catch { status = ''; }
 
-    if (/RUNNING/i.test(status)) {
+    if (/RUNNING/i.test(status) && restartForLocalAccess) {
+      execFileSync('systemctl', ['restart', 'mita'], { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+    } else if (/RUNNING/i.test(status)) {
       execSync('mita reload 2>/dev/null', { timeout: 15000 });
     } else {
       // IDLE / FAILED / unknown: start the service so it binds the configured
@@ -1271,17 +1273,22 @@ function applyMitaConfig() {
       }
     } catch { /* Reapply if runtime status cannot be verified. */ }
   }
+  // Mita 3.38 reloads the transport users, while the SOCKS server keeps its
+  // original local-address permission map until it is restarted.
+  let localAccessBefore = [];
+  try { localAccessBefore = JSON.parse(fs.readFileSync(resolvedMitaFile, 'utf8')).users; } catch {}
+  const restartForLocalAccess = mitaLocalAccessChanged(localAccessBefore, desired.users);
   const result = applyFileTransaction({
     targetPath: resolvedMitaFile,
     content,
     mode: 0o600,
     validate: validateMitaState,
     apply: file => {
-      const ok = activateMitaConfig(file);
+      const ok = activateMitaConfig(file, restartForLocalAccess);
       return { ok, error: lastMitaError || 'mita apply failed' };
     },
     rollbackApply: file => {
-      const ok = activateMitaConfig(file);
+      const ok = activateMitaConfig(file, restartForLocalAccess);
       return { ok, error: lastMitaError || 'mita rollback apply failed' };
     },
   });

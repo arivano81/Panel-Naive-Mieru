@@ -64,7 +64,9 @@
   start_client 19166 "$old_password"
   rejected 19166 "$private"
   rejected 19166 127.0.0.1
+  mita_pid=$(systemctl show mita -p MainPID --value)
   change_user '{"mieruAllowPrivateIP":true}'
+  [[ $(systemctl show mita -p MainPID --value) != "$mita_pid" ]]
   start_client 19168 "$old_password"
   request 19168 "$private"
   rejected 19168 127.0.0.1

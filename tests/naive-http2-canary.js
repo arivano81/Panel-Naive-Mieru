@@ -59,11 +59,12 @@ async function originServer(port, handle) {
 
 async function ready() {
   const session = client();
-  const stream = session.request({ ':path': '/ready' });
-  let body = '';
-  for await (const chunk of stream) body += chunk;
-  session.close();
-  return body;
+  try {
+    const stream = session.request({ ':path': '/ready' });
+    let body = '';
+    for await (const chunk of stream) body += chunk;
+    return body;
+  } finally { session.close(); }
 }
 
 async function checkPanelRecovery(keep, peer) {
@@ -161,11 +162,19 @@ async function main() {
   const pid = property('MainPID');
   fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('respond /ready before', 'respond /ready after'));
   execFileSync('systemctl', ['reload', unit]);
+  let reloaded = false;
   for (let attempt = 0; attempt < 30; attempt++) {
-    if (await ready() === 'after') break;
+    try {
+      reloaded = await ready() === 'after';
+      if (reloaded) break;
+    } catch (error) {
+      // A readiness probe can open during the listener handoff.
+      const code = error.cause?.code || error.code;
+      if (!['ECONNRESET', 'ECONNREFUSED', 'ERR_HTTP2_GOAWAY_SESSION'].includes(code)) throw error;
+    }
     await delay(100);
   }
-  assert.equal(await ready(), 'after');
+  assert(reloaded, 'Caddy never served the reloaded configuration');
   assert.equal(property('MainPID'), pid);
   await Promise.all([echo(keep, 262144), echo(peer, 262144)]);
   const fresh = await tunnel(client(), 'beta');

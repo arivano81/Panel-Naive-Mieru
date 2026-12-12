@@ -23,6 +23,15 @@ const settings = {
 };
 const user = { id: '550e8400-e29b-41d4-a716-446655440000', email: 'alice@example.com' };
 const config = buildXrayRealityConfig(settings, [user]);
+ok(config.log.loglevel === 'warning', 'legacy configuration keeps the default log level');
+for (const logLevel of ['debug', 'info', 'warning', 'error', 'none']) {
+  const candidate = buildXrayRealityConfig({ ...settings, logLevel }, [user]);
+  ok(JSON.stringify(candidate) === JSON.stringify({ ...config, log: { loglevel: logLevel } }),
+    'supported log level changes only the log block: ' + logLevel);
+}
+for (const logLevel of ['trace', '', null, {}, 1])
+  rejects(() => buildXrayRealityConfig({ ...settings, logLevel }, [user]), /log level/,
+    'unsupported Xray log level is rejected');
 const inbound = config.inbounds[0];
 ok(inbound.port === 8443 && inbound.protocol === 'vless', 'dedicated VLESS TCP inbound generated');
 ok(config.api && config.api.listen === '127.0.0.1:10085', 'Stats API listens only on loopback');

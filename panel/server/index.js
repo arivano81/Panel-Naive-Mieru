@@ -62,7 +62,7 @@ const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mie
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
-  buildCaddyXhttpRoute, normalizeXhttpSettings, validateXrayConfigFile } = require('./xrayConfig');
+  buildCaddyXhttpRoute, normalizeXhttpSettings, validateXrayConfigFile, normalizeXrayLogLevel } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
@@ -1874,7 +1874,7 @@ function getVlessRealitySettings() {
     port: cfg.vlessPort, host: cfg.domain || cfg.serverIp,
     serverName: reality.serverName, target: reality.target,
     privateKey, publicKey: reality.publicKey, shortId: reality.shortId,
-    tuning: cfg.xrayTuning,
+    tuning: cfg.xrayTuning, logLevel: cfg.xrayLogLevel,
   };
 }
 
@@ -2132,7 +2132,7 @@ function applyAllConfigs() {
 if (applySnapshot) {
   if (applySnapshot.operation) {
     const operations = { restorePanelBackup, changePanelConfig, changeNaivePort, changeMieruPorts,
-      changeXhttp, rebuildXray, tuneXray, tuneNaive, changeRealityTarget, installXray,
+      changeXhttp, rebuildXray, changeXrayLogLevel, tuneXray, tuneNaive, changeRealityTarget, installXray,
       tuneHysteria, installHysteria, enrollHysteriaUsers, changeHysteriaPort, enableHy2LiveAuth, tuneMieru,
       changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService };
     if (!Object.hasOwn(operations, applySnapshot.operation)) throw new Error('Unsupported configuration operation');
@@ -3667,6 +3667,7 @@ app.get('/api/settings/vless', requireAuth, async (_req, res, next) => {
       publicKey: reality.publicKey || '', shortId: reality.shortId || '',
       users: getVlessUsers().length,
       tuning: normalizeXrayTuning(cfg.xrayTuning),
+      logLevel: normalizeXrayLogLevel(cfg.xrayLogLevel),
       xhttp: {
         enabled: !!(cfg.stack && cfg.stack.vlessXhttp),
         port: Number(cfg.vlessXhttpPort) || 10443,
@@ -3711,6 +3712,37 @@ function changeXhttp(req, res) {
     try { saveConfig(); } catch {}
     return res.status(400).json({ error: error.message });
   }
+}
+
+app.post('/api/settings/vless/log-level', requireAuth, offloadConfigOperation(changeXrayLogLevel));
+function changeXrayLogLevel(req, res) {
+  if (!xrayInstalled() || !cfg.stack?.vless)
+    return res.status(409).json({ error: 'Xray is not installed or enabled' });
+  let logLevel;
+  try {
+    if (typeof req.body?.logLevel !== 'string') throw new Error('Xray log level is required');
+    logLevel = normalizeXrayLogLevel(req.body.logLevel);
+  } catch (error) { return res.status(400).json({ error: error.message }); }
+
+  const previous = cfg;
+  if (logLevel === (cfg.xrayLogLevel ?? 'warning'))
+    return res.json({ ok: true, logLevel, xrayRestarted: false });
+
+  cfg = { ...cfg, xrayLogLevel: logLevel };
+  if (!saveConfig()) {
+    cfg = previous;
+    return res.status(500).json({ error: 'Could not save the Xray log level' });
+  }
+  const result = applyXrayConfig();
+  if (!result.ok) {
+    cfg = previous;
+    const settingsRestored = saveConfig();
+    return res.status(settingsRestored ? 409 : 500).json({
+      error: settingsRestored ? result.error : 'Could not restore the previous Xray log level',
+      rolledBack: result.rolledBack === true, settingsRestored,
+    });
+  }
+  return res.json({ ok: true, logLevel, xrayRestarted: result.changed === true });
 }
 
 app.post('/api/settings/vless/rebuild', requireAuth, offloadConfigOperation(rebuildXray));

@@ -403,6 +403,10 @@ subscription and quota. [Compatibility matrix](docs/supply-chain.md#версии
 
 > ℹ️ The server uses `auth: userpass`, so the on-the-wire password is the pair `username:password`. For sing-box clients (Karing) the panel injects it into the `password` field automatically — sing-box has no separate username field.
 
+**Settings → VLESS REALITY** lets you set the Xray log level. The default is warnings and errors.
+Information and debug levels record more connection details. A changed level restarts Xray after
+validation and rolls back if startup fails. Saving the current level skips the restart.
+
 ### 🔗 Sub-link — one smart subscription
 Open **Client Config** on the user card. Choose **Subscription QR code**, then **Add Profile → Scan QR Code** in Karing.
 The browser encodes the existing URL locally. Choose **Copy subscription link** for manual entry, for example

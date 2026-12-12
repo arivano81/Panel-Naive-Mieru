@@ -337,6 +337,7 @@ function handleDelegatedClick(e) {
     case 'install-vless':        installVless(); break;
     case 'change-vless-target':  changeVlessTarget(); break;
     case 'rebuild-vless':        rebuildVless(); break;
+    case 'save-xray-log-level': saveXrayLogLevel(); break;
     case 'analyze-xray-tuning':  analyzeXrayTuning(); break;
     case 'apply-xray-tuning':    applyXrayTuning(); break;
     case 'save-vless-xhttp':     saveVlessXhttp(); break;
@@ -2441,7 +2442,30 @@ function renderVlessCard(v) {
     if (el('s-vless-xhttp-host')) el('s-vless-xhttp-host').value = xhttp.host || state.config?.domain || '';
     if (el('s-vless-xhttp-port')) el('s-vless-xhttp-port').value = xhttp.port || 10443;
     if (el('s-vless-xhttp-path')) el('s-vless-xhttp-path').value = xhttp.path || '';
+    const logLevel = el('s-xray-log-level');
+    logLevel.value = v.logLevel || 'warning';
+    logLevel.dataset.saved = logLevel.value;
+    el('btn-save-xray-log-level').disabled = v.enabled === false;
     renderXrayTuning(v.tuning || {});
+  }
+}
+
+async function saveXrayLogLevel() {
+  const select = el('s-xray-log-level');
+  const button = el('btn-save-xray-log-level');
+  const logLevel = select.value;
+  if (logLevel !== select.dataset.saved && !confirm(t('settings.xrayLogConfirm'))) return;
+  setBtnBusy(button, true);
+  select.disabled = true;
+  try {
+    const result = await api('POST', '/api/settings/vless/log-level', { logLevel });
+    select.value = result.logLevel;
+    select.dataset.saved = result.logLevel;
+    showMsg('xray-log-msg', t(result.xrayRestarted ? 'settings.xrayRestarted' : 'settings.xrayAlreadyApplied'), true);
+  } catch (error) { showMsg('xray-log-msg', error.message, false); }
+  finally {
+    select.disabled = false;
+    setBtnBusy(button, false);
   }
 }
 

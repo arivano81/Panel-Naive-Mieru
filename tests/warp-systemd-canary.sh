@@ -144,7 +144,8 @@ systemctl is-enabled -q wg-quick@warp
 warp_down
 assert_native_routing
 
-ip -n "$namespace" link set warp-peer down
+# Drop the carrier traffic without removing the peer's routes and addresses.
+ip netns exec "$namespace" iptables -A INPUT -i peer-carrier -p udp --dport 2408 -j DROP
 build_wg_conf
 if (warp_up) > "$work/down.log" 2>&1; then
   echo "WARP unexpectedly started without a peer" >&2
@@ -152,7 +153,7 @@ if (warp_up) > "$work/down.log" 2>&1; then
 fi
 grep -F 'WARP_RESULT=no_handshake' "$work/down.log"
 assert_native_routing
-ip -n "$namespace" link set warp-peer up
+ip netns exec "$namespace" iptables -D INPUT -i peer-carrier -p udp --dport 2408 -j DROP
 
 jq '. + {key_type: "curve25519", tunnel_type: "wireguard"}' "$work/response.json" > "$work/legacy.json"
 mv "$work/legacy.json" "$work/response.json"

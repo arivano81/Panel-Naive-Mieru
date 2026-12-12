@@ -565,6 +565,66 @@ NODE
   unit_identity caddy-naive xray | cmp - "$work/profile-both-units"
 
   unit_identity caddy-naive > "$work/profile-caddy-unit"
+  # The update began with a pre-profile database. Keep both legacy users on
+  # both inbounds until an administrator changes their selection.
+  fixture_id=$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")
+  legacy_uuid=$(sqlite3 "$db" "SELECT vless_uuid FROM users WHERE username='restore-fixture';")
+  [[ $(sqlite3 "$db" "SELECT count(*) FROM users WHERE id='$fixture_id' AND vlessProfiles IS NULL;") == 1 ]]
+  profile_write() {
+    api_write -X PUT --data "$1" "$api/api/users/$fixture_id"
+  }
+  wait_profile_apply() {
+    for _ in {1..100}; do
+      if curl -fsS --max-time 2 -b "$work/cookies" "$api/api/apply-status" |
+        jq -e '(.running == false) and .xrayOk and .caddyOk' >/dev/null; then return; fi
+      sleep 0.25
+    done
+    echo 'Profile change did not reach Xray' >&2
+    return 1
+  }
+  uuid_profiles() {
+    jq -c --arg uuid "$1" '[.inbounds[] | select(any(.settings.clients[]?; .id == $uuid)) | .tag]' /etc/xray/config.json
+  }
+  [[ $(uuid_profiles "$user_uuid") == '["vless-reality-in","vless-xhttp-in"]' ]]
+  [[ $(uuid_profiles "$legacy_uuid") == '["vless-reality-in","vless-xhttp-in"]' ]]
+  systemctl reset-failed xray
+  profile_write '{"vlessProfiles":["reality"]}' | jq -e '.vlessProfiles == ["reality"]' >/dev/null
+  wait_profile_apply
+  [[ $(karing_profiles) == '["reality"]' ]]
+  [[ $(uuid_profiles "$user_uuid") == '["vless-reality-in"]' ]]
+  curl -fsS -b "$work/cookies" "$api/api/users/$fixture_id/config/vless" | jq -e '.link | startswith("vless://")' >/dev/null
+  [[ $(curl -sS -b "$work/cookies" -o /dev/null -w '%{http_code}' "$api/api/users/$fixture_id/config/vless-xhttp") == 409 ]]
+
+  invalid_status=$(api_write --no-fail -X PUT --data '{"vlessProfiles":[]}' -o "$work/user-profile-error.json" \
+    -w '%{http_code}' "$api/api/users/$fixture_id")
+  [[ $invalid_status == 400 ]]
+  profile_write '{}' | jq -e '.vlessProfiles == ["reality"]' >/dev/null
+  wait_profile_apply
+
+  profile_write '{"vlessProfiles":["xhttp"]}' | jq -e '.vlessProfiles == ["xhttp"]' >/dev/null
+  wait_profile_apply
+  [[ $(karing_profiles) == '["xhttp"]' ]]
+  [[ $(uuid_profiles "$user_uuid") == '["vless-xhttp-in"]' ]]
+  [[ $(uuid_profiles "$legacy_uuid") == '["vless-reality-in","vless-xhttp-in"]' ]]
+  [[ $(curl -sS -b "$work/cookies" -o /dev/null -w '%{http_code}' "$api/api/users/$fixture_id/config/vless") == 409 ]]
+  curl -fsS -b "$work/cookies" "$api/api/users/$fixture_id/config/vless-xhttp" | jq -e '.link | contains("type=xhttp")' >/dev/null
+  curl -fsS "$fixture_sub?client=shadowrocket" | base64 -d > "$work/user-profile-uris"
+  grep -F "$user_uuid" "$work/user-profile-uris" | grep -q 'type=xhttp'
+  if grep -F "$user_uuid" "$work/user-profile-uris" | grep -q 'security=reality'; then exit 1; fi
+
+  profile_write '{"vlessProfiles":["xhttp","reality"]}' | jq -e '.vlessProfiles == ["reality","xhttp"]' >/dev/null
+  wait_profile_apply
+  [[ $(karing_profiles) == '["reality","xhttp"]' ]]
+  [[ $(uuid_profiles "$user_uuid") == '["vless-reality-in","vless-xhttp-in"]' ]]
+  profile_write '{"vlessProfiles":null}' | jq -e '.vlessProfiles == null' >/dev/null
+  wait_profile_apply
+  unit_identity caddy-naive | cmp - "$work/profile-caddy-unit"
+  identities "$db" | cmp - "$work/before-tuning-identities"
+  curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link | cmp - "$work/profile-sub-before"
+  systemctl reset-failed xray
+  echo 'Per-user VLESS profiles changed both live inbounds and subscription formats while legacy access, UUIDs and URLs stayed intact'
+
+
   api_write --data '{"enabled":false}' "$profile_api/reality" |
     jq -e '.ok and (.enabled == false) and .xrayRestarted and (.caddyReloaded == false)' >/dev/null
   unit_identity caddy-naive | cmp - "$work/profile-caddy-unit"

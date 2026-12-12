@@ -51,7 +51,7 @@ ok(source.includes("app.get('/api/users/:id/config/vless'"),
 ok(source.includes("app.get('/api/users/:id/config/vless-xhttp'") &&
    source.includes('buildVlessXhttpLink'),
   'authenticated per-user XHTTP link endpoint exists');
-ok(source.includes('if (cfg.stack.vlessXhttp)') && source.includes('XHTTP`));'),
+ok(source.includes("if (cfg.stack.vlessXhttp && allowsVlessProfile(user, 'xhttp'))") && source.includes('XHTTP`));'),
   'base64 subscriptions append XHTTP only while the profile is enabled');
 ok(source.includes("protos.includes('vless')") && source.includes('buildVlessRealityLink'),
   'subscriptions include VLESS only for explicitly enabled users');

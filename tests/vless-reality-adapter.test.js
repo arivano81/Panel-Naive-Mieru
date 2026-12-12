@@ -51,6 +51,15 @@ ok(link.searchParams.get('flow') === 'xtls-rprx-vision', 'client link carries Vi
 const xhttpSettings = { enabled: true, port: 10443, host: 'vpn.example.com', path: '/xhttp_a1b2c3d4e5f6' };
 const combined = buildXrayRealityConfig(settings, [user], xhttpSettings);
 const xhttp = combined.inbounds[1];
+const xhttpOnly = buildXrayRealityConfig(settings, [{ ...user, vlessProfiles: ['xhttp'] }], xhttpSettings);
+ok(xhttpOnly.inbounds[0].settings.clients.length === 0 && xhttpOnly.inbounds[1].settings.clients[0].id === user.id,
+  'a user assigned only XHTTP keeps the same UUID and is absent from REALITY');
+const realityOnly = buildXrayRealityConfig(settings, [{ ...user, vlessProfiles: '["reality"]' }], xhttpSettings);
+ok(realityOnly.inbounds[1].settings.clients.length === 0 && realityOnly.inbounds[0].settings.clients[0].id === user.id,
+  'a user assigned only REALITY is absent from XHTTP');
+const invalidSelection = buildXrayRealityConfig(settings, [{ ...user, vlessProfiles: 'corrupt' }], xhttpSettings);
+ok(invalidSelection.inbounds.every(inbound => !inbound.settings.clients.length),
+  'malformed saved access fails closed');
 const paused = buildXrayRealityConfig({ ...settings, realityEnabled: false }, [user], xhttpSettings);
 ok(paused.inbounds[0].settings.clients.length === 0, 'pausing REALITY revokes access through its inbound');
 ok(JSON.stringify(paused.inbounds[0].streamSettings) === JSON.stringify(combined.inbounds[0].streamSettings),

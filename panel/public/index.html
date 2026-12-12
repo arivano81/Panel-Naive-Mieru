@@ -424,11 +424,20 @@
                   <label class="checkbox"><input type="checkbox" id="p-naive" checked /> <span data-i18n="users.naiveProxyLabel">NaiveProxy</span></label>
                   <label class="checkbox"><input type="checkbox" id="p-mieru" checked /> <span data-i18n="users.mieruLabel">Mieru</span></label>
                   <label class="checkbox" id="p-hy2-wrap"><input type="checkbox" id="p-hy2" /> <span data-i18n="users.hy2Label">Hysteria2</span></label>
-                  <label class="checkbox" id="p-vless-wrap"><input type="checkbox" id="p-vless" /> <span>VLESS REALITY</span></label>
+                  <label class="checkbox" id="p-vless-wrap"><input type="checkbox" id="p-vless" /> <span>VLESS</span></label>
                 </div>
                 <p id="p-hy2-hint" class="hidden" style="margin-top:4px;color:var(--text-secondary);font-size:12px"
                    data-i18n="users.hy2NotInstalled">Hysteria2 не установлен — доустановите его в «Настройках сервера», чтобы выдавать hy2-ключи.</p>
                 <p id="p-vless-hint" class="hidden" style="margin-top:4px;color:var(--text-secondary);font-size:12px">VLESS REALITY не установлен — сначала включите его в «Настройках сервера».</p>
+                <div id="vless-profile-picker" class="form-group hidden" role="group" aria-labelledby="vless-profile-label">
+                  <label id="vless-profile-label" data-i18n="users.vlessProfiles">VLESS profiles</label>
+                  <div class="checkbox-row">
+                    <label class="checkbox"><input type="checkbox" id="p-vless-reality" /> <span>REALITY</span></label>
+                    <label class="checkbox"><input type="checkbox" id="p-vless-xhttp" /> <span>XHTTP</span></label>
+                  </div>
+                  <p class="card-desc" data-i18n="users.vlessProfilesHint">Only profiles enabled on this server can accept connections.</p>
+                </div>
+
                 <div id="mieru-network-access" style="margin-top:10px">
                   <label class="checkbox"><input type="checkbox" id="u-mieru-loopback" /> <span data-i18n="users.mieruAllowLoopback">Mieru: allow access to server loopback addresses</span></label>
                   <label class="checkbox"><input type="checkbox" id="u-mieru-private" /> <span data-i18n="users.mieruAllowPrivate">Mieru: allow access to private networks</span></label>

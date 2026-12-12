@@ -69,6 +69,9 @@
     "xray": "VLESS / Xray"
   },
   "users": {
+    "vlessProfiles": "VLESS profiles",
+    "vlessProfilesHint": "Only profiles enabled on this server can accept connections.",
+    "vlessProfileRequired": "Choose at least one VLESS profile.",
     "title": "Users",
     "addUser": "Add User",
     "export": "Export users",

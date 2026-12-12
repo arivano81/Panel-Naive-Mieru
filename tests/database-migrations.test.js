@@ -30,6 +30,8 @@ const cols = db.prepare('PRAGMA table_info(users)').all();
 const names = new Set(cols.map(column => column.name));
 const user = db.prepare('SELECT * FROM users WHERE id = ?').get('u1');
 
+ok(db.prepare('SELECT count(*) AS total FROM users WHERE vlessProfiles IS NOT NULL').get().total === 0,
+  'legacy users retain access to all profiles enabled on the server');
 ok(result.to === LATEST_DB_SCHEMA, 'all ordered migrations applied');
 ok(db.pragma('user_version', { simple: true }) === LATEST_DB_SCHEMA, 'PRAGMA user_version recorded');
 ok(names.has('password'), 'password column present');

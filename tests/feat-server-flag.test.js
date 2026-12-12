@@ -38,6 +38,7 @@ function extractFn(src, name) {
 
 function mkSandbox(flag) {
   const sb = {
+    ...require('../panel/server/vlessProfiles'),
     encodeURIComponent, decodeURIComponent, parseInt, parseFloat, Number, Math, Buffer, isNaN, Array, Date, String, URL, URLSearchParams, JSON,
     parseUserRow(u) { return { ...u, protocols: typeof u.protocols === 'string' ? JSON.parse(u.protocols) : (u.protocols || []) }; },
     pickMieruPort(r, s) { return s; },

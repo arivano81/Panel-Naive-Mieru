@@ -61,6 +61,7 @@ ok(Buffer.from(renderXray(base)).equals(Buffer.from(renderXray(disabled))),
   'Xray config is byte-identical when disabled OpenFlux state is present');
 
 const sandbox = {
+  ...require('../panel/server/vlessProfiles'),
   ...require('../panel/server/userAccess'),
   ...require('../panel/server/mieruUsers'),
   cfg: { ...base, stack: { ...base.stack } }, getAllUsers: () => users,

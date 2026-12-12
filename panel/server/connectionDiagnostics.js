@@ -1,5 +1,7 @@
 'use strict';
 
+const { allowsVlessProfile } = require('./vlessProfiles');
+
 function selectedProtocols(user) {
   try {
     const value = typeof user.protocols === 'string' ? JSON.parse(user.protocols) : user.protocols;
@@ -25,7 +27,7 @@ function buildUserConnectionDiagnostics(user, config, diagnostics, access, hy2On
   };
   const protocols = selectedProtocols(user).flatMap(name => {
     const checks = definitions[name];
-    const disabled = name === 'vless' && config.stack?.vlessReality === false;
+    const disabled = name === 'vless' && (config.stack?.vlessReality === false || !allowsVlessProfile(user, 'reality'));
     const result = { name, ...checks, disabled, ready: !disabled && access.active && Object.values(checks).every(value => value === true) };
     if (name === 'hy2') result.onlineClients = hy2OnlineClients;
     if (name !== 'vless' || config.stack?.vlessXhttp !== true) return [result];
@@ -33,8 +35,9 @@ function buildUserConnectionDiagnostics(user, config, diagnostics, access, hy2On
       service: diagnostics.services?.xray === 'active' && diagnostics.services?.caddy === 'active',
       listening: !!diagnostics.ports?.vlessXhttp, identity: !!user.vless_uuid,
       network: !!(network.dnsOk && network.certificate?.ok) };
-    return [result, { name: 'vless-xhttp', ...xhttp,
-      ready: access.active && Object.values(xhttp).every(value => value === true) }];
+    const xhttpDisabled = !allowsVlessProfile(user, 'xhttp');
+    return [result, { name: 'vless-xhttp', ...xhttp, disabled: xhttpDisabled,
+      ready: !xhttpDisabled && access.active && Object.values(xhttp).every(value => value === true) }];
   });
   return {
     user: { id: user.id, username: user.username },

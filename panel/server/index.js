@@ -64,6 +64,7 @@ const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, 
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildCaddyXhttpRoute, normalizeXhttpSettings, validateXrayConfigFile, normalizeXrayLogLevel } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
+const { validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
   hy2ClientId, authenticateHy2, readHy2OnlineClients } = require('./hy2Auth');
@@ -246,6 +247,7 @@ if (applySnapshot?.operation && applySnapshot.persisted) {
       sub_token TEXT,
       bonus_links TEXT,
       vless_uuid TEXT,
+      vlessProfiles TEXT,
       vlessUploadBytes INTEGER DEFAULT 0,
       vlessDownloadBytes INTEGER DEFAULT 0,
       vlessLastUploadBytes INTEGER DEFAULT 0,
@@ -374,9 +376,9 @@ function upsertUser(u, restoreTraffic = false) {
     const email = (u.email && String(u.email).trim()) ? String(u.email).trim() : null;
     db.prepare(`
       INSERT INTO users
-        (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes,mieruAllowLoopbackIP,mieruAllowPrivateIP,mieruHashedPassword,hy2Traffic)
+        (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessProfiles,vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes,mieruAllowLoopbackIP,mieruAllowPrivateIP,mieruHashedPassword,hy2Traffic)
       VALUES
-        (@id,@email,@username,@passHash,@password,@expiry,@protocols,@quotaMB,@usedMB,@createdAt,@updatedAt,@lastSeen,@sub_token,@bonus_links,@vless_uuid,@vlessUploadBytes,@vlessDownloadBytes,@vlessLastUploadBytes,@vlessLastDownloadBytes,@mieruAllowLoopbackIP,@mieruAllowPrivateIP,@mieruHashedPassword,@hy2Traffic)
+        (@id,@email,@username,@passHash,@password,@expiry,@protocols,@quotaMB,@usedMB,@createdAt,@updatedAt,@lastSeen,@sub_token,@bonus_links,@vless_uuid,@vlessProfiles,@vlessUploadBytes,@vlessDownloadBytes,@vlessLastUploadBytes,@vlessLastDownloadBytes,@mieruAllowLoopbackIP,@mieruAllowPrivateIP,@mieruHashedPassword,@hy2Traffic)
       ON CONFLICT(id) DO UPDATE SET
         email=excluded.email, username=excluded.username,
         passHash=excluded.passHash, password=excluded.password,
@@ -387,6 +389,7 @@ function upsertUser(u, restoreTraffic = false) {
         sub_token=COALESCE(excluded.sub_token, users.sub_token),
         bonus_links=excluded.bonus_links,
         vless_uuid=COALESCE(excluded.vless_uuid, users.vless_uuid),
+        vlessProfiles=CASE WHEN @hasVlessProfiles THEN excluded.vlessProfiles ELSE users.vlessProfiles END,
         vlessUploadBytes=excluded.vlessUploadBytes,
         vlessDownloadBytes=excluded.vlessDownloadBytes,
         vlessLastUploadBytes=excluded.vlessLastUploadBytes,
@@ -400,11 +403,14 @@ function upsertUser(u, restoreTraffic = false) {
              ...u, email, password: u.password || '', bonus_links: u.bonus_links || null,
              mieruHashedPassword: u.mieruHashedPassword ?? null,
              hy2Traffic: restoreTraffic ? u.hy2Traffic ?? null : null,
+             hasVlessProfiles: Number(u.vlessProfiles !== undefined),
+             vlessProfiles: u.vlessProfiles ?? null,
              restoreTraffic: Number(restoreTraffic),
              sub_token: u.sub_token || crypto.randomBytes(16).toString('hex'),
              vless_uuid: u.vless_uuid || uuidv4() });
   } else {
-    memUsers.set(u.id, u);
+    const previous = memUsers.get(u.id);
+    memUsers.set(u.id, { ...u, vlessProfiles: u.vlessProfiles === undefined ? previous?.vlessProfiles : u.vlessProfiles });
   }
 }
 
@@ -429,13 +435,14 @@ function createUserAtomic(u) {
   if (db) {
     const info = db.prepare(`
       INSERT INTO users
-        (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes,mieruAllowLoopbackIP,mieruAllowPrivateIP)
+        (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessProfiles,vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes,mieruAllowLoopbackIP,mieruAllowPrivateIP)
       VALUES
-        (@id,@email,@username,@passHash,@password,@expiry,@protocols,@quotaMB,@usedMB,@createdAt,@updatedAt,@lastSeen,@sub_token,@bonus_links,@vless_uuid,@vlessUploadBytes,@vlessDownloadBytes,@vlessLastUploadBytes,@vlessLastDownloadBytes,@mieruAllowLoopbackIP,@mieruAllowPrivateIP)
+        (@id,@email,@username,@passHash,@password,@expiry,@protocols,@quotaMB,@usedMB,@createdAt,@updatedAt,@lastSeen,@sub_token,@bonus_links,@vless_uuid,@vlessProfiles,@vlessUploadBytes,@vlessDownloadBytes,@vlessLastUploadBytes,@vlessLastDownloadBytes,@mieruAllowLoopbackIP,@mieruAllowPrivateIP)
       ON CONFLICT(username) DO NOTHING
     `).run({ vlessUploadBytes: 0, vlessDownloadBytes: 0, vlessLastUploadBytes: 0,
              vlessLastDownloadBytes: 0, mieruAllowLoopbackIP: 0, mieruAllowPrivateIP: 0,
              ...u, email, password: u.password || '', bonus_links: u.bonus_links || null,
+             vlessProfiles: u.vlessProfiles ?? null,
              sub_token: u.sub_token || crypto.randomBytes(16).toString('hex'),
              vless_uuid: u.vless_uuid || uuidv4() });
 
@@ -1863,7 +1870,7 @@ function getVlessUsers() {
   return getAllUsers().map(parseUserRow)
     .filter(user => userAccessActive(user))
     .filter(user => user.protocols.includes('vless'))
-    .map(user => ({ id: user.vless_uuid, email: user.username }));
+    .map(user => ({ id: user.vless_uuid, email: user.username, vlessProfiles: user.vlessProfiles }));
 }
 
 function getVlessRealitySettings() {
@@ -2690,6 +2697,7 @@ function buildPortableBackup() {
       sub_token: u.sub_token || null,
       bonus_links: u.bonus_links || null,
       vless_uuid: u.vless_uuid || null,
+      vlessProfiles: readVlessProfiles(u.vlessProfiles),
       vlessUploadBytes: u.vlessUploadBytes || 0,
       vlessDownloadBytes: u.vlessDownloadBytes || 0,
       vlessLastUploadBytes: u.vlessLastUploadBytes || 0,
@@ -3145,6 +3153,7 @@ function parseUserRow(u) {
     // NULL/empty/garbage all normalize to [] so an un-migrated or bonus-less
     // user behaves EXACTLY as before.
     bonus_links: normalizeBonusLinks(u.bonus_links),
+    vlessProfiles: readVlessProfiles(u.vlessProfiles),
   };
 }
 
@@ -3411,10 +3420,18 @@ function newUserRecord({ email, username, password, expiry, mieruAllowLoopbackIP
     // /sub/:token link works the instant the user is created.
     sub_token: crypto.randomBytes(16).toString('hex'),
     vless_uuid: uuidv4(),
+    vlessProfiles: validation.vlessProfiles ? JSON.stringify(validation.vlessProfiles) : null,
     mieruAllowLoopbackIP: mieruAllowLoopbackIP === true ? 1 : 0,
     mieruAllowPrivateIP: mieruAllowPrivateIP === true ? 1 : 0,
     createdAt: now, updatedAt: now, lastSeen: null
   };
+}
+
+function requestedVlessProfiles(value, protocols) {
+  if (value === undefined) return undefined;
+  const profiles = validateVlessProfiles(value);
+  if (profiles && !protocols.includes('vless')) throw new Error('Enable VLESS to select its profiles');
+  return profiles;
 }
 
 app.post('/api/users', requireAuth, async (req, res) => {
@@ -3424,6 +3441,9 @@ app.post('/api/users', requireAuth, async (req, res) => {
     { email, username, password, protocols, quotaMB, quotaGb }, true);
   if (validation.error)
     return res.status(400).json({ error: validation.error });
+
+  try { validation.vlessProfiles = requestedVlessProfiles(req.body.vlessProfiles, validation.protocols); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
 
   const normEmail = (email && email.trim()) ? email.trim() : null;
 
@@ -3544,6 +3564,12 @@ app.put('/api/users/:id', requireAuth, (req, res) => {
   if (validation.error)
     return res.status(400).json({ error: validation.error });
 
+  let vlessProfiles;
+  try {
+    vlessProfiles = requestedVlessProfiles(req.body.vlessProfiles,
+      protocols === undefined ? parseUserRow(user).protocols : validation.protocols);
+  } catch (error) { return res.status(400).json({ error: error.message }); }
+
   if (expiry !== undefined && expiry !== null && isNaN(Date.parse(expiry)))
     return res.status(400).json({ error: 'expiry must be a valid ISO date string' });
 
@@ -3570,6 +3596,7 @@ app.put('/api/users/:id', requireAuth, (req, res) => {
     protocols: protocols
       ? JSON.stringify(validation.protocols)
       : user.protocols,
+    vlessProfiles: vlessProfiles === undefined ? user.vlessProfiles : (vlessProfiles ? JSON.stringify(vlessProfiles) : null),
     quotaMB:   (quotaMB !== undefined || quotaGb !== undefined)
       ? validation.quotaMB
       : user.quotaMB,
@@ -4916,12 +4943,12 @@ function buildUserUris(user, opts = {}) {
   }
   if (protos.includes('vless') && cfg.stack && cfg.stack.vless && xrayInstalled()) {
     try {
-      if (cfg.stack.vlessReality !== false) {
+      if (cfg.stack.vlessReality !== false && allowsVlessProfile(user, 'reality')) {
         uris.push(buildVlessRealityLink(getVlessRealitySettings(), {
           id: user.vless_uuid, email: user.username,
         }, applyServerFlag(user.username)));
       }
-      if (cfg.stack.vlessXhttp) {
+      if (cfg.stack.vlessXhttp && allowsVlessProfile(user, 'xhttp')) {
         uris.push(buildVlessXhttpLink({ port: cfg.vlessXhttpPort,
           host: cfg.vlessXhttp && cfg.vlessXhttp.host,
           path: cfg.vlessXhttp && cfg.vlessXhttp.path }, {
@@ -5262,7 +5289,7 @@ function buildProxyOutbounds(user, opts = {}) {
   }
   if (protos.includes('vless') && cfg.stack && cfg.stack.vless && xrayInstalled()) {
     try {
-      if (cfg.stack.vlessReality !== false) {
+      if (cfg.stack.vlessReality !== false && allowsVlessProfile(user, 'reality')) {
         const tag = tagFor('vless-out');
         const link = buildVlessRealityLink(getVlessRealitySettings(), {
           id: user.vless_uuid, email: user.username,
@@ -5270,7 +5297,7 @@ function buildProxyOutbounds(user, opts = {}) {
         const outbound = bonusUrlToSingboxOutbound(link, tag);
         if (outbound) { proxyOutbounds.push(outbound); selectTags.push(tag); }
       }
-      if (cfg.stack.vlessXhttp) {
+      if (cfg.stack.vlessXhttp && allowsVlessProfile(user, 'xhttp')) {
         const xhttpTag = tagFor('vless-xhttp-out');
         const xhttpLink = buildVlessXhttpLink({ port: cfg.vlessXhttpPort,
           host: cfg.vlessXhttp && cfg.vlessXhttp.host,
@@ -5371,6 +5398,8 @@ app.get('/api/users/:id/config/vless', requireAuth, (req, res) => {
   const protocols = parseUserRow(user).protocols || [];
   if (!protocols.includes('vless'))
     return res.status(409).json({ error: 'VLESS is not enabled for this user' });
+  if (!allowsVlessProfile(user, 'reality'))
+    return res.status(409).json({ error: 'This VLESS profile is not enabled for this user' });
   try {
     const link = buildVlessRealityLink(getVlessRealitySettings(), {
       id: user.vless_uuid, email: user.username,
@@ -5386,6 +5415,8 @@ app.get('/api/users/:id/config/vless-xhttp', requireAuth, (req, res) => {
     return res.status(409).json({ error: 'VLESS XHTTP is not enabled' });
   if (!(parseUserRow(user).protocols || []).includes('vless'))
     return res.status(409).json({ error: 'VLESS is not enabled for this user' });
+  if (!allowsVlessProfile(user, 'xhttp'))
+    return res.status(409).json({ error: 'This VLESS profile is not enabled for this user' });
   try {
     const link = buildVlessXhttpLink({ port: cfg.vlessXhttpPort,
       host: cfg.vlessXhttp && cfg.vlessXhttp.host,

@@ -205,6 +205,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.addEventListener('click', handleDelegatedClick);
 
   // ── Log-lines select change (Bug 1: was onchange inline) ─────
+  el('p-vless')?.addEventListener('change', updateVlessProfilePicker);
   document.getElementById('log-lines')?.addEventListener('change', () => {
     loadLogs(currentLogService);
   });
@@ -1065,6 +1066,7 @@ function openAddUser() {
   if (el('p-vless')) el('p-vless').checked = false;
   applyHy2Gate();
   applyVlessGate();
+  setVlessProfileSelection(null);
   el('u-pass-hint').textContent = t('users.passwordHintNew');
   el('user-modal-error').classList.add('hidden');
   el('user-modal').classList.remove('hidden');
@@ -1091,6 +1093,22 @@ function applyVlessGate() {
   cb.disabled = !installed;
   if (!installed) cb.checked = false;
   if (hint) hint.classList.toggle('hidden', installed);
+}
+
+function updateVlessProfilePicker() {
+  el('vless-profile-picker').classList.toggle('hidden', !el('p-vless').checked);
+}
+
+function selectedVlessProfiles() {
+  return ['reality', 'xhttp'].filter(profile => el('p-vless-' + profile).checked);
+}
+
+function setVlessProfileSelection(selection) {
+  const profiles = selection ?? ['reality', 'xhttp'];
+  el('p-vless-reality').checked = profiles.includes('reality');
+  el('p-vless-xhttp').checked = profiles.includes('xhttp');
+  el('vless-profile-picker').dataset.saved = JSON.stringify(selectedVlessProfiles());
+  updateVlessProfilePicker();
 }
 
 function openEditUser(id) {
@@ -1123,6 +1141,7 @@ function openEditUser(id) {
     el('p-vless').checked = protocols.includes('vless');
     if (protocols.includes('vless')) el('p-vless').disabled = false;
   }
+  setVlessProfileSelection(user.vlessProfiles);
   el('u-pass-hint').textContent = t('users.passwordHintEdit');
   el('user-modal-error').classList.add('hidden');
   el('user-modal').classList.remove('hidden');
@@ -1158,6 +1177,11 @@ async function saveUser() {
     mieruAllowLoopbackIP: el('u-mieru-loopback').checked,
     mieruAllowPrivateIP: el('u-mieru-private').checked,
   };
+  if (protocols.includes('vless')) {
+    const profiles = selectedVlessProfiles();
+    if (!profiles.length) return showUserError(t('users.vlessProfileRequired'));
+    if (JSON.stringify(profiles) !== el('vless-profile-picker').dataset.saved) body.vlessProfiles = profiles;
+  }
   if (password) body.password = password;
 
   // v1.2.5: disabled-button + spinner pattern
@@ -1352,10 +1376,12 @@ function openConfigDownload(id) {
   const hy2Btn = el('btn-dl-hy2-link');
   if (hy2Btn) hy2Btn.classList.toggle('hidden', !(state.hy2Installed && uProtos.includes('hy2')));
   const vlessBtn = el('btn-dl-vless-link');
-  if (vlessBtn) vlessBtn.classList.toggle('hidden', !(state.vlessInstalled && state.vlessRealityEnabled !== false && uProtos.includes('vless')));
+  if (vlessBtn) vlessBtn.classList.toggle('hidden', !(state.vlessInstalled && state.vlessRealityEnabled !== false && uProtos.includes('vless') &&
+      (user.vlessProfiles == null || user.vlessProfiles.includes('reality'))));
   const xhttpBtn = el('btn-dl-vless-xhttp-link');
   if (xhttpBtn) xhttpBtn.classList.toggle('hidden',
-    !(state.vlessInstalled && state.vlessXhttpEnabled && uProtos.includes('vless')));
+    !(state.vlessInstalled && state.vlessXhttpEnabled && uProtos.includes('vless') &&
+      (user.vlessProfiles == null || user.vlessProfiles.includes('xhttp'))));
   // P3: no password prompt — the server uses the user's stored password.
   // Auto-load the naive link + QR right away.
   loadNaiveLink();

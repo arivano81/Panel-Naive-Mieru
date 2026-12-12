@@ -2,7 +2,7 @@
 
 const crypto = require('crypto');
 
-const LATEST_DB_SCHEMA = 11;
+const LATEST_DB_SCHEMA = 12;
 
 function ensureAdminAuditTable(db) {
   db.exec(`
@@ -54,6 +54,7 @@ function migrateEmailNullable(db) {
   const hasSubToken = hasColumn(db, 'users', 'sub_token');
   const hasBonusLinks = hasColumn(db, 'users', 'bonus_links');
   const hasVlessUuid = hasColumn(db, 'users', 'vless_uuid');
+  const hasVlessProfiles = hasColumn(db, 'users', 'vlessProfiles');
   const hasVlessUpload = hasColumn(db, 'users', 'vlessUploadBytes');
   const hasVlessDownload = hasColumn(db, 'users', 'vlessDownloadBytes');
   const hasVlessLastUpload = hasColumn(db, 'users', 'vlessLastUploadBytes');
@@ -76,6 +77,7 @@ function migrateEmailNullable(db) {
       sub_token TEXT,
       bonus_links TEXT,
       vless_uuid TEXT,
+      vlessProfiles TEXT,
       vlessUploadBytes INTEGER DEFAULT 0,
       vlessDownloadBytes INTEGER DEFAULT 0,
       vlessLastUploadBytes INTEGER DEFAULT 0,
@@ -83,12 +85,13 @@ function migrateEmailNullable(db) {
     );
     INSERT INTO users
       (id,email,username,passHash,password,expiry,protocols,quotaMB,usedMB,
-       createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,
+       createdAt,updatedAt,lastSeen,sub_token,bonus_links,vless_uuid,vlessProfiles,
        vlessUploadBytes,vlessDownloadBytes,vlessLastUploadBytes,vlessLastDownloadBytes)
     SELECT id, CASE WHEN email='' THEN NULL ELSE email END, username, passHash,
       password, expiry, protocols, quotaMB, usedMB, createdAt, updatedAt, lastSeen,
       ${hasSubToken ? 'sub_token' : 'NULL'}, ${hasBonusLinks ? 'bonus_links' : 'NULL'},
       ${hasVlessUuid ? 'vless_uuid' : 'NULL'},
+      ${hasVlessProfiles ? 'vlessProfiles' : 'NULL'},
       ${hasVlessUpload ? 'vlessUploadBytes' : '0'},
       ${hasVlessDownload ? 'vlessDownloadBytes' : '0'},
       ${hasVlessLastUpload ? 'vlessLastUploadBytes' : '0'},
@@ -162,6 +165,11 @@ const MIGRATIONS = [
     name: 'durable Hysteria2 traffic counters',
     up(db) { addColumn(db, 'users', 'hy2Traffic TEXT'); },
   },
+  {
+    version: 12,
+    name: 'per-user VLESS profiles',
+    up(db) { addColumn(db, 'users', 'vlessProfiles TEXT'); },
+  },
 ];
 
 function runDatabaseMigrations(db, {
@@ -193,6 +201,7 @@ function runDatabaseMigrations(db, {
     addColumn(db, 'users', 'sub_token TEXT');
     addColumn(db, 'users', 'bonus_links TEXT');
     addColumn(db, 'users', 'vless_uuid TEXT');
+    addColumn(db, 'users', 'vlessProfiles TEXT');
     addColumn(db, 'users', 'vlessUploadBytes INTEGER DEFAULT 0');
     addColumn(db, 'users', 'vlessDownloadBytes INTEGER DEFAULT 0');
     addColumn(db, 'users', 'vlessLastUploadBytes INTEGER DEFAULT 0');

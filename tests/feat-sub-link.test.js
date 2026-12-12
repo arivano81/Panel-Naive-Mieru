@@ -67,6 +67,7 @@ const NAMES = ['buildMierusLink', 'buildHy2Link', 'buildNaiveLink',
 
 // Mocked runtime environment.
 const sandbox = {
+  ...require('../panel/server/vlessProfiles'),
   measuredUsageMB: require('../panel/server/userAccess').measuredUsageMB,
   encodeURIComponent,
   parseInt,

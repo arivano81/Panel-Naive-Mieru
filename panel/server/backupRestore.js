@@ -1,6 +1,7 @@
 'use strict';
 
 const { runConfigMigrations } = require('./configMigrations');
+const { readVlessProfiles } = require('./vlessProfiles');
 
 const BACKUP_FORMAT = 'vertaflux-backup';
 const LEGACY_BACKUP_FORMAT = 'rixxx-panel-backup';
@@ -23,6 +24,8 @@ function validateBackup(backup) {
     if (user.mieruHashedPassword != null &&
         (typeof user.mieruHashedPassword !== 'string' || !/^[0-9a-f]{64}$/i.test(user.mieruHashedPassword)))
       throw new Error('Backup contains an invalid Mieru credential');
+    if (user.vlessProfiles != null && !readVlessProfiles(user.vlessProfiles)?.length)
+      throw new Error('Backup contains an invalid VLESS profile selection');
   }
 }
 
@@ -45,6 +48,7 @@ function normalizeBackupUser(user, now = new Date().toISOString()) {
     createdAt: user.createdAt || now, updatedAt: now, lastSeen: user.lastSeen || null,
     sub_token: user.sub_token || null, bonus_links: user.bonus_links || null,
     vless_uuid: user.vless_uuid || null,
+    ...(Object.hasOwn(user, 'vlessProfiles') ? { vlessProfiles: user.vlessProfiles === null ? null : JSON.stringify(readVlessProfiles(user.vlessProfiles)) } : {}),
     vlessUploadBytes: user.vlessUploadBytes || 0,
     vlessDownloadBytes: user.vlessDownloadBytes || 0,
     vlessLastUploadBytes: user.vlessLastUploadBytes || 0,

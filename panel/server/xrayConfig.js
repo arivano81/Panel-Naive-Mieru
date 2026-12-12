@@ -5,6 +5,7 @@ const fs = require('fs');
 const { execFileSync } = require('child_process');
 const { normalizeXrayTuning } = require('./xrayTuning');
 const { redactLogText } = require('./logRedaction');
+const { allowsVlessProfile } = require('./vlessProfiles');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -65,7 +66,8 @@ function normalizeXhttpSettings(input) {
 
 function buildXhttpInbound(settings, users) {
   const xhttp = normalizeXhttpSettings(settings);
-  const clients = normalizeVlessUsers(users).map(({ id, email }) => ({ id, email }));
+  const clients = normalizeVlessUsers(users.filter(user => allowsVlessProfile(user, 'xhttp')))
+    .map(({ id, email }) => ({ id, email }));
   return {
     tag: 'vless-xhttp-in', listen: '127.0.0.1', port: xhttp.port, protocol: 'vless',
     settings: { clients, decryption: 'none' },
@@ -80,7 +82,7 @@ function buildXhttpInbound(settings, users) {
 function buildXrayRealityConfig(settings, users, xhttpSettings) {
   const reality = normalizeRealitySettings(settings);
   const tuning = normalizeXrayTuning(settings.tuning);
-  const clients = normalizeVlessUsers(users);
+  const clients = normalizeVlessUsers(users).filter((_client, index) => allowsVlessProfile(users[index], 'reality'));
   const config = {
     log: { loglevel: normalizeXrayLogLevel(settings.logLevel) },
     api: { tag: 'api', listen: '127.0.0.1:10085', services: ['StatsService'] },

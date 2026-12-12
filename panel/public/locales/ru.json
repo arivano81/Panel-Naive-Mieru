@@ -69,6 +69,9 @@
     "xray": "VLESS / Xray"
   },
   "users": {
+    "vlessProfiles": "Профили VLESS",
+    "vlessProfilesHint": "Подключаться можно по профилям, включённым на сервере.",
+    "vlessProfileRequired": "Выберите хотя бы один профиль VLESS.",
     "title": "Пользователи",
     "addUser": "Добавить пользователя",
     "export": "Экспорт пользователей",

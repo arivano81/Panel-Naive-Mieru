@@ -247,11 +247,12 @@ NODE
     unit_identity caddy-naive mita xray pm2-root | cmp - "$work/hy2-before-binary-units"
   }
 
-  replace_hy2 "$candidate" 19021
+  # Keep the upgrade clients separate from the Karing probes on 19020–19022.
+  replace_hy2 "$candidate" 19031
   echo 'Hysteria2 binary upgrade: previous client transferred data with unchanged legacy ACL, subscription and quota enforcement'
-  replace_hy2 "$previous" 19022
+  replace_hy2 "$previous" 19032
   echo 'Hysteria2 rollback: restored previous binary, counters and exhausted quota survived, other services kept their PIDs'
-  replace_hy2 "$candidate" 19023
+  replace_hy2 "$candidate" 19033
   # The close canary uses this port for its peer with the newly pinned client.
   start_client live-b 19014
 

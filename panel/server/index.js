@@ -1919,6 +1919,15 @@ function applyXrayService() {
   } catch (error) { return { ok: false, error: unitLogError(error, 'xray') }; }
 }
 
+function restoreXrayService() {
+  // A failed candidate can consume the systemd start budget. The known-good
+  // configuration is back on disk before we grant it a fresh start attempt.
+  try {
+    execFileSync('systemctl', ['reset-failed', 'xray'], { timeout: 5000, stdio: 'ignore' });
+  } catch {}
+  return applyXrayService();
+}
+
 function applyXrayConfig() {
   if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless))
     return { ok: true, changed: false, active: false, skipped: 'not-installed-or-disabled' };
@@ -1937,6 +1946,7 @@ function applyXrayConfig() {
         execFileSync('chown', ['root:xray', file], { timeout: 5000 });
       },
       apply: applyXrayService,
+      rollbackApply: restoreXrayService,
     });
   } catch (error) {
     return { ok: false, changed: false, active: false, error: error.message };
@@ -1953,7 +1963,7 @@ function applyXhttpStackTransaction({ allowDisabled = false } = {}) {
       targetPath: XRAY_CONFIG, content: buildManagedXrayConfig(), mode: 0o640,
       validate: validateXrayConfig,
       afterWrite: file => execFileSync('chown', ['root:xray', file], { timeout: 5000 }),
-      apply: applyXrayService, rollbackApply: applyXrayService,
+      apply: applyXrayService, rollbackApply: restoreXrayService,
     },
     {
       targetPath: resolvedCaddyFile, content: buildCaddyfile(cfg, getAllUsers()), mode: 0o640,

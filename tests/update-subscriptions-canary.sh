@@ -515,6 +515,8 @@ NODE
 
   unit_identity mita > "$work/profile-mita-unit"
   profile_api="$api/api/settings/vless"
+  # Previous scenarios share this VM. Give the profile scenario its own start budget.
+  systemctl reset-failed xray
   link_endpoint="$api/api/users/$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")/sub-link"
   fixture_token=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='fixture-a';")
   user_uuid=$(sqlite3 "$db" "SELECT vless_uuid FROM users WHERE username='fixture-a';")
@@ -537,7 +539,15 @@ NODE
   cp /etc/xray/config.json "$work/pre-xhttp-xray.json"
   cp /etc/caddy-naive/Caddyfile "$work/pre-xhttp-Caddyfile"
   jq -S . "$config" > "$work/pre-xhttp-settings"
+  # One start in the interval: the injected failed candidate leaves none for rollback.
+  mkdir -p /run/systemd/system/xray.service.d
+  printf '[Unit]\nStartLimitIntervalSec=10s\nStartLimitBurst=1\n' > /run/systemd/system/xray.service.d/90-profile-test.conf
+  systemctl daemon-reload
+  systemctl reset-failed xray
   expect_profile_status 409 xhttp '{"enabled":true,"path":"/xhttp_rejected_profile"}'
+  rm /run/systemd/system/xray.service.d/90-profile-test.conf
+  systemctl daemon-reload
+  systemctl reset-failed xray
   jq -e '.rolledBack and .settingsRestored' "$work/profile-error.json" >/dev/null
   cmp "$work/pre-xhttp-xray.json" /etc/xray/config.json
   cmp "$work/pre-xhttp-Caddyfile" /etc/caddy-naive/Caddyfile

@@ -7,6 +7,8 @@
       "source": "https://github.com/klzgrad/forwardproxy",
       "sourceRef": "v2.11.7-naive2",
       "sourceCommit": "e747854e78743dba85c039b38ed185fb11d93667",
+      "sourceGo": "go1.26.9",
+      "caddyCoreCommit": "72dd0fb067f6d7826c7f79907670ba4a713bfe37",
       "license": "NOASSERTION",
       "artifacts": [
         {
@@ -22,6 +24,7 @@
       "source": "https://github.com/enfein/mieru",
       "sourceRef": "v3.40.0",
       "sourceCommit": "9812207bb8aefc3dd4dcc6a5ce268bf5e28b6c54",
+      "sourceGo": "go1.25.14",
       "license": "NOASSERTION",
       "artifacts": [
         {
@@ -42,6 +45,7 @@
       "source": "https://github.com/enfein/mieru",
       "sourceRef": "v3.40.0",
       "sourceCommit": "9812207bb8aefc3dd4dcc6a5ce268bf5e28b6c54",
+      "sourceGo": "go1.25.14",
       "license": "NOASSERTION",
       "artifacts": [
         {
@@ -62,6 +66,7 @@
       "source": "https://github.com/HyNetworks/hysteria",
       "sourceRef": "app/v2.14.0",
       "sourceCommit": "c2b181e0b0e72b077e4b0b7297735af14d1f9929",
+      "sourceGo": "go1.26.11",
       "license": "NOASSERTION",
       "artifacts": [
         {
@@ -87,6 +92,7 @@
       "source": "https://github.com/XTLS/Xray-core",
       "sourceRef": "v26.11.9",
       "sourceCommit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
+      "sourceGo": "go1.27.3",
       "license": "NOASSERTION",
       "artifacts": [
         {
@@ -102,6 +108,7 @@
       "source": "https://github.com/ViRb3/wgcf",
       "sourceRef": "v2.3.1",
       "sourceCommit": "de6bba7147dc965a1b8e4de113a709750697ccea",
+      "sourceGo": "go1.27.0",
       "license": "NOASSERTION",
       "artifacts": [
         {
@@ -127,6 +134,7 @@
       "source": "https://github.com/p1neappleXpress/OpenFlux",
       "sourceRef": "v0.17.1",
       "sourceCommit": "f492a1a33b7581ad8f88118f97e0b866adda3cdc",
+      "sourceGo": "go1.26.6",
       "license": "GPL-3.0-or-later",
       "artifacts": [
         {

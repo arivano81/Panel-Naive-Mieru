@@ -55,7 +55,8 @@ for _ in {1..30}; do
   sleep 1
 done
 if ! systemctl is-active --quiet mita ||
-   ! mita describe config | jq -e 'any(.users[]; .name == "clean-fixture")' >/dev/null; then
+   ! mita describe config | jq -e 'any(.users[]; .name == "clean-fixture")' >/dev/null ||
+   ! mita status | grep -q '"RUNNING"'; then
   curl -fsS -b "$work/cookies" "$api/api/apply-status" |
     jq '{running, mitaOk, mitaError}' >&2
   journalctl -u mita -n 25 --no-pager -o cat >&2

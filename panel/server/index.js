@@ -1116,29 +1116,15 @@ function validateMitaState(file) {
   return { ok: true, error: '' };
 }
 
-// Bug 96: the mieru server persists its applied state to
-//   ~/.config/mita/server.conf.pb (root's HOME, since mita.service runs as
-//   root). A stale/corrupt server.conf.pb can make a freshly-(re)started mita
-//   come up in a broken "no user found" state even though mita-state.json is
-//   correct. `mita apply config` rebuilds it, so removing the stale copy
-//   before a cold start forces a clean rebuild. We only do this on a COLD
-//   start path (not on a live reload) to avoid disturbing a healthy server.
-function clearMitaPersistedState() {
-  for (const p of ['/root/.config/mita/server.conf.pb',
-                   process.env.HOME ? path.join(process.env.HOME, '.config/mita/server.conf.pb') : null]) {
-    if (!p) continue;
-    try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}
-  }
-}
-
 function activateMitaConfig(file, restartForLocalAccess = false) {
   try {
     let verb = 'apply';
     try { verb = mitaWriteVerb(execFileSync('mita', ['version'], { encoding: 'utf8', timeout: 5000 })); }
     catch (error) { if (cfg.mieruAdoptionPending) throw error; }
-    const write = () => execFileSync('mita', [verb, 'config', file], {
-      timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'],
+    const runMita = (...args) => execFileSync('mita', args, {
+      timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     });
+    const write = () => runMita(verb, 'config', file);
     const verifyStored = desired => {
       if (!cfg.mieruAdoptionPending) return;
       const actual = JSON.parse(execFileSync('mita', ['describe', 'config'], {
@@ -1167,8 +1153,28 @@ function activateMitaConfig(file, restartForLocalAccess = false) {
       return true;   // idle is the correct, healthy state on an empty base
     }
 
-    // BUG-156: capture apply stderr so a proto rejection surfaces instead of
-    // being silently swallowed by `2>/dev/null`.
+    // Both Mita configuration verbs use the daemon's RPC socket. Adding the
+    // first user must start the daemon before writing the configuration.
+    const serviceOptions = { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] };
+    if (!cfg.mieruAdoptionPending) {
+      try { execFileSync('systemctl', ['is-active', '--quiet', 'mita'], serviceOptions); }
+      catch { execFileSync('systemctl', ['start', 'mita'], serviceOptions); }
+    }
+    const waitForMita = running => {
+      const deadline = Date.now() + 5000;
+      const pause = new Int32Array(new SharedArrayBuffer(4));
+      do {
+        try {
+          const output = execFileSync('mita', ['status'], { ...serviceOptions, encoding: 'utf8', timeout: 1000 });
+          const proxyRunning = output.includes('"RUNNING"');
+          if (!running || proxyRunning) return proxyRunning;
+        } catch { /* The socket can take a moment to come up after systemctl returns. */ }
+        Atomics.wait(pause, 0, 0, 100);
+      } while (Date.now() < deadline);
+      throw new Error(running ? 'Mita did not enter RUNNING state' : 'Mita management socket did not become ready');
+    };
+    const proxyRunning = waitForMita(false);
+
     try {
       write();
       verifyStored(state);
@@ -1177,60 +1183,16 @@ function activateMitaConfig(file, restartForLocalAccess = false) {
       return false;
     }
 
-    // Bug 75: a fresh mita install sits in state IDLE (the installer does NOT
-    // start it while users[] is empty — Bug 4). `mita reload` only re-reads the
-    // config of an already-RUNNING server; it will NOT lift IDLE -> RUNNING, so
-    // the proxy never starts listening and mieru clients can't connect.
-    // Therefore: detect status and `mita start` when IDLE, otherwise `reload`.
-    let status = '';
-    try { status = execSync('mita status 2>/dev/null', { timeout: 10000 }).toString(); }
-    catch { status = ''; }
-
-    if (/RUNNING/i.test(status) && restartForLocalAccess) {
-      execFileSync('systemctl', ['restart', 'mita'], { timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
-    } else if (/RUNNING/i.test(status)) {
-      execSync('mita reload 2>/dev/null', { timeout: 15000 });
+    if (proxyRunning && restartForLocalAccess) {
+      execFileSync('systemctl', ['restart', 'mita'], serviceOptions);
+    } else if (proxyRunning) {
+      runMita('reload');
     } else {
-      // IDLE / FAILED / unknown: start the service so it binds the configured
-      // ports. Bug 96: clear stale persisted state then re-apply so the cold
-      // start rebuilds server.conf.pb cleanly; reset-failed again right before
-      // the systemctl fallback so it is not blocked by an exhausted restart
-      // counter, and verify is-active afterwards.
-      clearMitaPersistedState();
-      if (cfg.mieruAdoptionPending) { write(); verifyStored(state); }
-      else { try { write(); } catch {} }
-      let started = false;
-      try { execSync('mita start 2>/dev/null', { timeout: 15000 }); started = true; }
-      catch { started = false; }
-      if (!started) {
-        resetMitaFailed();
-        try { execSync('systemctl restart mita 2>/dev/null || true', { timeout: 15000 }); } catch {}
-      }
-      // Verify; if still not active, force one clean restart via systemd.
-      let active = '';
-      try { active = execSync('systemctl is-active mita 2>/dev/null', { timeout: 5000 }).toString().trim(); }
-      catch { active = ''; }
-      if (active !== 'active') {
-        resetMitaFailed();
-        try { execSync('systemctl restart mita 2>/dev/null || true', { timeout: 15000 }); } catch {}
-      }
+      runMita('start');
     }
-
-    // BUG-156: with mieru users present, mita must end up RUNNING (not IDLE) —
-    // an IDLE here means the config was rejected and the Mieru port stays shut.
-    // Give it a moment, then verify; record the reason if it didn't come up.
-    let finalStatus = '';
-    try { finalStatus = execSync('mita status 2>/dev/null', { timeout: 10000 }).toString(); }
-    catch { finalStatus = ''; }
-    if (/RUNNING/i.test(finalStatus)) {
-      lastMitaError = '';
-      return true;
-    }
-    // Not RUNNING despite users: fail the transaction so the previous working
-    // state is restored and reapplied instead of leaving Mieru silently IDLE.
-    lastMitaError = 'mita is not RUNNING after apply (status: ' +
-      (finalStatus.trim().split('\n')[0] || 'unknown') + '). Check: journalctl -u mita -n 50';
-    return false;
+    waitForMita(true);
+    lastMitaError = '';
+    return true;
   } catch (e) {
     lastMitaError = cfg.mieruAdoptionPending ? 'Could not activate the managed Mita configuration'
       : 'applyMitaConfig error: ' + (e.message || String(e));

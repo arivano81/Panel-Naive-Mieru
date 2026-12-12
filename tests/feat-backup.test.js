@@ -15,6 +15,7 @@
 'use strict';
 const fs   = require('fs');
 const path = require('path');
+const { validateBackup, normalizeBackupUser } = require('../panel/server/backupRestore');
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  \u2713 ' + m); } else { fail++; console.log('  \u2717 ' + m); } };
@@ -50,8 +51,8 @@ ok(['backup-admin-password', 'backup-passphrase', 'backup-passphrase-confirm', '
    'every backup secret is collected in a masked password field');
 ok(/const BACKUP_FORMAT\s*=\s*'vertaflux-backup'/.test(backupRestoreSrc),
    'new backup format uses the VertaFlux identity');
-ok(/const BACKUP_SCHEMA\s*=\s*5/.test(backupRestoreSrc),
-   'backup schema version is 5 to preserve independent Mieru credentials');
+ok(/const BACKUP_SCHEMA\s*=\s*6/.test(backupRestoreSrc),
+   'backup schema identifies archives carrying per-user VLESS permissions');
 
 // Import must reject a wrong format tag / bad schema / missing sections BEFORE
 // mutating anything.
@@ -115,6 +116,18 @@ const usersOld = [
     protocols: '["mieru"]', createdAt: 't0', updatedAt: 't0' }
 ];
 const backup = makeExport(cfgOld, usersOld);
+const restricted = { ...backup, schema: 6, users: [{ ...usersOld[0], vlessProfiles: ['xhttp'] }] };
+validateBackup(restricted);
+ok(normalizeBackupUser(restricted.users[0]).vlessProfiles === '["xhttp"]',
+   'restoring an archive preserves restricted VLESS access');
+ok(!Object.hasOwn(normalizeBackupUser(backup.users[0]), 'vlessProfiles'),
+   'a legacy backup omits VLESS profile permissions rather than clearing them');
+ok(normalizeBackupUser({ ...usersOld[0], vlessProfiles: null }).vlessProfiles === null,
+   'an explicit default selection can be restored');
+let rejected = false;
+try { validateBackup({ ...restricted, users: [{ ...usersOld[0], vlessProfiles: ['invalid'] }] }); }
+catch { rejected = true; }
+ok(rejected, 'malformed VLESS permissions are rejected before restore');
 ok(backup.format === 'vertaflux-backup' && backup.schema === 3, 'export shape is tagged');
 ok(backup.users.length === 2, 'export carries all users');
 ok(backup.users[0].password === 'secretA', 'export preserves plaintext password');

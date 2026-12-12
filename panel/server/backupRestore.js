@@ -5,7 +5,7 @@ const { readVlessProfiles } = require('./vlessProfiles');
 
 const BACKUP_FORMAT = 'vertaflux-backup';
 const LEGACY_BACKUP_FORMAT = 'rixxx-panel-backup';
-const BACKUP_SCHEMA = 5;
+const BACKUP_SCHEMA = 6;
 const NETWORK_KEYS = ['domain', 'serverIp', 'naivePort', 'mieruPortStart', 'mieruPortEnd', 'hy2Port'];
 const PATH_KEYS = ['dbPath', 'caddyBin', 'caddyFile', 'caddyConfigDir', 'fakeSiteDir', 'mitaStateFile'];
 

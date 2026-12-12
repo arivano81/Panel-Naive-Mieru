@@ -56,6 +56,7 @@ const { runConfigMigrations } = require('./configMigrations');
 const { BACKUP_FORMAT, BACKUP_SCHEMA, validateBackup, restoreBackupState } = require('./backupRestore');
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
+const { buildMitaUsers } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildCaddyXhttpRoute, normalizeXhttpSettings, validateXrayConfigFile } = require('./xrayConfig');
@@ -993,12 +994,6 @@ function buildTrafficPattern(pat, _cfg) {
 }
 
 function buildMitaStateContent() {
-  const allUsers = getAllUsers();
-  const mieruUsers = allUsers.filter(user => userAccessActive(user)).filter(u => {
-    try { return JSON.parse(u.protocols || '["naive","mieru"]').includes('mieru'); }
-    catch { return true; }
-  });
-
   // Bug 51: parseInt guards against undefined/NaN causing infinite loops
   const portStart = parseInt(cfg.mieruPortStart, 10) || 2000;
   const portEnd   = parseInt(cfg.mieruPortEnd,   10) || 2010;
@@ -1012,14 +1007,7 @@ function buildMitaStateContent() {
 
   const mieruCfg = {
     portBindings,
-    users: mieruUsers.map(u => ({
-      name:     u.username,
-      ...(u.mieruHashedPassword
-        ? { password: '', hashedPassword: u.mieruHashedPassword }
-        : { password: u.password || '' }),
-      allowLoopbackIP: !!u.mieruAllowLoopbackIP,
-      allowPrivateIP: !!u.mieruAllowPrivateIP
-    })),
+    users: buildMitaUsers(getAllUsers()),
     loggingLevel: 'INFO',
     dns: { dualStack: 'PREFER_IPv4' }, // Mita dials one selected address for each hostname.
     mtu: cfg.mtu || 1400
@@ -3430,6 +3418,7 @@ app.put('/api/users/:id', requireAuth, (req, res) => {
   if (password) {
     updated.passHash = bcrypt.hashSync(password, 12);
     updated.password = password;
+    updated.mieruHashedPassword = null;
   }
   try {
     upsertUser(updated);
@@ -6361,8 +6350,7 @@ function parseMitaUsers(raw) {
   for (const rawLine of raw.split('\n')) {
     const line = rawLine.trim();
     if (!line) continue;
-    // skip header / separator rows
-    if (/^user\b/i.test(line) || /^[-=\s]+$/.test(line)) continue;
+    // The byte columns distinguish data rows from headers, even for "user-*".
     const cols = line.split(/\s+/);
     if (cols.length < 6) continue;
     const username = cols[0];

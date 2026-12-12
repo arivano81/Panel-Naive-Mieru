@@ -4,13 +4,13 @@
 const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
-const server = fs.readFileSync(path.join(root, 'panel/server/index.js'), 'utf8');
+const server = fs.readFileSync(path.join(root, 'panel/server/mieruUsers.js'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'panel/public/index.html'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'panel/public/app.js'), 'utf8');
 
 const checks = [
-  [server, /allowLoopbackIP:\s*!!u\.mieruAllowLoopbackIP/, 'Mita receives per-user allowLoopbackIP'],
-  [server, /allowPrivateIP:\s*!!u\.mieruAllowPrivateIP/, 'Mita receives per-user allowPrivateIP'],
+  [server, /allowLoopbackIP:\s*!!user\.mieruAllowLoopbackIP/, 'Mita receives per-user allowLoopbackIP'],
+  [server, /allowPrivateIP:\s*!!user\.mieruAllowPrivateIP/, 'Mita receives per-user allowPrivateIP'],
   [html, /id="u-mieru-loopback"/, 'user form exposes loopback permission'],
   [html, /id="u-mieru-private"/, 'user form exposes private-network permission'],
   [app, /mieruAllowLoopbackIP:\s*el\('u-mieru-loopback'\)\.checked/, 'form submits loopback permission'],

@@ -1015,9 +1015,8 @@ rebuild_mita_state_direct() {
     const fs       = require('fs');
     const db       = new Database('$DB_PATH', { readonly: true });
     const cfg      = JSON.parse(fs.readFileSync('$PANEL_CONFIG', 'utf8'));
-    const users    = db.prepare('SELECT username, password, protocols FROM users').all()
-      .filter(u => { try { return JSON.parse(u.protocols || '[\"naive\",\"mieru\"]').includes('mieru'); } catch { return true; } })
-      .map(u => ({ name: u.username, password: u.password || '' }));
+    const { buildMitaUsers } = require('./server/mieruUsers');
+    const users    = buildMitaUsers(db.prepare('SELECT * FROM users').all());
 
     const portBindings = [];
     // Bug 69: mieruPortStart/End may be strings or undefined in old configs;
@@ -1096,10 +1095,20 @@ rebuild_mita_state_direct() {
   # yet, leave mita stopped (idle) on purpose — starting it empty is what causes
   # the 'no user found' FATAL loop (foolproofing, see Доработка 2 / BUG-151).
   local mieru_count
-  mieru_count=$(grep -c '"name"' "$MITA_STATE_FILE" 2>/dev/null || echo 0)
-  if [[ "${mieru_count:-0}" -gt 0 ]]; then
+  mieru_count=$(jq -er '.users | length' "$MITA_STATE_FILE") || return 1
+  # Mita 3.38+ uses apply as a patch. Repair must also remove revoked users.
+  local verb
+  verb=$(cd "$PANEL_DIR" && node -e '
+    const { mitaWriteVerb } = require("./server/mieruAdoption");
+    try { process.stdout.write(mitaWriteVerb(process.argv[1])); }
+    catch { process.stdout.write("apply"); }
+  ' "$(mita version 2>/dev/null || true)") || return 1
+  if (( mieru_count > 0 )); then
+    if ! mita "$verb" config "$MITA_STATE_FILE" 2>/dev/null; then
+      log_warn "Mita rejected the reconstructed configuration"
+      return 1
+    fi
     systemctl reset-failed mita 2>/dev/null || true
-    if command -v mita &>/dev/null; then mita apply config "$MITA_STATE_FILE" 2>/dev/null || true; fi
     systemctl restart mita 2>/dev/null || systemctl start mita 2>/dev/null || true
     sleep 1
     if systemctl is-active --quiet mita 2>/dev/null; then
@@ -2527,14 +2536,7 @@ FAKEHTML
   # API "succeeded". Going direct guarantees the rebuilt Caddyfile reflects the
   # template on disk, independent of whatever code the panel happens to be running.
   rebuild_caddyfile_direct
-  rebuild_mita_state_direct
-
-  # Step 4: apply mita config
-  if [[ -f "$MITA_STATE_FILE" ]]; then
-    mita apply config "$MITA_STATE_FILE" 2>/dev/null && \
-      log_info "mita config applied ✓" || \
-      log_warn "mita apply returned non-zero — check: mita status"
-  fi
+  rebuild_mita_state_direct || die "Mita repair failed"
 
   # Step 5: reload/restart services
   systemctl daemon-reload
@@ -2552,8 +2554,6 @@ FAKEHTML
     log_warn "caddy-naive restart failed — journalctl -u caddy-naive -n 20:"
     journalctl -u caddy-naive -n 20 --no-pager 2>/dev/null || true
   fi
-  systemctl restart mita 2>/dev/null && log_info "mita restarted ✓" || \
-    log_warn "mita restart failed — journalctl -u mita -n 20"
 
   # v1.8.0 (Hy2 Sub-stage C): if Hy2 is installed, restart it too. The panel
   # rewrites /etc/hysteria/config.yaml's userpass map from the SQLite pool on its

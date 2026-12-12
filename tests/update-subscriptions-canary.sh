@@ -439,3 +439,4 @@ EOF
 
 source "$root/tests/hy2-live-auth-canary.sh"
 source "$root/tests/component-versions-canary.sh"
+source "$root/tests/mieru-regressions-canary.sh"

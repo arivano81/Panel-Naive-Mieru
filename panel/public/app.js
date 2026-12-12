@@ -3438,8 +3438,11 @@ async function diagnoseUserConnection() {
     const protocols = (result.protocols || []).map(protocol => {
       const failed = ['installed', 'service', 'listening', 'identity', 'network']
         .filter(key => !protocol[key]).map(key => t(`diagnostics.check_${key}`)).join(', ');
-      return healthRowForConnection(protocol.name.toUpperCase(), protocol.ready,
-        protocol.ready ? t('diagnostics.connectionReady') : `${t('diagnostics.failedChecks')}: ${failed}`);
+      const detail = protocol.ready ? t('diagnostics.connectionReady') : t('diagnostics.failedChecks') + ': ' + failed;
+      const clients = protocol.name !== 'hy2' ? '' : ' · ' + (Number.isSafeInteger(protocol.onlineClients)
+        ? t('diagnostics.hy2OnlineClients', { count: protocol.onlineClients })
+        : t('diagnostics.hy2OnlineUnavailable'));
+      return healthRowForConnection(protocol.name.toUpperCase(), protocol.ready, detail + clients);
     }).join('');
     box.innerHTML = access + (protocols || `<p class="text-muted">${t('diagnostics.noProtocols')}</p>`);
   } catch (error) { box.innerHTML = `<p class="msg-inline error">${esc(error.message)}</p>`; }

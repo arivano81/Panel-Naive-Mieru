@@ -491,6 +491,8 @@
     "access_quota": "Квота трафика исчерпана",
     "access_missing": "Пользователь не найден",
     "access_blocked": "Доступ заблокирован",
+    "hy2OnlineClients": "Подключённые клиенты Hysteria2: {{count}}",
+    "hy2OnlineUnavailable": "Число подключённых клиентов Hysteria2 недоступно",
     "connectionReady": "Сервер готов; проверьте актуальный профиль на устройстве клиента",
     "failedChecks": "Не пройдены проверки",
     "check_installed": "компонент не установлен",

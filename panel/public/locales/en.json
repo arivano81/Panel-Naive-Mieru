@@ -491,6 +491,8 @@
     "access_quota": "Traffic quota exhausted",
     "access_missing": "User missing",
     "access_blocked": "Blocked",
+    "hy2OnlineClients": "Connected Hysteria2 clients: {{count}}",
+    "hy2OnlineUnavailable": "Hysteria2 client count unavailable",
     "connectionReady": "Server side is ready; test the current profile on the client device",
     "failedChecks": "Failed checks",
     "check_installed": "component not installed",

@@ -149,6 +149,17 @@ NODE
   start_client live-a 19011
   begin_stream keep 19011
   survivor=$stream_pid
+  count_hy2_clients() {
+    curl -fsS --max-time 20 -b "$work/cookies" "$api/api/users/$1/connection-diagnostics" |
+      jq -er '.protocols[] | select(.name == "hy2").onlineClients'
+  }
+  live_id=$(jq -er '.id' "$work/hy2-live-a.json")
+  [[ $(count_hy2_clients "$live_id") == 1 ]]
+  start_client live-a 19018
+  second_client=${children[-1]}
+  [[ $(count_hy2_clients "$live_id") == 2 ]]
+  kill "$second_client"
+  echo "Hysteria2 diagnostics counted two authenticated clients sharing one source address"
   node - "$panel" <<'NODE' > "$work/hy2-import.xlsx"
 const { writeWorkbook } = require(process.argv[2] + '/server/userExport');
 writeWorkbook([{ name: 'Users', rows: [

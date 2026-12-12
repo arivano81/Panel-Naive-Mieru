@@ -7,7 +7,7 @@ function selectedProtocols(user) {
   } catch { return []; }
 }
 
-function buildUserConnectionDiagnostics(user, config, diagnostics, access) {
+function buildUserConnectionDiagnostics(user, config, diagnostics, access, hy2OnlineClients = null) {
   const network = (diagnostics.network || []).find(item => item.role === 'VPN') || {};
   const commonIdentity = !!(user.username && user.password);
   const definitions = {
@@ -26,6 +26,7 @@ function buildUserConnectionDiagnostics(user, config, diagnostics, access) {
   const protocols = selectedProtocols(user).flatMap(name => {
     const checks = definitions[name];
     const result = { name, ...checks, ready: access.active && Object.values(checks).every(value => value === true) };
+    if (name === 'hy2') result.onlineClients = hy2OnlineClients;
     if (name !== 'vless' || config.stack?.vlessXhttp !== true) return [result];
     const xhttp = { installed: true,
       service: diagnostics.services?.xray === 'active' && diagnostics.services?.caddy === 'active',

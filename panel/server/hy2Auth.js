@@ -55,4 +55,21 @@ function authenticateHy2(auth, token, findUser, allows) {
   return { ok: true, id: hy2ClientId(user, token) };
 }
 
-module.exports = { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess, hy2ClientId, hy2Username, authenticateHy2 };
+async function readHy2OnlineClients(config, user, token, fetchOnline = fetch) {
+  const { url } = hy2AuthMode(config);
+  const access = hy2StatsAccess(config);
+  if (!token || !url?.endsWith('/' + token) || !access?.secret || !user?.password) return null;
+  try {
+    const response = await fetchOnline('http://' + access.listen + '/online', {
+      headers: { Authorization: access.secret },
+      redirect: 'error', signal: AbortSignal.timeout(1500),
+    });
+    if (!response.ok) return null;
+    const online = await response.json();
+    if (!online || typeof online !== 'object' || Array.isArray(online)) return null;
+    if (Object.values(online).some(count => !Number.isSafeInteger(count) || count < 0)) return null;
+    return online[hy2ClientId(user, token)] ?? 0;
+  } catch { return null; }
+}
+
+module.exports = { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess, hy2ClientId, hy2Username, authenticateHy2, readHy2OnlineClients };

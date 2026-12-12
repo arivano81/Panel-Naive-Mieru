@@ -51,7 +51,7 @@ const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, 
   writeImportTemplate, writeImportReport } = require('./userImport');
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
 const { checkDnsTls } = require('./networkDiagnostics');
-const { buildUserConnectionDiagnostics } = require('./connectionDiagnostics');
+const { buildUserConnectionDiagnostics, selectedProtocols } = require('./connectionDiagnostics');
 const { applyFileTransaction } = require('./fileTransaction');
 const { applyMultiFileTransaction } = require('./multiFileTransaction');
 const { runDatabaseMigrations } = require('./databaseMigrations');
@@ -66,7 +66,7 @@ const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
-  hy2ClientId, authenticateHy2 } = require('./hy2Auth');
+  hy2ClientId, authenticateHy2, readHy2OnlineClients } = require('./hy2Auth');
 const { accumulateHy2Traffic, collectHy2Sample } = require('./hy2Traffic');
 const { normalizeMieruTuning, recommendMieruTuning } = require('./mieruTuning');
 const { normalizeCaddyTuning, recommendCaddyTuning, renderCaddyTuning } = require('./caddyTuning');
@@ -3381,8 +3381,15 @@ app.get('/api/users/:id/connection-diagnostics', requireAuth, async (req, res) =
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
   const report = await collectCompleteDiagnostics();
+  let hy2OnlineClients = null;
+  if (cfg.stack?.hy2 && report.services?.hysteria2 === 'active' && selectedProtocols(user).includes('hy2')) {
+    try {
+      const config = await fs.promises.readFile(HY2_CONFIG, 'utf8');
+      hy2OnlineClients = await readHy2OnlineClients(config, user, localHy2Token());
+    } catch { /* Missing configuration or token makes the measurement unavailable. */ }
+  }
   res.setHeader('Cache-Control', 'no-store');
-  res.json(buildUserConnectionDiagnostics(user, cfg, report, userAccessState(user)));
+  res.json(buildUserConnectionDiagnostics(user, cfg, report, userAccessState(user), hy2OnlineClients));
 });
 
 // BUG-176: outcome of the most recent background applyAllConfigsAsync() run.

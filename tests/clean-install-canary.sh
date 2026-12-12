@@ -54,8 +54,13 @@ for _ in {1..30}; do
   fi
   sleep 1
 done
-systemctl is-active --quiet mita
-mita describe config | jq -e 'any(.users[]; .name == "clean-fixture")' >/dev/null
+if ! systemctl is-active --quiet mita ||
+   ! mita describe config | jq -e 'any(.users[]; .name == "clean-fixture")' >/dev/null; then
+  curl -fsS -b "$work/cookies" "$api/api/apply-status" |
+    jq '{running, mitaOk, mitaError}' >&2
+  journalctl -u mita -n 25 --no-pager -o cat >&2
+  exit 1
+fi
 token=$(curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er '.token')
 curl -fsS "$api/sub/$token?client=karing" | jq -e '
   any(.outbounds[]; .type == "naive") and any(.outbounds[]; .type == "mieru")

@@ -563,9 +563,9 @@ Mita 3.40.0 selects one address before dialing. The VertaFlux default prefers IP
 
 OpenFlux `v0.17.1` in L4/Direct mode connects to destination hosts over IPv4. For an AAAA-only destination, choose a protocol with IPv6 support, such as Hysteria2 or VLESS. [OpenFlux implementation](https://github.com/p1neappleXpress/OpenFlux/blob/v0.17.1/tunnel/tunnel.go)
 
-### Hysteria2 logs `Application error 0x0 (remote)`
+### Hysteria2 logs a close code of `0x0`
 
-This is the QUIC connection close code sent by the client. sing-box 1.14.2 also uses `0x0` during normal shutdown, including when a transfer is open. Compare the timestamp with the client log. A single `0x0` entry is insufficient evidence of a service failure when other connections remain healthy. [sing-box source](https://github.com/SagerNet/sing-quic/blob/6a3a24d65b99/hysteria2/client.go#L692-L704)
+sing-box 1.14.2 sends the close code `0x0` during normal shutdown, including when a transfer is open. On the test VM, Hysteria2 2.12.3 logged it as `Application error 0x0 (remote)` and 2.14.0 logged it as `H3 error (0x0)`. Check the timestamp in the client log and confirm whether other connections stayed healthy. [sing-box source](https://github.com/SagerNet/sing-quic/blob/6a3a24d65b99/hysteria2/client.go#L692-L704)
 
 For unexpected interruptions, check `journalctl -u hysteria-server --since "10 minutes ago"`. A `timeout: no recent network activity` entry indicates that QUIC packet exchange stopped. The systemd stop and start entries show when the service process changed. If interruptions recur, correlate timestamps from both devices, the client core version, and what happened immediately before the interruption.
 

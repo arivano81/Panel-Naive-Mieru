@@ -58,7 +58,7 @@
   wait "$sing_pid"
   sing_pid=
   if wait "$sing_stream"; then echo 'Open stream survived a client shutdown' >&2; exit 1; fi
-  wait_hy2_log "$before_close" 'client disconnected.*"id":[[:space:]]*"live-b~.*Application error 0x0 \(remote\)' 20
+  wait_hy2_log "$before_close" 'client disconnected.*"id":[[:space:]]*"live-b~.*(Application error 0x0 \(remote\)|H3 error \(0x0\))' 20
   [[ $(hy_pid) == "$stable_pid" && $(hy2_curl 19014 ping) == pong ]]
   echo 'QUIC close: sing-box shutdown sent remote 0x0 and the healthy peer kept working'
 

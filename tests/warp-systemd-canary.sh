@@ -20,6 +20,11 @@ WARP_SELF="$script"
 chmod +x "$script"
 cp /etc/hosts "$work/hosts"
 cleanup() {
+  local status=$?
+  if (( status != 0 )); then
+    journalctl -u wg-quick@warp --no-pager -n 40 || true
+    cat "$work"/*.log 2>/dev/null || true
+  fi
   warp_down || true
   for pid in "${api_pid:-}" "${http_pid:-}"; do
     [[ -z "$pid" ]] || kill "$pid" 2>/dev/null || true
@@ -36,7 +41,7 @@ curl -fsSL --retry 3 --max-time 60 -o "$previous" \
 echo "01614e38c0eb5f3405232e71cfaf02d64d4809e4988ad8f5a8071af16d193405  $previous" | sha256sum -c -
 chmod +x "$previous"
 ensure_packages
-wgcf --version | grep -F "$WGCF_VERSION"
+echo "$(wgcf_sha256 "$(wgcf_arch)")  /usr/local/bin/wgcf" | sha256sum -c -
 
 wg genkey > "$work/client.key"
 wg genkey > "$work/peer.key"
@@ -116,6 +121,7 @@ warp_healthcheck() {
 ip -4 rule show > "$work/rules"
 ip -4 route show default > "$work/default"
 iptables -t mangle -S > "$work/mangle"
+ip -4 route get 198.18.7.1 ipproto tcp sport 22 > "$work/ssh-route"
 assert_native_routing() {
   cmp "$work/rules" <(ip -4 rule show)
   cmp "$work/default" <(ip -4 route show default)
@@ -132,6 +138,7 @@ build_wg_conf
 warp_up > "$work/up.log"
 grep -F 'WARP_RESULT=ok egressIP=198.18.7.1' "$work/up.log"
 ip -4 route get 198.18.7.1 | grep -F 'dev warp'
+cmp "$work/ssh-route" <(ip -4 route get 198.18.7.1 ipproto tcp sport 22)
 wg show warp latest-handshakes | awk '$2 > 0 {ok=1} END {exit !ok}'
 systemctl is-enabled -q wg-quick@warp
 warp_down
@@ -150,7 +157,7 @@ ip -n "$namespace" link set warp-peer up
 jq '. + {key_type: "curve25519", tunnel_type: "wireguard"}' "$work/response.json" > "$work/legacy.json"
 mv "$work/legacy.json" "$work/response.json"
 install -m 0755 "$previous" /usr/local/bin/wgcf
-wgcf --version | grep -F 2.3.0
+cmp "$previous" /usr/local/bin/wgcf
 mv "$WGCF_PROFILE" "$work/profile-2.3.1"
 ensure_profile
 cmp "$work/profile-2.3.1" "$WGCF_PROFILE"

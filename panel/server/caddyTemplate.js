@@ -162,7 +162,7 @@ function renderPanelBlock(cfg) {
   // Caddy v2 syntax: `basic_auth bcrypt "<realm>" { ... }`. The hash must be a
   // bcrypt hash produced by `caddy hash-password`.
   let basicAuthBlock = '';
-  if (baUser && baHash) {
+  if (cfg.panelBasicAuthDisabled !== true && baUser && baHash) {
     basicAuthBlock =
 `    basic_auth bcrypt "VertaFlux Panel" {
       ${baUser} ${baHash}

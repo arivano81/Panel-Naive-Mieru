@@ -770,6 +770,7 @@ if (fs.existsSync(TEMPLATE_JS)) {
     panelDomain:        cfg.panelDomain        || '',
     panelBasicAuthUser: cfg.panelBasicAuthUser || '',
     panelBasicAuthHash: cfg.panelBasicAuthHash || '',
+    panelBasicAuthDisabled: cfg.panelBasicAuthDisabled === true,
     webBasePath:        cfg.webBasePath        || '',
     panelStubPage:      cfg.panelStubPage      || '/var/www/panel-stub/index.html',
     panelPort:          cfg.panelPort          || 3000,
@@ -821,7 +822,7 @@ if (fs.existsSync(TEMPLATE_JS)) {
     if (expose && pDom && wbp) {
       const stubDir = stubF.replace(/\/[^/]*$/, '') || '/var/www/panel-stub';
       let ba = '';
-      if (baUser && baHash) ba = '    basic_auth {\n      ' + baUser + ' ' + baHash + '\n    }\n';
+      if (cfg.panelBasicAuthDisabled !== true && baUser && baHash) ba = '    basic_auth {\n      ' + baUser + ' ' + baHash + '\n    }\n';
       panelBlock = '\n\n' + pDom + ' {\n  tls ' + (cfg.adminEmail || '') +
         '\n\n  redir /' + wbp + ' /' + wbp + '/ 301' +
         '\n\n  handle_path /' + wbp + '/* {\n' + ba + '    reverse_proxy 127.0.0.1:' + pPort +

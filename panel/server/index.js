@@ -580,6 +580,7 @@ function buildCaddyfile(config, users) {
       panelDomain:        config.panelDomain        || '',
       panelBasicAuthUser: config.panelBasicAuthUser || '',
       panelBasicAuthHash: config.panelBasicAuthHash || '',
+      panelBasicAuthDisabled: config.panelBasicAuthDisabled === true,
       webBasePath:        config.webBasePath        || '',
       panelStubPage:      config.panelStubPage      || '/var/www/panel-stub/index.html',
       panelPort:          config.panelPort          || 3000,
@@ -663,7 +664,7 @@ function buildCaddyfile(config, users) {
       let ba = '';
       // Keep the emergency inline renderer aligned with caddyTemplate.js.
       // A VertaFlux-specific realm prevents browser credential-cache collisions.
-      if (baUser && baHash) ba = `    basic_auth bcrypt "VertaFlux Panel" {\n      ${baUser} ${baHash}\n    }\n`;
+      if (config.panelBasicAuthDisabled !== true && baUser && baHash) ba = `    basic_auth bcrypt "VertaFlux Panel" {\n      ${baUser} ${baHash}\n    }\n`;
       panelBlock =
 `\n\n# ── v1.4.0: panel external access (TLS + basic_auth + webBasePath) ────────────\n${panelDomain} {\n  tls ${config.adminEmail || ''}\n\n  # BUG-140: normalize bare base path to trailing slash (relative-asset resolve)\n  redir /${webBasePath} /${webBasePath}/ 301\n\n  handle_path /${webBasePath}/* {\n${ba}    reverse_proxy 127.0.0.1:${panelPort}\n  }\n\n  # Root and any path outside the secret base path → static stub (not a redirect)\n  handle {\n    root * ${stubDir}\n    file_server\n  }\n}\n`;
     }
@@ -818,7 +819,7 @@ function validateCaddyfile(file = resolvedCaddyFile) {
   }
 }
 
-function applyCaddyConfig() {
+function applyCaddyConfig({ reloadOnly = false } = {}) {
   lastCaddyError = '';
   // BUG-155: never restart on an invalid config — validate first.
   const v = validateCaddyfile();
@@ -849,6 +850,10 @@ function applyCaddyConfig() {
     }
   }
 
+  if (!reloaded && reloadOnly) {
+    lastCaddyError = 'Caddy could not reload without a service restart';
+    return { ok: false, error: lastCaddyError };
+  }
   if (!reloaded) {
     try {
       // Clear any prior failure storm so the restart isn't blocked by
@@ -873,19 +878,19 @@ function applyCaddyConfig() {
 // Stage A: validate a candidate before it replaces the live Caddyfile. If the
 // reload/restart or its service check fails, restore and reapply the previous
 // known-good file before reporting the error to the panel.
-function applyCaddyTransaction(content) {
+function applyCaddyTransaction(content, { reloadOnly = false } = {}) {
   if (configMatches(resolvedCaddyFile, content) && unitIsActive('caddy-naive')) {
     lastCaddyError = '';
     return { ok: true, skipped: 'unchanged' };
   }
+  const apply = () => applyCaddyConfig({ reloadOnly });
   const result = applyFileTransaction({
     targetPath: resolvedCaddyFile,
     content,
     mode: 0o640,
     validate: validateCaddyfile,
     afterWrite: fixCaddyPerms,
-    apply: applyCaddyConfig,
-    rollbackApply: applyCaddyConfig,
+    apply,
   });
   if (!result.ok) {
     const rollback = result.rollbackError ? `; rollback failed: ${result.rollbackError}` : '';
@@ -898,13 +903,13 @@ function applyCaddyTransaction(content) {
            backup: result.backup, previous: result.previous };
 }
 
-function saveAndApplyCaddySettings(previous, content) {
+function saveAndApplyCaddySettings(previous, content, options) {
   if (!saveConfig()) {
     cfg = previous;
     return { ok: false, error: 'Could not persist panel settings', rolledBack: true };
   }
   let result;
-  try { result = applyCaddyTransaction(content || buildCaddyfile(cfg, getAllUsers())); }
+  try { result = applyCaddyTransaction(content || buildCaddyfile(cfg, getAllUsers()), options); }
   catch (error) { result = { ok: false, error: error.message, rolledBack: false }; }
   if (result.ok) return result;
   cfg = previous;
@@ -2922,16 +2927,12 @@ const HOSTNAME_RE = /^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])
 app.post('/api/panel/external-access', requireAuth, (req, res) => {
   const body = req.body || {};
   const enabled = !!body.enabled;
+  if (body.basicAuthEnabled !== undefined && typeof body.basicAuthEnabled !== 'boolean')
+    return res.status(400).json({ error: 'basicAuthEnabled must be a boolean' });
+  const basicAuthEnabled = body.basicAuthEnabled ?? (cfg.panelBasicAuthDisabled !== true);
 
-  // Snapshot current state for rollback.
-  const prev = {
-    exposePanel:        cfg.exposePanel,
-    panelDomain:        cfg.panelDomain,
-    panelBasicAuthUser: cfg.panelBasicAuthUser,
-    panelBasicAuthHash: cfg.panelBasicAuthHash,
-    webBasePath:        cfg.webBasePath,
-  };
-  const oldWebBasePath = String(cfg.webBasePath || '');
+  const previous = { ...cfg };
+  const oldWebBasePath = String(previous.webBasePath || '');
 
   if (enabled) {
     const domain = String(body.panelDomain || cfg.panelDomain || '').trim();
@@ -2944,31 +2945,28 @@ app.post('/api/panel/external-access', requireAuth, (req, res) => {
     if (!WEBBASE_RE.test(wbp))
       return res.status(400).json({ error: 'webBasePath must match [A-Za-z0-9._~-] (1–64 chars)' });
 
-    const baUser = String(body.basicAuthUser || cfg.panelBasicAuthUser || 'admin').trim();
-    if (!USERNAME_RE.test(baUser))
-      return res.status(400).json({ error: 'basic-auth login must match [a-zA-Z0-9_.-] (max 64)' });
+    if (basicAuthEnabled) {
+      const baUser = String(body.basicAuthUser || cfg.panelBasicAuthUser || 'admin').trim();
+      if (!USERNAME_RE.test(baUser))
+        return res.status(400).json({ error: 'basic-auth login must match [a-zA-Z0-9_.-] (max 64)' });
 
-    // Password: only (re)hash when a new one is provided. Keep the old hash
-    // otherwise. Require a hash to exist when first enabling.
-    // BUG-155: sieve the carried-forward hash to a single valid bcrypt token; a
-    // polluted value (apt output captured by an old installer) is discarded so
-    // it can never reach the Caddyfile and fail-loop caddy-naive.
-    let baHash = isValidBcrypt(cfg.panelBasicAuthHash || '')
-      ? cfg.panelBasicAuthHash
-      : extractBcrypt(cfg.panelBasicAuthHash || '');
-    const newPass = body.basicAuthPass != null ? String(body.basicAuthPass) : '';
-    if (newPass) {
-      if (newPass.length < 6) return res.status(400).json({ error: 'basic-auth password too short (min 6)' });
-      baHash = caddyHashPassword(newPass);
+      // Older installers could leave extra output around the stored bcrypt hash.
+      let baHash = extractBcrypt(cfg.panelBasicAuthHash || '');
+      const newPass = body.basicAuthPass != null ? String(body.basicAuthPass) : '';
+      if (newPass) {
+        if (newPass.length < 6) return res.status(400).json({ error: 'basic-auth password too short (min 6)' });
+        baHash = caddyHashPassword(newPass);
+      }
+      if (!isValidBcrypt(baHash))
+        return res.status(400).json({ error: 'A valid basic-auth password is required to enable HTTP Basic Auth' });
+      cfg.panelBasicAuthUser = baUser;
+      cfg.panelBasicAuthHash = baHash;
     }
-    if (!isValidBcrypt(baHash))
-      return res.status(400).json({ error: 'A valid basic-auth password is required to enable external access (the stored hash was invalid — set a new password)' });
 
     cfg.exposePanel        = true;
     cfg.panelDomain        = domain;
     cfg.webBasePath        = wbp;
-    cfg.panelBasicAuthUser = baUser;
-    cfg.panelBasicAuthHash = baHash;
+    cfg.panelBasicAuthDisabled = !basicAuthEnabled;
     cfg.panelHost          = '127.0.0.1';   // never bind externally
     cfg.panelPort          = cfg.panelPort || 3000;
     if (!cfg.panelStubPage) cfg.panelStubPage = '/var/www/panel-stub/index.html';
@@ -2978,26 +2976,10 @@ app.post('/api/panel/external-access', requireAuth, (req, res) => {
     cfg.panelHost   = '127.0.0.1';
   }
 
-  // Persist, regenerate Caddyfile, and apply atomically (Bug 91).
-  const prevCaddy = (() => { try { return fs.readFileSync(resolvedCaddyFile, 'utf8'); } catch { return null; } })();
-  saveConfig();
-  try {
-    writeCaddyfileAtomic(buildCaddyfile(cfg, getAllUsers()));
-  } catch (e) {
-    Object.assign(cfg, prev); saveConfig();
-    return res.status(500).json({ error: 'Failed to write Caddyfile: ' + e.message });
-  }
-  const r = applyCaddyConfig();
-  if (!r.ok) {
-    // Roll back config + Caddyfile and re-apply the previous good state.
-    Object.assign(cfg, prev); saveConfig();
-    try {
-      if (prevCaddy != null) writeCaddyfileAtomic(prevCaddy);
-      else writeCaddyfileAtomic(buildCaddyfile(cfg, getAllUsers()));
-    } catch (_) {}
-    applyCaddyConfig();
-    return res.status(500).json({ error: 'Caddy failed to apply the change — rolled back. ' + (r.error || '') });
-  }
+  const reloadOnly = (cfg.panelBasicAuthDisabled === true) !== (previous.panelBasicAuthDisabled === true);
+  const applied = saveAndApplyCaddySettings(previous, undefined, { reloadOnly });
+  if (!applied.ok)
+    return res.status(500).json({ error: applied.error });
 
   // Build the response: new full URL + whether webBasePath changed.
   const result = { ok: true, exposePanel: cfg.exposePanel };

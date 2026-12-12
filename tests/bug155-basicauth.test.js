@@ -5,8 +5,12 @@
  * emits no basic_auth line at all when none is present), so the generated
  * Caddyfile always validates and caddy-naive never enters a failed-loop.
  */
+const fs   = require('node:fs');
+const os   = require('node:os');
 const path = require('path');
+const vm   = require('node:vm');
 const tpl  = require(path.join(__dirname, '..', 'panel', 'server', 'caddyTemplate.js'));
+const { applyFileTransaction } = require('../panel/server/fileTransaction');
 
 let pass = 0, fail = 0;
 function check(name, cond) {
@@ -83,6 +87,94 @@ console.log('\n[5] $2a and $2b variants are accepted');
   const b = '$2b$10$.VJ5i4YcgO816PmEG4Gju.NPxD80CLKCHgFJD94F0yGbSWgcW6w02';
   check('$2a accepted', tpl.renderPanelBlock({ ...baseCfg, panelBasicAuthHash: a }).includes(`admin ${a}`));
   check('$2b accepted', tpl.renderPanelBlock({ ...baseCfg, panelBasicAuthHash: b }).includes(`admin ${b}`));
+}
+
+console.log('\n[6] HTTP Basic Auth can be disabled independently');
+{
+  const config = { ...baseCfg, panelBasicAuthHash: CLEAN };
+  const enabled = tpl.renderPanelBlock(config);
+  const disabled = tpl.renderPanelBlock({ ...config, panelBasicAuthDisabled: true });
+  check('disabling removes just the panel authentication block',
+    disabled === enabled.replace(/    basic_auth bcrypt "VertaFlux Panel" \{\n[^\n]*\n    \}\n/, ''));
+  check('restoring the switch reuses existing credentials',
+    tpl.renderPanelBlock({ ...config, panelBasicAuthDisabled: false }) === enabled);
+  check('an invalid flag value does not disable authentication',
+    tpl.renderPanelBlock({ ...config, panelBasicAuthDisabled: 'true' }) === enabled);
+}
+
+console.log('\n[7] Authenticated settings request and Caddy rollback');
+{
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vertaflux-basic-auth-'));
+  try {
+    const caddyfile = path.join(directory, 'Caddyfile');
+    const server = fs.readFileSync(path.join(__dirname, '../panel/server/index.js'), 'utf8');
+    const original = { ...baseCfg, panelBasicAuthHash: CLEAN };
+    const commands = [];
+    let active = true;
+    let failReload = false;
+    let persisted;
+    let route;
+    fs.writeFileSync(caddyfile, tpl.renderPanelBlock(original));
+
+    const sandbox = vm.createContext({
+      app: { post: (_path, ...handlers) => { route = handlers; } },
+      applyFileTransaction,
+      buildCaddyfile: tpl.renderPanelBlock,
+      collectCaddyError: () => 'injected reload failure',
+      configMatches: (file, content) => fs.readFileSync(file, 'utf8') === content,
+      cfg: { ...original },
+      execSync: command => {
+        commands.push(command);
+        if (command.includes('is-active')) return Buffer.from(active ? 'active' : 'inactive');
+        if (command === 'systemctl reload caddy-naive' && failReload) throw Error('reload rejected');
+        return Buffer.from('');
+      },
+      fixCaddyPerms: () => {},
+      getAllUsers: () => [],
+      lastCaddyError: '',
+      resolvedCaddyFile: caddyfile,
+      saveConfig: () => { persisted = { ...sandbox.cfg }; return true; },
+      unitIsActive: () => active,
+      validateCaddyfile: () => ({ ok: true }),
+      USERNAME_RE: /^[a-zA-Z0-9_.-]{1,64}$/,
+    });
+    vm.runInContext(server.slice(server.indexOf('function requireAuth('),
+      server.indexOf("app.get('/api/maintenance'")), sandbox);
+    vm.runInContext(server.slice(server.indexOf('function applyCaddyConfig('),
+      server.indexOf('// Pull the real reason')), sandbox);
+    vm.runInContext(server.slice(server.indexOf('function isValidBcrypt('),
+      server.indexOf('// ── BUG-141: custom panel-stub')), sandbox);
+
+    const request = (body, authenticated = true) => {
+      const req = { body, session: { authenticated }, path: '/api/panel/external-access' };
+      const res = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.data = data; } };
+      route[0](req, res, () => route[1](req, res));
+      return res;
+    };
+    const toggle = enabled => ({ enabled: true, basicAuthEnabled: enabled });
+    check('panel sign-in is required to change the setting', request(toggle(false), false).code === 401);
+    check('a non-boolean flag is rejected', request(toggle('false')).code === 400);
+    const disabled = request(toggle(false));
+    if (disabled.code !== 200) console.error(disabled.data);
+    check('authorized disable keeps credential and removes the browser prompt',
+      disabled.code === 200 && persisted.panelBasicAuthDisabled === true &&
+      persisted.panelBasicAuthHash === CLEAN && !hasBaDirective(fs.readFileSync(caddyfile, 'utf8')));
+    check('older clients that omit the switch preserve the setting',
+      request({ enabled: true }).code === 200 && persisted.panelBasicAuthDisabled === true);
+    check('re-enable uses the saved password without a restart',
+      request(toggle(true)).code === 200 && hasBaDirective(fs.readFileSync(caddyfile, 'utf8')) &&
+      commands.includes('systemctl reload caddy-naive') && !commands.some(cmd => /\brestart\b/.test(cmd)));
+    failReload = true;
+    check('a failed reload restores settings and Caddyfile without a restart',
+      request(toggle(false)).code === 500 && persisted.panelBasicAuthDisabled === false &&
+      hasBaDirective(fs.readFileSync(caddyfile, 'utf8')) && !commands.some(cmd => /\brestart\b/.test(cmd)));
+    active = false;
+    check('a toggle on an inactive service cannot start it by restarting',
+      request(toggle(false)).code === 500 && persisted.panelBasicAuthDisabled === false &&
+      !commands.some(cmd => /\brestart\b/.test(cmd)));
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 console.log(`\nResult: ${pass} passed, ${fail} failed`);

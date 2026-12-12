@@ -119,9 +119,14 @@ sudo bash update.sh --expose panel.example.com
 # TLS and HTTP Basic Auth are handled by caddy-naive.
 ```
 
-Return to SSH-only access with `sudo bash update.sh --ssh-only`. Public mode always keeps
-the panel process bound to loopback; Caddy exposes only the secret path behind TLS and HTTP
-Basic Auth, while the domain root serves a neutral stub.
+Return to SSH-only access with `sudo bash update.sh --ssh-only`. Public mode keeps the
+panel process on loopback. Caddy serves the secret path over HTTPS and a neutral page
+at the domain root.
+
+To turn off the browser password prompt, clear **Require browser HTTP Basic Auth**
+under **External access** and click **Apply**. Reopen the panel URL to verify that
+the VertaFlux sign-in form appears. Select the checkbox again to restore the
+browser prompt. Caddy applies the change with a configuration reload.
 
 ---
 

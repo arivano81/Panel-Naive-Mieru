@@ -73,7 +73,7 @@ CSRF_TOKEN="$(jq -r '.csrfToken // empty' <<<"$LOGIN_RESPONSE")"
 if [[ -n "$PANEL_DOMAIN" && -n "$WEB_BASE_PATH" ]]; then
   ACCESS_JSON="$(jq -nc --arg domain "$PANEL_DOMAIN" --arg path "$WEB_BASE_PATH" \
     --arg user "$BASIC_USER" --arg pass "$BASIC_PASS" \
-    '{enabled:true,panelDomain:$domain,webBasePath:$path,basicAuthUser:$user,basicAuthPass:$pass}')"
+    '{enabled:true,panelDomain:$domain,webBasePath:$path,basicAuthEnabled:true,basicAuthUser:$user,basicAuthPass:$pass}')"
   curl -fsS -b "$COOKIE" -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF_TOKEN" -d "$ACCESS_JSON" \
     http://127.0.0.1:3000/api/panel/external-access >/dev/null
 fi

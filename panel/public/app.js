@@ -1734,6 +1734,8 @@ async function loadSettings() {
     // v1.4.0: external panel access fields
     const exposeBox = el('s-expose-enabled');
     if (exposeBox) exposeBox.checked = cfg.exposePanel === true;
+    const basicAuthBox = el('s-panel-basic-auth');
+    if (basicAuthBox) basicAuthBox.checked = cfg.panelBasicAuthDisabled !== true;
     const pdEl = el('s-panel-domain');
     if (pdEl) pdEl.value = cfg.panelDomain || '';
     const wbpEl = el('s-web-base-path');
@@ -1807,8 +1809,12 @@ function toggleExternalFields() {
   const on = el('s-expose-enabled') && el('s-expose-enabled').checked;
   const box = el('external-fields');
   if (box) box.style.opacity = on ? '1' : '0.5';
-  ['s-panel-domain', 's-web-base-path', 's-ba-user', 's-ba-pass'].forEach(id => {
+  ['s-panel-domain', 's-web-base-path', 's-panel-basic-auth'].forEach(id => {
     const e = el(id); if (e) e.disabled = !on;
+  });
+  const basicAuthOn = el('s-panel-basic-auth')?.checked !== false;
+  ['s-ba-user', 's-ba-pass'].forEach(id => {
+    const e = el(id); if (e) e.disabled = !on || !basicAuthOn;
   });
 }
 
@@ -1824,14 +1830,17 @@ async function saveExternalAccess() {
   const enabled = !!(el('s-expose-enabled') && el('s-expose-enabled').checked);
   const body = { enabled };
   if (enabled) {
+    body.basicAuthEnabled = el('s-panel-basic-auth')?.checked !== false;
     body.panelDomain   = (el('s-panel-domain') ? el('s-panel-domain').value : '').trim();
     body.webBasePath   = (el('s-web-base-path') ? el('s-web-base-path').value : '').trim();
-    body.basicAuthUser = (el('s-ba-user') ? el('s-ba-user').value : '').trim();
     const pass = el('s-ba-pass') ? el('s-ba-pass').value : '';
-    if (pass) body.basicAuthPass = pass;     // omit → keep existing hash
+    if (body.basicAuthEnabled) {
+      body.basicAuthUser = (el('s-ba-user') ? el('s-ba-user').value : '').trim();
+      if (pass) body.basicAuthPass = pass;
+    }
     if (!body.panelDomain) return showMsg('external-access-msg', t('settings.externalNeedDomain') || 'Panel subdomain is required', false);
     // BUG-144: on first enable (no stored hash) a password is mandatory.
-    if (!state.panelBasicAuthSet && !pass)
+    if (body.basicAuthEnabled && !state.panelBasicAuthSet && !pass)
       return showMsg('external-access-msg', t('settings.externalBaPassNew') || 'Basic-auth password is required on first enable', false);
   } else {
     if (!confirm(t('settings.externalDisableConfirm') || 'Disable external access? The panel will be reachable only via SSH tunnel.')) return;

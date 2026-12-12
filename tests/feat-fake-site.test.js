@@ -37,8 +37,8 @@ ok(/const fakeChanged\s*=\s*\(cfg\.fakeSiteUrl \|\| ''\) !== prevFake/.test(serv
 // has drifted from the desired render. subChanged/fakeChanged must remain.
 ok(/if \(subChanged \|\| fakeChanged(?: \|\| driftHeal)?\)/.test(serverSrc),
    'rebuild fires when EITHER subBaseUrl OR fakeSiteUrl changed (v1.11.1: + driftHeal self-heal)');
-ok(/writeCaddyfileAtomic\(buildCaddyfile\(cfg, getAllUsers\(\)\)\);/.test(serverSrc),
-   'rebuild writes a fresh Caddyfile atomically');
+ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile\);/.test(serverSrc),
+   'rebuild applies the fresh Caddyfile through the settings transaction');
 ok(/\[FAKE\] Caddy reloaded for fakeSiteUrl change/.test(serverSrc),
    'logs the fake-site reload for observability');
 

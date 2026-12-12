@@ -26,37 +26,7 @@
   echo 'Baseline could not identify the pinned Caddy from its core version; fixed updater accepts the pinned executable SHA-256 and rejects a different build with the same core'
   echo 'Baseline planned to reinstall pinned Mita because its CLI omits v; fixed updater accepts the matching binary and Debian package'
 
-  # Feed real Caddy bytes from the verified installation into the updater and
-  # simulate a failed activation. The rollback target is the fixture, never the active executable.
-  archive="$work/caddy-fixture.tar.xz"
-  tar -cJf "$archive" -C /usr/local/bin caddy-naive
-  cp "$fake" "$work/caddy-before-replacement"
-  if (
-    export VERTAFLUX_UPDATE_LIBRARY_ONLY=1
-    source "$root/update.sh"
-    CADDY_BIN="$fake"
-    CADDY_NAIVE_SHA256=$(sha256sum "$archive" | awk '{print $1}')
-    fix_caddy_perms() { :; }
-    wget() { cp "$archive" "${@: -2:1}"; }
-    systemctl() {
-      if [[ $1 == restart ]]; then
-        if [[ ! -f "$work/caddy-restart-tried" ]]; then
-          touch "$work/caddy-restart-tried"
-          return 1
-        fi
-        touch "$work/caddy-rollback-restarted"
-      fi
-    }
-    update_caddy_naive
-  ) > "$work/caddy-fixture-rollback" 2>&1; then
-    echo 'Caddy updater accepted a failed candidate activation' >&2
-    exit 1
-  fi
-  grep -Fq 'Pinned Caddy did not start; previous executable restored' "$work/caddy-fixture-rollback" ||
-    { cat "$work/caddy-fixture-rollback" >&2; exit 1; }
-  test -f "$work/caddy-rollback-restarted"
-  cmp "$fake" "$work/caddy-before-replacement"
-  echo 'Caddy rollback restored the previous executable after the candidate failed activation'
+  source "$root/tests/caddy-rollback-canary.sh"
 
   (
     export VERTAFLUX_UPDATE_LIBRARY_ONLY=1

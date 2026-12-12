@@ -61,9 +61,14 @@ const inbound = config.inbounds.find(item => item.streamSettings?.security === '
 inbound.streamSettings.realitySettings.serverNames = ['fixture.test.ru'];
 fs.writeFileSync(process.argv[3], JSON.stringify(config));
 NODE
-"$WORK/xray" run -test -config "$WORK/reality-warning.json" >"$WORK/warnings.log" 2>&1
-grep -Fq 'REALITY: Choosing "fixture.test.ru" as the target' "$WORK/warnings.log"
-grep -Fq 'REALITY: Listening on non-443 ports' "$WORK/warnings.log"
+# The CLI exits immediately after -test and may lose queued log messages.
+"$WORK/xray" run -test -config "$WORK/reality-warning.json"
+if ! timeout --preserve-status --kill-after=2s 2s "$WORK/xray" run -config "$WORK/reality-warning.json" >"$WORK/warnings.log" 2>&1 ||
+    ! grep -Fq 'REALITY: Choosing "fixture.test.ru" as the target' "$WORK/warnings.log" ||
+    ! grep -Fq 'REALITY: Listening on non-443 ports' "$WORK/warnings.log"; then
+  cat "$WORK/warnings.log" >&2
+  exit 1
+fi
 echo 'Pinned Xray accepted a valid configuration with both REALITY warnings'
 
 # End-to-end REALITY canary uses IANA's reserved example domain, never the

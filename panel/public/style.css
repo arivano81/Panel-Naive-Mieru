@@ -711,6 +711,9 @@ select option { background: var(--bg-card); color: var(--text); }
 .btn-eye svg { width: 15px; height: 15px; }
 
 .checkbox-row { display: flex; gap: 16px; align-items: center; }
+#vless-named-options { flex-wrap: wrap; gap: 8px 16px; }
+#vless-named-options .checkbox { min-width: 0; max-width: 100%; }
+#vless-named-options .checkbox span { overflow-wrap: anywhere; }
 .checkbox { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; }
 .checkbox input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
 

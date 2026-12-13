@@ -418,8 +418,8 @@ Use **Settings → VLESS REALITY → Named VLESS profiles** to add connection en
    internal and clients connect over HTTPS on port 443 of the primary domain. Leave the
    XHTTP path blank to generate one automatically.
 2. Save the profile, select it, check **Enable profile**, and save again. New profiles start disabled.
-3. Refresh your existing subscription. Accounts allowed to use the selected transport
-   receive the new endpoint with their existing UUID.
+3. Refresh your existing subscription. Accounts with access to the whole transport
+   or to this specific profile receive the endpoint with their existing UUID.
 4. Select a profile to rename, disable, or delete it. Refresh the subscription after
    editing a port or path. Applying an active profile may restart Xray. If applying the
    change fails, the panel restores the previous settings and service configuration.

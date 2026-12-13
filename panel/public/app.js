@@ -1104,7 +1104,9 @@ function updateVlessProfilePicker() {
   el('vless-profile-picker').classList.toggle('hidden', !el('p-vless').checked);
   const exact = el('p-vless-exact').checked;
   el('vless-named-options').classList.toggle('hidden', !exact);
-  el('vless-profile-hint').textContent = t(exact ? 'users.vlessExactHint' : 'users.vlessProfilesHint');
+  const hint = el('vless-profile-hint');
+  hint.dataset.i18n = exact ? 'users.vlessExactHint' : 'users.vlessProfilesHint';
+  hint.textContent = t(hint.dataset.i18n);
 }
 
 function selectedVlessTransports() {

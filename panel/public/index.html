@@ -843,6 +843,42 @@
               <label class="checkbox"><input type="checkbox" id="s-vless-xhttp-enabled" /> <span>Включить XHTTP</span></label>
               <button class="btn btn-primary mt-2" data-action="save-vless-xhttp" id="btn-save-vless-xhttp">Применить XHTTP</button>
               <div id="vless-xhttp-msg" class="msg-inline hidden"></div>
+              <hr />
+              <h3 data-i18n="settings.namedVlessTitle">Именованные профили VLESS</h3>
+              <p class="card-desc" data-i18n="settings.namedVlessHelp">Новый профиль создаётся выключенным. Для REALITY откройте выбранный TCP-порт в межсетевом экране. XHTTP использует TLS основного домена.</p>
+              <fieldset id="named-vless-fields">
+                <div class="form-group">
+                  <label for="named-vless-id" data-i18n="settings.namedVlessSelect">Профиль</label>
+                  <select id="named-vless-id"></select>
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label for="named-vless-name" data-i18n="settings.namedVlessName">Название</label>
+                    <input id="named-vless-name" type="text" maxlength="64" />
+                  </div>
+                  <div class="form-group">
+                    <label for="named-vless-type" data-i18n="settings.namedVlessType">Транспорт</label>
+                    <select id="named-vless-type"><option value="reality">REALITY</option><option value="xhttp">XHTTP</option></select>
+                  </div>
+                  <div class="form-group">
+                    <label for="named-vless-port" data-i18n="settings.namedVlessPort">TCP-порт</label>
+                    <input id="named-vless-port" type="number" min="1024" max="65535" />
+                  </div>
+                </div>
+                <div class="form-group hidden" id="named-vless-path-field">
+                  <label for="named-vless-path" data-i18n="settings.namedVlessPath">Путь XHTTP</label>
+                  <input id="named-vless-path" type="text" maxlength="97" data-i18n-ph="settings.xhttpPathPlaceholder" />
+                </div>
+                <label class="checkbox hidden" id="named-vless-enabled-field">
+                  <input id="named-vless-enabled" type="checkbox" />
+                  <span data-i18n="settings.namedVlessEnabled">Включить профиль</span>
+                </label>
+                <div class="btn-row mt-2">
+                  <button type="button" class="btn btn-primary" id="named-vless-save" data-action="save-named-vless" data-i18n="settings.namedVlessSave">Сохранить</button>
+                  <button type="button" class="btn btn-secondary hidden" id="named-vless-delete" data-action="delete-named-vless" data-i18n="settings.namedVlessDelete">Удалить</button>
+                </div>
+              </fieldset>
+              <div id="named-vless-msg" class="msg-inline hidden" role="status"></div>
             </div>
           </div>
         </div>

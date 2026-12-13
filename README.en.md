@@ -411,6 +411,19 @@ In **Settings → VLESS REALITY**, the two profiles share one Xray service. You 
 
 In **Users → Edit**, choose REALITY, XHTTP, or both for a VLESS account. The server and the account must both allow the profile. Existing accounts keep access to all enabled profiles by default. After changing the selection, refresh the subscription at its existing URL. Applying a changed access list can restart Xray.
 
+Use **Settings → VLESS REALITY → Named VLESS profiles** to add connection endpoints.
+
+1. Select **New profile**, then enter a name, transport, and free TCP port. For REALITY,
+   allow incoming connections on that TCP port in your firewall. For XHTTP, the port is
+   internal and clients connect over HTTPS on port 443 of the primary domain. Leave the
+   XHTTP path blank to generate one automatically.
+2. Save the profile, select it, check **Enable profile**, and save again. New profiles start disabled.
+3. Refresh your existing subscription. Accounts allowed to use the selected transport
+   receive the new endpoint with their existing UUID.
+4. Select a profile to rename, disable, or delete it. Refresh the subscription after
+   editing a port or path. Applying an active profile may restart Xray. If applying the
+   change fails, the panel restores the previous settings and service configuration.
+
 ### 🔗 Sub-link — one smart subscription
 Open **Client Config** on the user card. Choose **Subscription QR code**, then **Add Profile → Scan QR Code** in Karing.
 The browser encodes the existing URL locally. Choose **Copy subscription link** for manual entry, for example

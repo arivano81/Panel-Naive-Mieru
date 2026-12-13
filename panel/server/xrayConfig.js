@@ -13,6 +13,7 @@ const SHORT_ID_RE = /^(?:[0-9a-f]{2}){1,8}$/i;
 const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const XRAY_LOG_LEVELS = new Set(['debug', 'info', 'warning', 'error', 'none']);
 const XHTTP_PATH_RE = /^\/[a-zA-Z0-9_-]{16,96}$/;
+const PROFILE_ID_RE = /^vf-[0-9a-f]{12}$/;
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -64,12 +65,49 @@ function normalizeXhttpSettings(input) {
   return { port, host, path: requestPath, mode: 'auto' };
 }
 
+function readNamedVlessProfiles(config) {
+  const profiles = config.vlessNamedProfiles ?? [];
+  assert(Array.isArray(profiles) && profiles.length <= 16, 'At most 16 named VLESS profiles are allowed');
+  const ports = new Set([10085, 443, ...[
+    config.vlessPort || 8443, config.vlessXhttpPort || 10443,
+    config.naivePort || 443, config.panelPort || 3000,
+  ].map(Number)]);
+  const paths = new Set([config.vlessXhttp?.path]);
+  const ids = new Set();
+  const names = new Set();
+  return profiles.map(profile => {
+    const { id, type, enabled } = profile;
+    const name = typeof profile.name === 'string' ? profile.name.trim().normalize('NFC') : '';
+    const port = profile.port;
+    assert(typeof id === 'string' && PROFILE_ID_RE.test(id) && !ids.has(id), 'Invalid or duplicate VLESS profile ID');
+    assert(type === 'reality' || type === 'xhttp', 'VLESS profile type must be REALITY or XHTTP');
+    assert(name.length > 0 && name.length <= 64 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(name) &&
+      !names.has(name.toLowerCase()), 'Enter a unique VLESS profile name of 1..64 characters');
+    assert(typeof enabled === 'boolean', 'VLESS profile status must be a boolean');
+    assert(Number.isInteger(port) && port >= 1024 && port <= 65535, 'VLESS profile port must be 1024..65535');
+    const first = Number(config.mieruPortStart || 2012);
+    const last = Number(config.mieruPortEnd || 2022);
+    assert(!ports.has(port) && !(port >= first && port <= last), 'VLESS profile port conflicts with a panel-managed TCP port');
+    const normalized = { id, type, enabled, name, port };
+    if (type === 'xhttp') {
+      const { host, path, mode } = normalizeXhttpSettings({ port, host: config.domain, path: profile.path });
+      assert(!paths.has(path), 'XHTTP path is already used by another profile');
+      paths.add(path);
+      Object.assign(normalized, { host, path, mode });
+    }
+    ids.add(id);
+    names.add(name.toLowerCase());
+    ports.add(port);
+    return normalized;
+  });
+}
+
 function buildXhttpInbound(settings, users) {
   const xhttp = normalizeXhttpSettings(settings);
   const clients = normalizeVlessUsers(users.filter(user => allowsVlessProfile(user, 'xhttp')))
     .map(({ id, email }) => ({ id, email }));
   return {
-    tag: 'vless-xhttp-in', listen: '127.0.0.1', port: xhttp.port, protocol: 'vless',
+    tag: settings.id ? `${settings.id}-in` : 'vless-xhttp-in', listen: '127.0.0.1', port: xhttp.port, protocol: 'vless',
     settings: { clients, decryption: 'none' },
     streamSettings: {
       network: 'xhttp', security: 'none',
@@ -79,7 +117,7 @@ function buildXhttpInbound(settings, users) {
   };
 }
 
-function buildXrayRealityConfig(settings, users, xhttpSettings) {
+function buildXrayRealityConfig(settings, users, xhttpSettings, namedProfiles = []) {
   const reality = normalizeRealitySettings(settings);
   const tuning = normalizeXrayTuning(settings.tuning);
   const clients = normalizeVlessUsers(users).filter((_client, index) => allowsVlessProfile(users[index], 'reality'));
@@ -125,6 +163,14 @@ function buildXrayRealityConfig(settings, users, xhttpSettings) {
   }
   if (xhttpSettings && xhttpSettings.enabled === true)
     config.inbounds.push(buildXhttpInbound(xhttpSettings, users));
+  const [realityInbound] = config.inbounds;
+  for (const profile of namedProfiles) {
+    if (!profile.enabled) continue;
+    config.inbounds.push(profile.type === 'xhttp' ? buildXhttpInbound(profile, users) : {
+      ...realityInbound, tag: `${profile.id}-in`, port: profile.port,
+      settings: { ...realityInbound.settings, clients },
+    });
+  }
   return config;
 }
 
@@ -156,7 +202,16 @@ function buildVlessXhttpLink(settings, user, label = '') {
 
 function buildCaddyXhttpRoute(settings) {
   const xhttp = normalizeXhttpSettings(settings);
-  return `  @vless_xhttp path ${xhttp.path}/*\n  handle @vless_xhttp {\n    reverse_proxy h2c://127.0.0.1:${xhttp.port} {\n      flush_interval -1\n    }\n  }\n`;
+  assert(!settings.id || PROFILE_ID_RE.test(settings.id), 'Invalid XHTTP profile ID');
+  const matcher = settings.id ? `@vless_${settings.id.replace('-', '_')}` : '@vless_xhttp';
+  return `  ${matcher} path ${xhttp.path}/*\n  handle ${matcher} {\n    reverse_proxy h2c://127.0.0.1:${xhttp.port} {\n      flush_interval -1\n    }\n  }\n`;
+}
+
+function buildManagedXhttpRoutes(config) {
+  if (!config.stack?.vless) return '';
+  const routes = readNamedVlessProfiles(config).filter(profile => profile.enabled && profile.type === 'xhttp');
+  if (config.stack.vlessXhttp) routes.unshift({ ...config.vlessXhttp, port: config.vlessXhttpPort });
+  return routes.map(buildCaddyXhttpRoute).join('');
 }
 
 function validateXrayConfigFile(binary, file) {
@@ -182,5 +237,5 @@ function validateXrayConfigFile(binary, file) {
 module.exports = {
   normalizeRealitySettings, normalizeXhttpSettings, normalizeVlessUsers, normalizeXrayLogLevel,
   buildXhttpInbound, buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
-  buildCaddyXhttpRoute, validateXrayConfigFile,
+  buildCaddyXhttpRoute, buildManagedXhttpRoutes, readNamedVlessProfiles, validateXrayConfigFile,
 };

@@ -34,7 +34,7 @@ ok(source.includes('xray: !!(xrayResult && xrayResult.rolledBack)'),
   'rollback state is exposed to apply-status');
 ok(source.includes('applyXhttpStackTransaction()') && /changed\.length === 2 \? applyMultiFileTransaction\(\{ items \}\)/.test(source),
   'XHTTP applies simultaneous changes to Xray and Caddy as one rollback unit');
-ok(source.includes('const coupledXhttp = !!') && source.includes('if (!coupledXhttp)'),
+ok(source.includes('const coupledXhttp = hasActiveXhttp()') && source.includes('if (!coupledXhttp)'),
   'disabled XHTTP preserves the established independent apply path');
 ok(source.includes("app.get('/api/settings/vless'") &&
    source.includes("app.post('/api/settings/vless/rebuild'"),

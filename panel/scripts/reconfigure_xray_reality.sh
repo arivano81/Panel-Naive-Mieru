@@ -40,9 +40,12 @@ openssl x509 -in "$TLS_CERT" -noout -checkend 86400 >/dev/null \
   || die "the TLS certificate for $SERVER_NAME expires within 24 hours"
 
 jq --arg name "$SERVER_NAME" --arg target "$TARGET" '
-  (.inbounds[] | select(.tag == "vless-reality-in") |
+  def managed_reality:
+    select(.tag == "vless-reality-in" or
+      ((.tag // "" | test("^vf-[0-9a-f]{12}-in$")) and .streamSettings.security == "reality"));
+  (.inbounds[] | managed_reality |
     .streamSettings.realitySettings.dest) = $target |
-  (.inbounds[] | select(.tag == "vless-reality-in") |
+  (.inbounds[] | managed_reality |
     .streamSettings.realitySettings.serverNames) = [$name]
 ' "$XRAY_CONFIG" > "$WORK/config.json"
 jq --arg name "$SERVER_NAME" --arg target "$TARGET" '

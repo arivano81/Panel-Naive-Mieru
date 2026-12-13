@@ -751,9 +751,10 @@ let content;
 if (fs.existsSync(TEMPLATE_JS)) {
   const tpl = require(TEMPLATE_JS);
   const xrayModule = require('node:path').join(templateDir, 'xrayConfig.js');
-  const xhttpRoute = cfg.stack?.vlessXhttp && fs.existsSync(xrayModule)
-    ? require(xrayModule).buildCaddyXhttpRoute?.({ port: cfg.vlessXhttpPort,
-        host: cfg.vlessXhttp?.host, path: cfg.vlessXhttp?.path }) : '';
+  const xray = fs.existsSync(xrayModule) ? require(xrayModule) : {};
+  const xhttpRoute = xray.buildManagedXhttpRoutes?.(cfg) ?? (cfg.stack?.vlessXhttp
+    ? xray.buildCaddyXhttpRoute?.({ port: cfg.vlessXhttpPort,
+        host: cfg.vlessXhttp?.host, path: cfg.vlessXhttp?.path }) : '');
   content = tpl.render({
     adminEmail:  cfg.adminEmail  || '',
     domain:      cfg.domain      || 'localhost',

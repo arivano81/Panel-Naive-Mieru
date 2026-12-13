@@ -648,6 +648,79 @@ NODE
   cmp /etc/xray/config.json "$work/pre-xhttp-xray.json"
   echo 'VLESS profile management rolled back a failed XHTTP activation and preserved UUIDs, subscriptions and the REALITY keys'
 
+  systemctl reset-failed xray
+  unit_identity xray caddy-naive > "$work/pre-named-units"
+  expect_profile_status 400 profiles '{"action":"create","name":"Reserved","type":"reality","port":10085}'
+  expect_profile_status 400 profiles '{"action":"create","name":"Reserved","type":"xhttp","port":11443,"path":"/xhttp_managed_profile"}'
+  named_write() { api_write --data "$1" "$profile_api/profiles"; }
+  reality_id=$(named_write '{"action":"create","name":"REALITY branch","type":"reality","port":18443}' |
+    jq -er 'select((.xrayRestarted == false) and (.caddyReloaded == false)) |
+      .namedProfiles[] | select(.type == "reality" and (.enabled == false)) | .id')
+  xhttp_id=$(named_write '{"action":"create","name":"XHTTP branch","type":"xhttp","port":11443,"path":"/xhttp_named_first"}' |
+    jq -er '.namedProfiles[] | select(.type == "xhttp" and (.enabled == false)) | .id')
+  unit_identity xray caddy-naive | cmp - "$work/pre-named-units"
+  [[ $(karing_profiles) == '["reality"]' ]]
+  expect_profile_status 400 profiles '{"action":"create","name":"reality branch","type":"xhttp","port":12443}'
+  expect_profile_status 400 profiles '{"action":"create","name":"Conflicting port","type":"reality","port":11443}'
+
+  named_update() {
+    local id=$1 name=$2 port=$3 path=$4 enabled=$5
+    jq -nc --arg id "$id" --arg name "$name" --argjson port "$port" --arg path "$path" --argjson enabled "$enabled" \
+      '{action:"update",$id,$name,$port,$path,$enabled}'
+  }
+  named_write "$(named_update "$reality_id" 'REALITY branch' 18443 '' true)" |
+    jq -e '.xrayRestarted and (.caddyReloaded == false)' >/dev/null
+  named_write "$(named_update "$xhttp_id" 'XHTTP branch' 11443 '/xhttp_named_first' true)" |
+    jq -e '.xrayRestarted and .caddyReloaded' >/dev/null
+  [[ $(uuid_profiles "$user_uuid") == "[\"vless-reality-in\",\"$reality_id-in\",\"$xhttp_id-in\"]" ]]
+  grep -F 'reverse_proxy h2c://127.0.0.1:11443' /etc/caddy-naive/Caddyfile >/dev/null
+  curl -fsS "$fixture_sub?client=karing" | jq -e --arg uuid "$user_uuid" '
+    any(.outbounds[]; .uuid == $uuid and .server_port == 18443 and .tls.reality.enabled) and
+    any(.outbounds[]; .uuid == $uuid and .transport.path == "/xhttp_named_first")
+  ' >/dev/null
+  curl -fsS "$fixture_sub?client=shadowrocket" | base64 -d > "$work/named-vless-uris"
+  grep -F "$user_uuid" "$work/named-vless-uris" | grep -q ':18443?'
+  grep -F "$user_uuid" "$work/named-vless-uris" | grep -q 'xhttp_named_first'
+  unit_identity xray caddy-naive > "$work/named-units"
+  named_write "$(named_update "$reality_id" 'Renamed REALITY' 18443 '' true)" |
+    jq -e '(.xrayRestarted == false) and (.caddyReloaded == false)' >/dev/null
+  unit_identity xray caddy-naive | cmp - "$work/named-units"
+
+  cp /etc/xray/config.json "$work/pre-named-rollback-xray"
+  cp /etc/caddy-naive/Caddyfile "$work/pre-named-rollback-caddy"
+  jq -S . "$config" > "$work/pre-named-rollback-settings"
+  curl -fsS "$fixture_sub?client=karing" | jq -S '.outbounds' > "$work/pre-named-rollback-outbounds"
+  expect_profile_status 409 profiles "$(named_update "$xhttp_id" 'XHTTP branch' 11443 '/xhttp_rejected_profile' true)"
+  jq -e '.rolledBack and .settingsRestored' "$work/profile-error.json" >/dev/null
+  cmp "$work/pre-named-rollback-xray" /etc/xray/config.json
+  cmp "$work/pre-named-rollback-caddy" /etc/caddy-naive/Caddyfile
+  jq -S . "$config" | cmp - "$work/pre-named-rollback-settings"
+  curl -fsS "$fixture_sub?client=karing" | jq -S '.outbounds' | cmp - "$work/pre-named-rollback-outbounds"
+  systemctl is-active --quiet xray
+  systemctl is-active --quiet caddy-naive
+
+  systemctl reset-failed xray
+  named_write "$(named_update "$xhttp_id" 'XHTTP branch' 11443 '/xhttp_named_second' true)" |
+    jq -e '.xrayRestarted and .caddyReloaded' >/dev/null
+  profile_write '{"vlessProfiles":["xhttp"]}' | jq -e '.vlessProfiles == ["xhttp"]' >/dev/null
+  wait_profile_apply
+  [[ $(uuid_profiles "$user_uuid") == "[\"$xhttp_id-in\"]" ]]
+  [[ $(karing_profiles) == '["xhttp"]' ]]
+  jq -e --arg path '/xhttp_named_second' '.inbounds | any(.streamSettings.xhttpSettings.path == $path)' /etc/xray/config.json >/dev/null
+  profile_write '{"vlessProfiles":null}' | jq -e '.vlessProfiles == null' >/dev/null
+  wait_profile_apply
+  named_write "{\"action\":\"delete\",\"id\":\"$xhttp_id\"}" |
+    jq -e '.xrayRestarted and .caddyReloaded' >/dev/null
+  systemctl reset-failed xray
+  named_write "{\"action\":\"delete\",\"id\":\"$reality_id\"}" |
+    jq -e '.xrayRestarted and (.caddyReloaded == false) and .namedProfiles == []' >/dev/null
+  [[ $(karing_profiles) == '["reality"]' ]]
+  cmp /etc/xray/config.json "$work/pre-xhttp-xray.json"
+  cmp /etc/caddy-naive/Caddyfile "$work/pre-xhttp-Caddyfile"
+  identities "$db" | cmp - "$work/before-tuning-identities"
+  curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link | cmp - "$work/profile-sub-before"
+  unit_identity mita | cmp - "$work/profile-mita-unit"
+  echo 'Named VLESS profiles passed CRUD, transport permissions, live rollback and UUID/subscription checks'
 
 )
 

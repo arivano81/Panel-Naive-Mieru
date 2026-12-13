@@ -343,6 +343,8 @@ function handleDelegatedClick(e) {
     case 'apply-xray-tuning':    applyXrayTuning(); break;
     case 'toggle-vless-reality': toggleVlessReality(); break;
     case 'save-vless-xhttp':     saveVlessXhttp(); break;
+    case 'save-named-vless':     changeNamedVlessProfile(false); break;
+    case 'delete-named-vless':   changeNamedVlessProfile(true); break;
     case 'openflux-install':     installOpenFlux(); break;
     case 'openflux-update':      updateOpenFlux(); break;
     case 'openflux-uninstall':   uninstallOpenFlux(); break;
@@ -2475,6 +2477,8 @@ function renderVlessCard(v) {
     if (el('s-vless-xhttp-host')) el('s-vless-xhttp-host').value = xhttp.host || state.config?.domain || '';
     if (el('s-vless-xhttp-port')) el('s-vless-xhttp-port').value = xhttp.port || 10443;
     if (el('s-vless-xhttp-path')) el('s-vless-xhttp-path').value = xhttp.path || '';
+    el('named-vless-fields').disabled = v.enabled === false;
+    renderNamedVlessProfiles(v.namedProfiles || []);
     const logLevel = el('s-xray-log-level');
     logLevel.value = v.logLevel || 'warning';
     logLevel.dataset.saved = logLevel.value;
@@ -2652,6 +2656,65 @@ async function saveVlessXhttp() {
     toast(result.enabled ? 'VLESS XHTTP включён' : 'VLESS XHTTP выключен', 'success');
   } catch (error) { showMsg('vless-xhttp-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
+}
+
+function renderNamedVlessProfiles(profiles, selectedId = el('named-vless-id').value) {
+  state.namedVlessProfiles = profiles;
+  const select = el('named-vless-id');
+  select.replaceChildren(new Option(t('settings.namedVlessNew'), ''));
+  for (const profile of profiles) {
+    const status = t(profile.enabled ? 'monitoring.state.active' : 'monitoring.state.inactive');
+    select.add(new Option(`${profile.name} · ${profile.type.toUpperCase()} · ${status}`, profile.id));
+  }
+  select.value = profiles.some(profile => profile.id === selectedId) ? selectedId : '';
+  select.onchange = showNamedVlessProfile;
+  el('named-vless-type').onchange = showNamedVlessPath;
+  showNamedVlessProfile();
+}
+
+function showNamedVlessPath() {
+  el('named-vless-path-field').classList.toggle('hidden', el('named-vless-type').value !== 'xhttp');
+}
+
+function showNamedVlessProfile() {
+  const profile = state.namedVlessProfiles.find(item => item.id === el('named-vless-id').value);
+  el('named-vless-name').value = profile?.name || '';
+  el('named-vless-type').value = profile?.type || 'reality';
+  el('named-vless-type').disabled = !!profile;
+  el('named-vless-port').value = profile?.port || '';
+  el('named-vless-path').value = profile?.path || '';
+  el('named-vless-enabled').checked = profile?.enabled === true;
+  el('named-vless-enabled-field').classList.toggle('hidden', !profile);
+  el('named-vless-delete').classList.toggle('hidden', !profile);
+  showNamedVlessPath();
+}
+
+async function changeNamedVlessProfile(remove) {
+  const id = el('named-vless-id').value;
+  const name = el('named-vless-name').value.trim();
+  const type = el('named-vless-type').value;
+  const port = el('named-vless-port').valueAsNumber;
+  const path = el('named-vless-path').value.trim();
+  const enabled = el('named-vless-enabled').checked;
+  const profile = state.namedVlessProfiles.find(item => item.id === id);
+  if (remove && (!profile || !confirm(t('settings.namedVlessDeleteConfirm', { name: profile.name })))) return;
+  if (!remove && (!name || !Number.isInteger(port) || port < 1024 || port > 65535))
+    return showMsg('named-vless-msg', t('settings.namedVlessInvalid'), false);
+  if (!remove && profile && (profile.enabled !== enabled ||
+      (enabled && (profile.port !== port || (type === 'xhttp' && path && profile.path !== path)))) &&
+      !confirm(t('settings.namedVlessApplyConfirm'))) return;
+  const fields = el('named-vless-fields');
+  fields.disabled = true;
+  try {
+    const result = await api('POST', '/api/settings/vless/profiles', remove
+      ? { action: 'delete', id }
+      : { action: id ? 'update' : 'create', id, type, name, port, path, enabled });
+    const created = result.namedProfiles.find(item => item.name === name.normalize('NFC'));
+    renderNamedVlessProfiles(result.namedProfiles, remove ? '' : id || created?.id);
+    showMsg('named-vless-msg', t(remove ? 'settings.namedVlessDeleted' : 'settings.namedVlessSaved'), true);
+  } catch (error) {
+    showMsg('named-vless-msg', error.message, false);
+  } finally { fields.disabled = false; }
 }
 
 // ── OpenFlux ─────────────────────────────────────────────────────────────────

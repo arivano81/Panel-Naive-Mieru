@@ -3,7 +3,7 @@
 
 const {
   normalizeRealitySettings, normalizeXhttpSettings, buildXrayRealityConfig,
-  buildVlessRealityLink, buildVlessXhttpLink, buildCaddyXhttpRoute,
+  buildVlessRealityLink, buildVlessXhttpLink, buildCaddyXhttpRoute, buildManagedXhttpRoutes, readNamedVlessProfiles,
 } = require('../panel/server/xrayConfig');
 const caddyTemplate = require('../panel/server/caddyTemplate');
 let pass = 0, fail = 0;
@@ -91,6 +91,28 @@ const caddyWithXhttp = caddyTemplate.render({ ...caddyCfg, xhttpRoute: caddyRout
   [{ username: 'alice', password: 'safe-pass' }]);
 ok(caddyWithXhttp.indexOf('@vless_xhttp') < caddyWithXhttp.indexOf('file_server {'),
   'XHTTP route is rendered before the catch-all masquerade handler');
+
+const named = [
+  { id: 'vf-000000000001', type: 'reality', name: 'Branch A', port: 18443, enabled: true },
+  { id: 'vf-000000000002', type: 'xhttp', name: 'Branch B', port: 11443, path: '/xhttp_named_first', enabled: true },
+  { id: 'vf-000000000003', type: 'xhttp', name: 'Branch C', port: 12443, path: '/xhttp_named_second', enabled: true },
+];
+const namedConfig = { ...caddyCfg, stack: { vless: true }, vlessNamedProfiles: named };
+const normalized = readNamedVlessProfiles(namedConfig);
+const namedRoutes = buildManagedXhttpRoutes(namedConfig);
+ok(namedRoutes.includes('@vless_vf_000000000002 path /xhttp_named_first/*') &&
+   namedRoutes.includes('@vless_vf_000000000003 path /xhttp_named_second/*'),
+  'named XHTTP profiles have independent Caddy matchers even without the built-in XHTTP profile');
+const namedXray = buildXrayRealityConfig({ ...settings, realityEnabled: false },
+  [{ ...user, vlessProfiles: ['reality'] }], undefined, normalized);
+ok(namedXray.inbounds[0].settings.clients.length === 0 &&
+   namedXray.inbounds[1].settings.clients[0].id === user.id &&
+   namedXray.inbounds.slice(2).every(inbound => inbound.settings.clients.length === 0),
+  'named profiles inherit user transport access independently of built-in activation');
+rejects(() => readNamedVlessProfiles({ ...namedConfig, vlessXhttp: { path: named[1].path } }),
+  /path is already used/, 'named paths cannot shadow the built-in path');
+rejects(() => readNamedVlessProfiles({ ...namedConfig, mieruPortStart: 18000, mieruPortEnd: 19000 }),
+  /port conflicts/, 'named REALITY cannot occupy a Mieru port');
 
 rejects(() => normalizeRealitySettings({ ...settings, target: 'other.example:443' }), /must equal/,
   'mismatched target/SNI rejected');

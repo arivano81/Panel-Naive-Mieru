@@ -62,7 +62,8 @@ const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mie
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
-  buildCaddyXhttpRoute, normalizeXhttpSettings, validateXrayConfigFile, normalizeXrayLogLevel } = require('./xrayConfig');
+  buildManagedXhttpRoutes, readNamedVlessProfiles, normalizeXhttpSettings,
+  validateXrayConfigFile, normalizeXrayLogLevel } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
@@ -593,11 +594,7 @@ function buildCaddyfile(config, users) {
       panelPort:          config.panelPort          || 3000,
       // v1.8.7: subscription sub-domain (public /sub/* → panel; TLS auto).
       subBaseUrl:         config.subBaseUrl          || '',
-      xhttpRoute: config.stack && config.stack.vlessXhttp
-        ? buildCaddyXhttpRoute({ port: config.vlessXhttpPort,
-            host: config.vlessXhttp && config.vlessXhttp.host,
-            path: config.vlessXhttp && config.vlessXhttp.path })
-        : '',
+      xhttpRoute: buildManagedXhttpRoutes(config),
       caddyTuning: config.caddyTuning || {},
     }, naiveUsers);
   }
@@ -1892,7 +1889,13 @@ function buildManagedXrayConfig() {
     host: cfg.vlessXhttp && cfg.vlessXhttp.host,
     path: cfg.vlessXhttp && cfg.vlessXhttp.path,
   } : undefined;
-  return JSON.stringify(buildXrayRealityConfig(getVlessRealitySettings(), getVlessUsers(), xhttp), null, 2) + '\n';
+  return JSON.stringify(buildXrayRealityConfig(getVlessRealitySettings(), getVlessUsers(), xhttp,
+    cfg.vlessNamedProfiles ? readNamedVlessProfiles(cfg) : []), null, 2) + '\n';
+}
+
+function hasActiveXhttp() {
+  return cfg.stack?.vless && (cfg.stack.vlessXhttp ||
+    cfg.vlessNamedProfiles?.some(profile => profile.enabled && profile.type === 'xhttp'));
 }
 
 function validateXrayConfig(file) {
@@ -1963,7 +1966,7 @@ function applyXrayConfig() {
 
 function applyXhttpStackTransaction({ allowDisabled = false } = {}) {
   if (!xrayInstalled() || !(cfg.stack && cfg.stack.vless) ||
-      (!allowDisabled && !cfg.stack.vlessXhttp))
+      (!allowDisabled && !hasActiveXhttp()))
     return { ok: true, changed: false, skipped: 'not-installed-or-disabled' };
   const items = [
     {
@@ -2082,7 +2085,7 @@ function applyAllConfigs() {
   let caddyOk = false, mitaOk = false, hy2Ok = true, xrayOk = true;
   let caddyError = '', mitaError = '', hy2Error = '', xrayError = '';
   let caddyResult = null, hy2Result = null, xrayResult = null;
-  const coupledXhttp = !!(cfg.stack && cfg.stack.vless && cfg.stack.vlessXhttp);
+  const coupledXhttp = hasActiveXhttp();
   if (coupledXhttp) {
     try {
       const r = applyXhttpStackTransaction();
@@ -2150,7 +2153,7 @@ function applyAllConfigs() {
 if (applySnapshot) {
   if (applySnapshot.operation) {
     const operations = { restorePanelBackup, changePanelConfig, changeNaivePort, changeMieruPorts,
-      changeXhttp, changeRealityProfile, rebuildXray, changeXrayLogLevel, tuneXray, tuneNaive, changeRealityTarget, installXray,
+      changeXhttp, changeRealityProfile, changeNamedVlessProfile, rebuildXray, changeXrayLogLevel, tuneXray, tuneNaive, changeRealityTarget, installXray,
       tuneHysteria, installHysteria, enrollHysteriaUsers, changeHysteriaPort, enableHy2LiveAuth, tuneMieru,
       changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService };
     if (!Object.hasOwn(operations, applySnapshot.operation)) throw new Error('Unsupported configuration operation');
@@ -3646,7 +3649,10 @@ function changeNaivePort(req, res) {
   if (!p || p < 1 || p > 65535)
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
   const previous = cfg;
-  cfg = { ...cfg, naivePort: p };
+  const next = { ...cfg, naivePort: p };
+  try { readNamedVlessProfiles(next); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  cfg = next;
   const result = saveAndApplyCaddySettings(previous);
   if (!result.ok) return res.status(409).json(result);
   const changed = Number(previous.naivePort) !== p;
@@ -3667,7 +3673,10 @@ function changeMieruPorts(req, res) {
   const previous = cfg;
   const oldS = cfg.mieruPortStart, oldE = cfg.mieruPortEnd;
   if (s === Number(oldS) && e === Number(oldE)) return res.json({ ok: true, changed: false });
-  cfg = { ...cfg, mieruPortStart: s, mieruPortEnd: e };
+  const next = { ...cfg, mieruPortStart: s, mieruPortEnd: e };
+  try { readNamedVlessProfiles(next); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  cfg = next;
   if (!saveConfig()) {
     cfg = previous;
     return res.status(500).json({ error: 'Could not persist Mieru ports' });
@@ -3707,6 +3716,7 @@ app.get('/api/settings/vless', requireAuth, async (_req, res, next) => {
       tuning: normalizeXrayTuning(cfg.xrayTuning),
       logLevel: normalizeXrayLogLevel(cfg.xrayLogLevel),
       realityEnabled: !!cfg.stack?.vless && cfg.stack.vlessReality !== false,
+      namedProfiles: readNamedVlessProfiles(cfg),
       xhttp: {
         enabled: !!(cfg.stack && cfg.stack.vlessXhttp),
         port: Number(cfg.vlessXhttpPort) || 10443,
@@ -3739,6 +3749,42 @@ function applyVlessProfileChange(next, apply, res, profile) {
     xrayRestarted: result.changed === true && result.touched?.xray !== false,
     caddyReloaded: result.changed === true && result.touched?.caddy === true,
   });
+}
+
+app.post('/api/settings/vless/profiles', requireAuth, offloadConfigOperation(changeNamedVlessProfile));
+function changeNamedVlessProfile(req, res) {
+  if (!xrayInstalled() || !cfg.stack?.vless)
+    return res.status(409).json({ error: 'VLESS is not installed or enabled' });
+  const { action, id, type, name, port, path: requestPath, enabled } = req.body || {};
+  if (!['create', 'update', 'delete'].includes(action))
+    return res.status(400).json({ error: 'Unknown VLESS profile action' });
+  const profiles = readNamedVlessProfiles(cfg);
+  const existing = profiles.find(profile => profile.id === id);
+  if (action !== 'create' && !existing) return res.status(404).json({ error: 'VLESS profile not found' });
+  const profile = action === 'delete' ? null : {
+    id: action === 'create' ? 'vf-' + crypto.randomBytes(6).toString('hex') : existing.id,
+    type: existing ? existing.type : type,
+    name, port, enabled: action === 'create' ? false : enabled,
+    path: requestPath || existing?.path || ('/xhttp_' + crypto.randomBytes(18).toString('hex')),
+  };
+  const entries = profiles.filter(item => item !== existing || action === 'create');
+  if (action === 'create') entries.push(profile);
+  if (action === 'update') entries.splice(profiles.indexOf(existing), 0, profile);
+  const next = { ...cfg, vlessNamedProfiles: entries };
+  let normalized;
+  try { normalized = readNamedVlessProfiles(next); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  // Host and mode are derived from panel settings whenever the profile is read.
+  next.vlessNamedProfiles = normalized.map(({ host, mode, ...stored }) => stored);
+  const updated = normalized.find(item => item.id === profile?.id);
+  const previousActive = existing?.enabled === true;
+  const nextActive = updated?.enabled === true;
+  const configChanged = previousActive !== nextActive ||
+    (previousActive && (existing.port !== updated.port || existing.path !== updated.path));
+  const apply = !configChanged ? () => ({ ok: true, changed: false })
+    : (updated || existing).type === 'xhttp' ? () => applyXhttpStackTransaction({ allowDisabled: true })
+      : applyXrayConfig;
+  return applyVlessProfileChange(next, apply, res, { namedProfiles: normalized });
 }
 
 app.post('/api/settings/vless/reality', requireAuth, offloadConfigOperation(changeRealityProfile));
@@ -3778,6 +3824,8 @@ function changeXhttp(req, res) {
     if (conflict) return res.status(400).json({ error: 'XHTTP loopback port conflicts with a panel-managed TCP port' });
   }
   const next = { ...cfg, stack: { ...cfg.stack, vlessXhttp: enabled }, vlessXhttpPort: port, vlessXhttp: settings };
+  try { readNamedVlessProfiles(next); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
   return applyVlessProfileChange(next, () => applyXhttpStackTransaction({ allowDisabled: true }),
     res, { enabled, port, host: settings.host || '', path: settings.path || '' });
 }
@@ -4904,6 +4952,19 @@ function buildShadowrocketHttpsLink({ username, password, domain, port, name }) 
 // support Mieru via the `mierus://` URI — so we do NOT filter Mieru for it.
 // Karing consumes Mieru only via sing-box JSON (handled separately), so the
 // Karing path uses buildSingboxConfig(), NOT this URI list.
+function namedVlessLinks(user) {
+  const client = { id: user.vless_uuid, email: user.username };
+  return readNamedVlessProfiles(cfg)
+    .filter(profile => profile.enabled && allowsVlessProfile(user, profile.type))
+    .map(profile => {
+      const label = `VLESS ${profile.name} (${profile.id})`;
+      const link = profile.type === 'reality'
+        ? buildVlessRealityLink({ ...getVlessRealitySettings(), port: profile.port }, client, applyServerFlag(label))
+        : buildVlessXhttpLink(profile, client, applyServerFlag(label));
+      return { label, link };
+    });
+}
+
 function buildUserUris(user, opts = {}) {
   const protos   = parseUserRow(user).protocols || [];
   const password = opts.password || user.password || 'YOUR_PASSWORD';
@@ -4955,6 +5016,7 @@ function buildUserUris(user, opts = {}) {
           id: user.vless_uuid, email: user.username,
         }, `${applyServerFlag(user.username)} XHTTP`));
       }
+      if (cfg.vlessNamedProfiles?.length) uris.push(...namedVlessLinks(user).map(item => item.link));
     } catch (error) {
       console.error('[XRAY] could not build VLESS link for', user.username, error.message);
     }
@@ -5306,6 +5368,13 @@ function buildProxyOutbounds(user, opts = {}) {
         }, xhttpTag);
         const xhttpOutbound = bonusUrlToSingboxOutbound(xhttpLink, xhttpTag);
         if (xhttpOutbound) { proxyOutbounds.push(xhttpOutbound); selectTags.push(xhttpTag); }
+      }
+      if (cfg.vlessNamedProfiles?.length) {
+        for (const { label, link } of namedVlessLinks(user)) {
+          const tag = tagFor(label);
+          const outbound = bonusUrlToSingboxOutbound(link, tag);
+          if (outbound) { proxyOutbounds.push(outbound); selectTags.push(tag); }
+        }
       }
     } catch (error) {
       console.error('[XRAY] could not build sing-box VLESS outbound for', user.username, error.message);

@@ -31,7 +31,8 @@ ok(script.includes('-verify_hostname "$SERVER_NAME"') && script.includes('-check
   'migration verifies the local certificate identity and remaining validity');
 ok(script.includes('"${1:-}" == "--check"') && script.indexOf('MODE" == check') < script.indexOf('mkdir -p "$BACKUP"'),
   'read-only preflight exits before creating backups or changing live files');
-ok(script.includes("select(.tag == \"vless-reality-in\")") &&
+ok(script.includes('select(.tag == "vless-reality-in" or') &&
+   script.includes('.streamSettings.security == "reality"') &&
    !script.includes('x25519') && !script.includes('vless_uuid'),
   'migration changes only target metadata and never rotates keys or client UUIDs');
 ok(script.includes('cp -a "$XRAY_CONFIG"') && script.includes('rollback()') &&

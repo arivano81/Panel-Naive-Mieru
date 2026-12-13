@@ -52,7 +52,7 @@ try {
   for (const user of users) insert.run(user);
   const rows = () => db.prepare('SELECT * FROM users ORDER BY id').all();
   const context = vm.createContext({ cfg, getAllUsers: rows, fs, XRAY_CONFIG: targetPath, buildXrayRealityConfig,
-    ...require('../panel/server/userAccess') });
+    ...require('../panel/server/userAccess'), ...require('../panel/server/vlessProfiles') });
   vm.runInContext(['subBaseUrl', 'getVlessUsers', 'parseUserRow', 'normalizeBonusLinks',
     'getVlessRealitySettings',
     'buildManagedXrayConfig'].map(code).join('\n'), context);

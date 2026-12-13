@@ -7,6 +7,7 @@ const Database = require('../panel/node_modules/better-sqlite3');
 const { parseXrayStats, advanceCounter, accumulateXrayStats } = require('../panel/server/xrayStats');
 const server = fs.readFileSync(path.join(__dirname, '../panel/server/index.js'), 'utf8');
 const html = fs.readFileSync(path.join(__dirname, '../panel/public/index.html'), 'utf8');
+const app = fs.readFileSync(path.join(__dirname, '../panel/public/app.js'), 'utf8');
 let pass = 0, fail = 0;
 function ok(value, message) {
   if (value) { console.log('  ✓', message); pass++; }
@@ -50,7 +51,9 @@ ok(server.includes('sendUserTraffic(res, live, naiveServerTotalMB, hy2, vless)')
   /async function readXrayTraffic\(\)[\s\S]*?catch \{ return \{\}; \}/.test(server) &&
   server.includes('vlessMB: samples.vless?.usedMB ?? null'),
   'VLESS counters are isolated and exposed per user');
-ok(html.includes('<th>VLESS (MB)</th>'), 'users table displays a VLESS traffic column');
+ok(/<th\b[^>]*data-i18n="users\.vlessMB"/.test(html) &&
+  app.includes("protocolCell('vless', u.vlessMB)"),
+  'users table displays per-user VLESS traffic alongside protocol status');
 
 console.log(`\nResult: ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

@@ -51,8 +51,8 @@ ok(['backup-admin-password', 'backup-passphrase', 'backup-passphrase-confirm', '
    'every backup secret is collected in a masked password field');
 ok(/const BACKUP_FORMAT\s*=\s*'vertaflux-backup'/.test(backupRestoreSrc),
    'new backup format uses the VertaFlux identity');
-ok(/const BACKUP_SCHEMA\s*=\s*6/.test(backupRestoreSrc),
-   'backup schema identifies archives carrying per-user VLESS permissions');
+ok(/const BACKUP_SCHEMA\s*=\s*7/.test(backupRestoreSrc),
+   'backup schema identifies archives carrying exact VLESS selections');
 
 // Import must reject a wrong format tag / bad schema / missing sections BEFORE
 // mutating anything.
@@ -120,6 +120,14 @@ const restricted = { ...backup, schema: 6, users: [{ ...usersOld[0], vlessProfil
 validateBackup(restricted);
 ok(normalizeBackupUser(restricted.users[0]).vlessProfiles === '["xhttp"]',
    'restoring an archive preserves restricted VLESS access');
+const exact = { ...restricted, schema: 7, users: [{ ...usersOld[0],
+  vlessProfiles: { profiles: ['vf-0123456789ab', 'reality'] } }] };
+validateBackup(exact);
+ok(normalizeBackupUser(exact.users[0]).vlessProfiles === '{"profiles":["reality","vf-0123456789ab"]}',
+   'restoring an archive preserves exact profile IDs');
+let legacyExactRejected = false;
+try { validateBackup({ ...exact, schema: 6 }); } catch { legacyExactRejected = true; }
+ok(legacyExactRejected, 'older backup schemas cannot silently reinterpret exact selections');
 ok(!Object.hasOwn(normalizeBackupUser(backup.users[0]), 'vlessProfiles'),
    'a legacy backup omits VLESS profile permissions rather than clearing them');
 ok(normalizeBackupUser({ ...usersOld[0], vlessProfiles: null }).vlessProfiles === null,

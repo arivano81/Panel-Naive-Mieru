@@ -709,8 +709,42 @@ NODE
   jq -e --arg path '/xhttp_named_second' '.inbounds | any(.streamSettings.xhttpSettings.path == $path)' /etc/xray/config.json >/dev/null
   profile_write '{"vlessProfiles":null}' | jq -e '.vlessProfiles == null' >/dev/null
   wait_profile_apply
+  # Match exact stable IDs in both the inbound ACL and the original subscription.
+  systemctl reset-failed xray
+  curl -fsS -b "$work/cookies" "$profile_api/profile-options" |
+    jq -e --arg id "$reality_id" 'any(.[]; .id == $id and .name == "Renamed REALITY")' >/dev/null
+  bad_profile_status=$(api_write --no-fail -X PUT \
+    --data '{"vlessProfiles":{"profiles":["vf-000000000000"]}}' -o /dev/null -w '%{http_code}' "$api/api/users/$fixture_id")
+  [[ $bad_profile_status == 400 ]]
+  exact_reality=$(jq -nc --arg id "$reality_id" '{vlessProfiles:{profiles:[$id]}}')
+  profile_write "$exact_reality" | jq -e --arg id "$reality_id" '.vlessProfiles.profiles == [$id]' >/dev/null
+  wait_profile_apply
+  [[ $(uuid_profiles "$user_uuid") == "[\"$reality_id-in\"]" ]]
+  [[ $(uuid_profiles "$legacy_uuid") == "[\"vless-reality-in\",\"$reality_id-in\",\"$xhttp_id-in\"]" ]]
+  curl -fsS "$fixture_sub?client=karing" | jq -e --arg uuid "$user_uuid" '
+    [.outbounds[] | select(.type == "vless") | [.uuid,.server_port]] == [[$uuid,18443]]
+  ' >/dev/null
+  curl -fsS "$fixture_sub?client=shadowrocket" | base64 -d > "$work/exact-vless-uris"
+  [[ $(grep -Fc "$user_uuid" "$work/exact-vless-uris") == 1 ]]
+  grep -F "$user_uuid" "$work/exact-vless-uris" | grep -q ':18443?'
+  [[ $(curl -sS -b "$work/cookies" -o /dev/null -w '%{http_code}' "$api/api/users/$fixture_id/config/vless") == 409 ]]
+  curl -fsS -b "$work/cookies" "$api/api/users/$fixture_id/connection-diagnostics" |
+    jq -e --arg id "$reality_id" 'any(.protocols[]; .name == $id and .listening and (.disabled == false))' >/dev/null
+  profile_write '{}' | jq -e --arg id "$reality_id" '.vlessProfiles.profiles == [$id]' >/dev/null
+  wait_profile_apply
+  exact_mixed=$(jq -nc --arg id "$xhttp_id" '{vlessProfiles:{profiles:[$id,"reality"]}}')
+  profile_write "$exact_mixed" |
+    jq -e --arg id "$xhttp_id" '.vlessProfiles.profiles == ["reality",$id]' >/dev/null
+  wait_profile_apply
+  [[ $(uuid_profiles "$user_uuid") == "[\"vless-reality-in\",\"$xhttp_id-in\"]" ]]
+  [[ $(karing_profiles) == '["reality","xhttp"]' ]]
   named_write "{\"action\":\"delete\",\"id\":\"$xhttp_id\"}" |
     jq -e '.xrayRestarted and .caddyReloaded' >/dev/null
+  [[ $(uuid_profiles "$user_uuid") == '["vless-reality-in"]' ]]
+  profile_write '{}' | jq -e --arg id "$xhttp_id" '.vlessProfiles.profiles == ["reality",$id]' >/dev/null
+  wait_profile_apply
+  profile_write '{"vlessProfiles":null}' | jq -e '.vlessProfiles == null' >/dev/null
+  wait_profile_apply
   systemctl reset-failed xray
   named_write "{\"action\":\"delete\",\"id\":\"$reality_id\"}" |
     jq -e '.xrayRestarted and (.caddyReloaded == false) and .namedProfiles == []' >/dev/null
@@ -721,6 +755,7 @@ NODE
   curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link | cmp - "$work/profile-sub-before"
   unit_identity mita | cmp - "$work/profile-mita-unit"
   echo 'Named VLESS profiles passed CRUD, transport permissions, live rollback and UUID/subscription checks'
+  echo 'Exact VLESS selections preserved legacy access, UUIDs and URLs across restrictions and profile deletion'
 
 )
 

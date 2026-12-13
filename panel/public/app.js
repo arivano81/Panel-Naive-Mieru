@@ -206,6 +206,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // ── Log-lines select change (Bug 1: was onchange inline) ─────
   el('p-vless')?.addEventListener('change', updateVlessProfilePicker);
+  el('p-vless-exact')?.addEventListener('change', changeVlessProfileMode);
   document.getElementById('log-lines')?.addEventListener('change', () => {
     loadLogs(currentLogService);
   });
@@ -726,10 +727,12 @@ async function loadUsers(opts = {}) {
     // BUG-163/165: the Users table showed 0 in «Naive (МБ)»/«Mieru (МБ)» because
     //   /api/users carries NO traffic fields — the per-key figures live in
     //   /api/stats/users. Fetch both and merge the per-key numbers in.
-    const [users, stats] = await Promise.all([
+    const [users, stats, namedVlessOptions] = await Promise.all([
       api('GET', '/api/users', null, apiOpts),
       api('GET', '/api/stats/users', null, apiOpts).catch(() => ({ users: [] })),
+      api('GET', '/api/settings/vless/profile-options', null, apiOpts),
     ]);
+    state.namedVlessOptions = namedVlessOptions;
     // Support both the new {users,…} object and a legacy bare array.
     const statRows = Array.isArray(stats) ? stats : (stats.users || []);
     const byName = {};
@@ -1099,16 +1102,60 @@ function applyVlessGate() {
 
 function updateVlessProfilePicker() {
   el('vless-profile-picker').classList.toggle('hidden', !el('p-vless').checked);
+  const exact = el('p-vless-exact').checked;
+  el('vless-named-options').classList.toggle('hidden', !exact);
+  el('vless-profile-hint').textContent = t(exact ? 'users.vlessExactHint' : 'users.vlessProfilesHint');
 }
 
-function selectedVlessProfiles() {
+function selectedVlessTransports() {
   return ['reality', 'xhttp'].filter(profile => el('p-vless-' + profile).checked);
 }
 
+function selectedVlessProfiles() {
+  const base = selectedVlessTransports();
+  if (!el('p-vless-exact').checked) return base;
+  const named = [...el('vless-named-options').querySelectorAll('input:checked')].map(input => input.value);
+  return { profiles: [...base, ...named].sort() };
+}
+
+function changeVlessProfileMode() {
+  const picker = el('vless-profile-picker');
+  if (el('p-vless-exact').checked && picker.dataset.exactVisited !== 'true') {
+    const transports = selectedVlessTransports();
+    for (const input of el('vless-named-options').querySelectorAll('input'))
+      input.checked = transports.includes(input.dataset.transport);
+    picker.dataset.exactVisited = 'true';
+  }
+  updateVlessProfilePicker();
+}
+
 function setVlessProfileSelection(selection) {
-  const profiles = selection ?? ['reality', 'xhttp'];
+  const exactIds = selection?.profiles;
+  const profiles = exactIds || selection || ['reality', 'xhttp'];
   el('p-vless-reality').checked = profiles.includes('reality');
   el('p-vless-xhttp').checked = profiles.includes('xhttp');
+  el('p-vless-exact').checked = !!exactIds;
+  const options = el('vless-named-options');
+  options.replaceChildren();
+  const catalog = state.namedVlessOptions || [];
+  const currentIds = new Set(catalog.map(profile => profile.id));
+  const missing = (exactIds || []).filter(id => id.startsWith('vf-') && !currentIds.has(id));
+  for (const profile of [...catalog, ...missing.map(id => ({ id }))]) {
+    const label = document.createElement('label');
+    label.className = 'checkbox';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = profile.id;
+    input.dataset.transport = profile.type || '';
+    input.checked = !!exactIds?.includes(profile.id);
+    const text = document.createElement('span');
+    text.textContent = profile.type
+      ? `${profile.name} · ${profile.type.toUpperCase()}${profile.enabled ? '' : ' · ' + t('users.vlessProfileDisabled')}`
+      : t('users.vlessProfileMissing', { id: profile.id });
+    label.append(input, text);
+    options.append(label);
+  }
+  el('vless-profile-picker').dataset.exactVisited = String(!!exactIds);
   el('vless-profile-picker').dataset.saved = JSON.stringify(selectedVlessProfiles());
   updateVlessProfilePicker();
 }
@@ -1181,8 +1228,10 @@ async function saveUser() {
   };
   if (protocols.includes('vless')) {
     const profiles = selectedVlessProfiles();
-    if (!profiles.length) return showUserError(t('users.vlessProfileRequired'));
-    if (JSON.stringify(profiles) !== el('vless-profile-picker').dataset.saved) body.vlessProfiles = profiles;
+    if (JSON.stringify(profiles) !== el('vless-profile-picker').dataset.saved) {
+      if (!(profiles.profiles || profiles).length) return showUserError(t('users.vlessProfileRequired'));
+      body.vlessProfiles = profiles;
+    }
   }
   if (password) body.password = password;
 
@@ -1379,11 +1428,11 @@ function openConfigDownload(id) {
   if (hy2Btn) hy2Btn.classList.toggle('hidden', !(state.hy2Installed && uProtos.includes('hy2')));
   const vlessBtn = el('btn-dl-vless-link');
   if (vlessBtn) vlessBtn.classList.toggle('hidden', !(state.vlessInstalled && state.vlessRealityEnabled !== false && uProtos.includes('vless') &&
-      (user.vlessProfiles == null || user.vlessProfiles.includes('reality'))));
+      (user.vlessProfiles == null || (user.vlessProfiles.profiles || user.vlessProfiles).includes('reality'))));
   const xhttpBtn = el('btn-dl-vless-xhttp-link');
   if (xhttpBtn) xhttpBtn.classList.toggle('hidden',
     !(state.vlessInstalled && state.vlessXhttpEnabled && uProtos.includes('vless') &&
-      (user.vlessProfiles == null || user.vlessProfiles.includes('xhttp'))));
+      (user.vlessProfiles == null || (user.vlessProfiles.profiles || user.vlessProfiles).includes('xhttp'))));
   // P3: no password prompt — the server uses the user's stored password.
   // Auto-load the naive link + QR right away.
   loadNaiveLink();
@@ -2660,6 +2709,7 @@ async function saveVlessXhttp() {
 
 function renderNamedVlessProfiles(profiles, selectedId = el('named-vless-id').value) {
   state.namedVlessProfiles = profiles;
+  state.namedVlessOptions = profiles;
   const select = el('named-vless-id');
   select.replaceChildren(new Option(t('settings.namedVlessNew'), ''));
   for (const profile of profiles) {
@@ -3620,7 +3670,7 @@ async function diagnoseUserConnection() {
       const clients = protocol.name !== 'hy2' ? '' : ' · ' + (Number.isSafeInteger(protocol.onlineClients)
         ? t('diagnostics.hy2OnlineClients', { count: protocol.onlineClients })
         : t('diagnostics.hy2OnlineUnavailable'));
-      return healthRowForConnection(protocol.name.toUpperCase(), protocol.ready,
+      return healthRowForConnection(protocol.label || protocol.name.toUpperCase(), protocol.ready,
         protocol.disabled ? t('monitoring.state.disabled') : detail + clients);
     }).join('');
     box.innerHTML = access + (protocols || `<p class="text-muted">${t('diagnostics.noProtocols')}</p>`);

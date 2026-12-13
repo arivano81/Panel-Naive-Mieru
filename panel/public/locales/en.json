@@ -70,7 +70,11 @@
   },
   "users": {
     "vlessProfiles": "VLESS profiles",
-    "vlessProfilesHint": "Only profiles enabled on this server can accept connections.",
+    "vlessProfilesHint": "Access includes all current and future profiles for the selected transports.",
+    "vlessExact": "Choose specific profiles",
+    "vlessExactHint": "Access is limited to the selected profiles. REALITY and XHTTP in the first row are the built-in profiles. Select future profiles manually.",
+    "vlessProfileDisabled": "disabled",
+    "vlessProfileMissing": "Deleted profile {{id}}",
     "vlessProfileRequired": "Choose at least one VLESS profile.",
     "title": "Users",
     "addUser": "Add User",

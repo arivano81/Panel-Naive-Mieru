@@ -65,7 +65,7 @@ const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildManagedXhttpRoutes, readNamedVlessProfiles, normalizeXhttpSettings,
   validateXrayConfigFile, normalizeXrayLogLevel } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
-const { validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
+const { VLESS_PROFILES, validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
   hy2ClientId, authenticateHy2, readHy2OnlineClients } = require('./hy2Auth');
@@ -3430,10 +3430,16 @@ function newUserRecord({ email, username, password, expiry, mieruAllowLoopbackIP
   };
 }
 
-function requestedVlessProfiles(value, protocols) {
+function requestedVlessProfiles(value, protocols, previous) {
   if (value === undefined) return undefined;
   const profiles = validateVlessProfiles(value);
   if (profiles && !protocols.includes('vless')) throw new Error('Enable VLESS to select its profiles');
+  if (profiles?.profiles) {
+    const existing = new Set([...VLESS_PROFILES, ...readNamedVlessProfiles(cfg).map(profile => profile.id)]);
+    const savedIds = readVlessProfiles(previous)?.profiles || [];
+    if (profiles.profiles.some(id => !existing.has(id) && !savedIds.includes(id)))
+      throw new Error('A selected VLESS profile no longer exists');
+  }
   return profiles;
 }
 
@@ -3570,7 +3576,7 @@ app.put('/api/users/:id', requireAuth, (req, res) => {
   let vlessProfiles;
   try {
     vlessProfiles = requestedVlessProfiles(req.body.vlessProfiles,
-      protocols === undefined ? parseUserRow(user).protocols : validation.protocols);
+      protocols === undefined ? parseUserRow(user).protocols : validation.protocols, user.vlessProfiles);
   } catch (error) { return res.status(400).json({ error: error.message }); }
 
   if (expiry !== undefined && expiry !== null && isNaN(Date.parse(expiry)))
@@ -3698,6 +3704,11 @@ function changeMieruPorts(req, res) {
 }
 
 // ── Hy2 (Hysteria2) settings ─────────────────────────────────────────────────
+
+app.get('/api/settings/vless/profile-options', requireAuth, (_req, res) => {
+  const options = readNamedVlessProfiles(cfg).map(({ id, type, name, enabled }) => ({ id, type, name, enabled }));
+  res.set('Cache-Control', 'no-store').json(options);
+});
 
 // Installed Xray version and service state share the monitoring probes.
 app.get('/api/settings/vless', requireAuth, async (_req, res, next) => {
@@ -4955,7 +4966,7 @@ function buildShadowrocketHttpsLink({ username, password, domain, port, name }) 
 function namedVlessLinks(user) {
   const client = { id: user.vless_uuid, email: user.username };
   return readNamedVlessProfiles(cfg)
-    .filter(profile => profile.enabled && allowsVlessProfile(user, profile.type))
+    .filter(profile => profile.enabled && allowsVlessProfile(user, profile.type, profile.id))
     .map(profile => {
       const label = `VLESS ${profile.name} (${profile.id})`;
       const link = profile.type === 'reality'
@@ -6888,7 +6899,9 @@ function collectSafeDiagnostics() {
       vless: fs.existsSync(XRAY_BIN) ? chkPort(cfg.vlessPort) : false,
       vlessPort: parseInt(cfg.vlessPort, 10) || 8443,
       vlessXhttp: cfg.stack?.vlessXhttp === true ? chkPort(cfg.vlessXhttpPort) : false,
-      vlessXhttpPort: parseInt(cfg.vlessXhttpPort, 10) || 10443
+      vlessXhttpPort: parseInt(cfg.vlessXhttpPort, 10) || 10443,
+      vlessNamed: Object.fromEntries(readNamedVlessProfiles(cfg).filter(profile => profile.enabled)
+        .map(profile => [profile.id, chkPort(profile.port)])),
     },
     services: {
       caddy: serviceState('caddy-naive'),

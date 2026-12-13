@@ -1,6 +1,7 @@
 'use strict';
 
 const { allowsVlessProfile } = require('./vlessProfiles');
+const { readNamedVlessProfiles } = require('./xrayConfig');
 
 function selectedProtocols(user) {
   try {
@@ -30,14 +31,23 @@ function buildUserConnectionDiagnostics(user, config, diagnostics, access, hy2On
     const disabled = name === 'vless' && (config.stack?.vlessReality === false || !allowsVlessProfile(user, 'reality'));
     const result = { name, ...checks, disabled, ready: !disabled && access.active && Object.values(checks).every(value => value === true) };
     if (name === 'hy2') result.onlineClients = hy2OnlineClients;
-    if (name !== 'vless' || config.stack?.vlessXhttp !== true) return [result];
+    if (name !== 'vless') return [result];
+    const results = [result];
     const xhttp = { installed: true,
       service: diagnostics.services?.xray === 'active' && diagnostics.services?.caddy === 'active',
       listening: !!diagnostics.ports?.vlessXhttp, identity: !!user.vless_uuid,
       network: !!(network.dnsOk && network.certificate?.ok) };
     const xhttpDisabled = !allowsVlessProfile(user, 'xhttp');
-    return [result, { name: 'vless-xhttp', ...xhttp, disabled: xhttpDisabled,
-      ready: !xhttpDisabled && access.active && Object.values(xhttp).every(value => value === true) }];
+    if (config.stack?.vlessXhttp === true) results.push({ name: 'vless-xhttp', ...xhttp, disabled: xhttpDisabled,
+      ready: !xhttpDisabled && access.active && Object.values(xhttp).every(value => value === true) });
+    for (const profile of readNamedVlessProfiles(config)) {
+      if (!profile.enabled || !allowsVlessProfile(user, profile.type, profile.id)) continue;
+      const namedChecks = { ...(profile.type === 'xhttp' ? xhttp : checks),
+        listening: diagnostics.ports?.vlessNamed?.[profile.id] === true };
+      results.push({ name: profile.id, label: profile.name, ...namedChecks, disabled: false,
+        ready: access.active && Object.values(namedChecks).every(value => value === true) });
+    }
+    return results;
   });
   return {
     user: { id: user.id, username: user.username },

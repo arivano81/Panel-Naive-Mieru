@@ -109,6 +109,11 @@ ok(namedXray.inbounds[0].settings.clients.length === 0 &&
    namedXray.inbounds[1].settings.clients[0].id === user.id &&
    namedXray.inbounds.slice(2).every(inbound => inbound.settings.clients.length === 0),
   'named profiles inherit user transport access independently of built-in activation');
+const exactUser = { ...user, vlessProfiles: JSON.stringify({ profiles: [named[1].id] }) };
+const exactXray = buildXrayRealityConfig(settings, [exactUser], xhttpSettings, normalized);
+ok(exactXray.inbounds.filter(inbound => inbound.settings.clients.length).map(inbound => inbound.tag).join()
+    === named[1].id + '-in',
+  'exact XHTTP access excludes the built-in profile and other named profiles of the same transport');
 rejects(() => readNamedVlessProfiles({ ...namedConfig, vlessXhttp: { path: named[1].path } }),
   /path is already used/, 'named paths cannot shadow the built-in path');
 rejects(() => readNamedVlessProfiles({ ...namedConfig, mieruPortStart: 18000, mieruPortEnd: 19000 }),

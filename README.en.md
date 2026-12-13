@@ -424,6 +424,13 @@ Use **Settings → VLESS REALITY → Named VLESS profiles** to add connection en
    editing a port or path. Applying an active profile may restart Xray. If applying the
    change fails, the panel restores the previous settings and service configuration.
 
+To limit an account to specific endpoints, open **Users → Edit → VLESS profiles**
+and check **Choose specific profiles**. Select the built-in and named profiles,
+save, and refresh the existing subscription URL. With the checkbox cleared, access
+follows the selected transports and includes future profiles for those transports.
+When using specific profiles, disabling a profile suspends its access and deleting
+it removes it from the subscription. Select any new profile manually.
+
 ### 🔗 Sub-link — one smart subscription
 Open **Client Config** on the user card. Choose **Subscription QR code**, then **Add Profile → Scan QR Code** in Karing.
 The browser encodes the existing URL locally. Choose **Copy subscription link** for manual entry, for example

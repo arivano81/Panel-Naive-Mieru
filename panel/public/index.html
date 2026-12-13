@@ -431,11 +431,15 @@
                 <p id="p-vless-hint" class="hidden" style="margin-top:4px;color:var(--text-secondary);font-size:12px">VLESS REALITY не установлен — сначала включите его в «Настройках сервера».</p>
                 <div id="vless-profile-picker" class="form-group hidden" role="group" aria-labelledby="vless-profile-label">
                   <label id="vless-profile-label" data-i18n="users.vlessProfiles">VLESS profiles</label>
+                  <label class="checkbox"><input type="checkbox" id="p-vless-exact" />
+                    <span data-i18n="users.vlessExact">Выбрать конкретные профили</span>
+                  </label>
                   <div class="checkbox-row">
                     <label class="checkbox"><input type="checkbox" id="p-vless-reality" /> <span>REALITY</span></label>
                     <label class="checkbox"><input type="checkbox" id="p-vless-xhttp" /> <span>XHTTP</span></label>
                   </div>
-                  <p class="card-desc" data-i18n="users.vlessProfilesHint">Only profiles enabled on this server can accept connections.</p>
+                  <div class="checkbox-row hidden" id="vless-named-options"></div>
+                  <p class="card-desc" id="vless-profile-hint" data-i18n="users.vlessProfilesHint">Доступ ко всем профилям выбранных транспортов.</p>
                 </div>
 
                 <div id="mieru-network-access" style="margin-top:10px">

@@ -5,7 +5,7 @@ const fs = require('fs');
 const { execFileSync } = require('child_process');
 const { normalizeXrayTuning } = require('./xrayTuning');
 const { redactLogText } = require('./logRedaction');
-const { allowsVlessProfile } = require('./vlessProfiles');
+const { allowsVlessProfile, PROFILE_ID_RE, MAX_NAMED_VLESS_PROFILES } = require('./vlessProfiles');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -13,7 +13,6 @@ const SHORT_ID_RE = /^(?:[0-9a-f]{2}){1,8}$/i;
 const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const XRAY_LOG_LEVELS = new Set(['debug', 'info', 'warning', 'error', 'none']);
 const XHTTP_PATH_RE = /^\/[a-zA-Z0-9_-]{16,96}$/;
-const PROFILE_ID_RE = /^vf-[0-9a-f]{12}$/;
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -67,7 +66,8 @@ function normalizeXhttpSettings(input) {
 
 function readNamedVlessProfiles(config) {
   const profiles = config.vlessNamedProfiles ?? [];
-  assert(Array.isArray(profiles) && profiles.length <= 16, 'At most 16 named VLESS profiles are allowed');
+  assert(Array.isArray(profiles) && profiles.length <= MAX_NAMED_VLESS_PROFILES,
+    'At most 16 named VLESS profiles are allowed');
   const ports = new Set([10085, 443, ...[
     config.vlessPort || 8443, config.vlessXhttpPort || 10443,
     config.naivePort || 443, config.panelPort || 3000,
@@ -104,7 +104,7 @@ function readNamedVlessProfiles(config) {
 
 function buildXhttpInbound(settings, users) {
   const xhttp = normalizeXhttpSettings(settings);
-  const clients = normalizeVlessUsers(users.filter(user => allowsVlessProfile(user, 'xhttp')))
+  const clients = normalizeVlessUsers(users.filter(user => allowsVlessProfile(user, 'xhttp', settings.id)))
     .map(({ id, email }) => ({ id, email }));
   return {
     tag: settings.id ? `${settings.id}-in` : 'vless-xhttp-in', listen: '127.0.0.1', port: xhttp.port, protocol: 'vless',
@@ -120,7 +120,8 @@ function buildXhttpInbound(settings, users) {
 function buildXrayRealityConfig(settings, users, xhttpSettings, namedProfiles = []) {
   const reality = normalizeRealitySettings(settings);
   const tuning = normalizeXrayTuning(settings.tuning);
-  const clients = normalizeVlessUsers(users).filter((_client, index) => allowsVlessProfile(users[index], 'reality'));
+  const normalizedUsers = normalizeVlessUsers(users);
+  const realityClients = id => normalizedUsers.filter((_client, index) => allowsVlessProfile(users[index], 'reality', id));
   const config = {
     log: { loglevel: normalizeXrayLogLevel(settings.logLevel) },
     api: { tag: 'api', listen: '127.0.0.1:10085', services: ['StatsService'] },
@@ -131,7 +132,7 @@ function buildXrayRealityConfig(settings, users, xhttpSettings, namedProfiles = 
     },
     inbounds: [{
       tag: 'vless-reality-in', listen: '0.0.0.0', port: reality.port, protocol: 'vless',
-      settings: { clients: settings.realityEnabled === false ? [] : clients, decryption: 'none' },
+      settings: { clients: settings.realityEnabled === false ? [] : realityClients(), decryption: 'none' },
       streamSettings: {
         network: 'tcp', security: 'reality',
         realitySettings: {
@@ -168,7 +169,7 @@ function buildXrayRealityConfig(settings, users, xhttpSettings, namedProfiles = 
     if (!profile.enabled) continue;
     config.inbounds.push(profile.type === 'xhttp' ? buildXhttpInbound(profile, users) : {
       ...realityInbound, tag: `${profile.id}-in`, port: profile.port,
-      settings: { ...realityInbound.settings, clients },
+      settings: { ...realityInbound.settings, clients: realityClients(profile.id) },
     });
   }
   return config;

@@ -5,7 +5,7 @@ const { readVlessProfiles } = require('./vlessProfiles');
 
 const BACKUP_FORMAT = 'vertaflux-backup';
 const LEGACY_BACKUP_FORMAT = 'rixxx-panel-backup';
-const BACKUP_SCHEMA = 6;
+const BACKUP_SCHEMA = 7;
 const NETWORK_KEYS = ['domain', 'serverIp', 'naivePort', 'mieruPortStart', 'mieruPortEnd', 'hy2Port'];
 const PATH_KEYS = ['dbPath', 'caddyBin', 'caddyFile', 'caddyConfigDir', 'fakeSiteDir', 'mitaStateFile'];
 
@@ -24,8 +24,11 @@ function validateBackup(backup) {
     if (user.mieruHashedPassword != null &&
         (typeof user.mieruHashedPassword !== 'string' || !/^[0-9a-f]{64}$/i.test(user.mieruHashedPassword)))
       throw new Error('Backup contains an invalid Mieru credential');
-    if (user.vlessProfiles != null && !readVlessProfiles(user.vlessProfiles)?.length)
-      throw new Error('Backup contains an invalid VLESS profile selection');
+    if (user.vlessProfiles != null) {
+      const selection = readVlessProfiles(user.vlessProfiles);
+      if (!selection?.length && !(backup.schema >= 7 && selection?.profiles?.length))
+        throw new Error('Backup contains an invalid VLESS profile selection');
+    }
   }
 }
 

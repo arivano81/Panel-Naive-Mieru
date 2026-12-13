@@ -97,7 +97,7 @@
       </svg>
       <div>
         <div class="brand-wordmark">Verta<span>Flux</span></div>
-        <div class="sidebar-product-label">Universal proxy <span id="sidebar-version">v1.5.0</span></div>
+        <div class="sidebar-product-label">Universal proxy <span id="sidebar-version">—</span></div>
       </div>
     </div>
     <nav class="sidebar-nav">
@@ -163,7 +163,7 @@
           <span class="status-dot pending" id="ws-dot" aria-hidden="true"></span>
           <span id="panel-connection-label">Checking panel connection</span>
         </div>
-        <span class="topbar-version" id="topbar-version">v1.5.0</span>
+        <span class="topbar-version" id="topbar-version">—</span>
         <button class="ctrl-btn lang-btn" id="topbar-lang-btn" title="Switch language">RU</button>
         <button class="ctrl-btn" id="topbar-theme-btn" title="Toggle theme">
           <svg id="topbar-theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -299,41 +299,35 @@
     <!-- ── USERS ─────────────────────────────────────────────── -->
     <section id="page-users" class="content-page">
       <div class="page-header">
-        <h3 data-i18n="users.title">Users</h3>
-        <div class="btn-row">
-          <button type="button" class="btn btn-ghost" id="btn-export-users" data-action="export-users" data-i18n="users.export">Export users</button>
-          <button type="button" class="btn btn-ghost" data-action="open-users-import" data-i18n="userImport.title">Import users from XLSX</button>
+        <h3 id="users-title" data-i18n="users.title">Users</h3>
+        <div class="btn-row users-toolbar">
           <button type="button" class="btn btn-primary" id="btn-add-user" data-action="open-add-user">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             <span data-i18n="users.addUser">Add User</span>
           </button>
+          <button type="button" class="btn btn-ghost" data-action="open-users-import" data-i18n="userImport.title">Import users from XLSX</button>
+          <button type="button" class="btn btn-ghost" id="btn-export-users" data-action="export-users" data-i18n="users.export">Export users</button>
         </div>
       </div>
 
       <div class="card">
-        <div class="table-wrap">
+        <div class="table-wrap" role="region" aria-labelledby="users-title" tabindex="0">
           <table class="data-table" id="users-table">
             <thead>
               <tr>
-                <th data-i18n="users.username">Username</th>
-                <th data-i18n="users.email">Email</th>
-                <th data-i18n="users.expiry">Expiry</th>
-                <th data-i18n="users.naive">Naive</th>
-                <th data-i18n="users.mieru">Mieru</th>
-                <th data-i18n="users.hy2Col">Hy2</th>
-                <th>VLESS</th>
-                <th data-i18n="users.naiveMB">Naive (MB)</th>
-                <th data-i18n="users.mieruMB">Mieru (MB)</th>
-                <th data-i18n="users.hy2MB">Hy2 (MB)</th>
-                <th>VLESS (MB)</th>
-                <th data-i18n="users.quotaMB">Quota (MB)</th>
-                <th data-i18n="users.quotaUsed">Quota</th>
-                <th data-i18n="users.lastActive">Last Active</th>
-                <th data-i18n="users.actions">Actions</th>
+                <th scope="col" data-i18n="users.username">Username</th>
+                <th scope="col" data-i18n="users.expiry">Expiry</th>
+                <th scope="col" data-i18n="users.naiveMB">Naive (MB)</th>
+                <th scope="col" data-i18n="users.mieruMB">Mieru (MB)</th>
+                <th scope="col" data-i18n="users.hy2MB">Hy2 (MB)</th>
+                <th scope="col" data-i18n="users.vlessMB">VLESS (MB)</th>
+                <th scope="col" data-i18n="users.quotaUsed">Quota</th>
+                <th scope="col" data-i18n="users.lastActive">Last Active</th>
+                <th scope="col" data-i18n="users.actions">Actions</th>
               </tr>
             </thead>
             <tbody id="users-tbody">
-              <tr><td colspan="15" class="table-empty" data-i18n="users.loading">Loading users…</td></tr>
+              <tr><td colspan="9" class="table-empty" data-i18n="users.loading">Loading users…</td></tr>
             </tbody>
           </table>
         </div>
@@ -1229,7 +1223,7 @@
         <div class="card-body about-grid">
           <div>
             <div class="info-list">
-              <div class="info-row"><span data-i18n="settings.panelVersion">Panel Version</span><span id="about-version">v1.5.0</span></div>
+              <div class="info-row"><span data-i18n="settings.panelVersion">Panel Version</span><span id="about-version">—</span></div>
               <div class="info-row"><span data-i18n="settings.updateStatus">Updates</span><span id="update-status">—</span></div>
               <div class="info-row"><span data-i18n="settings.product">Product</span><span>VertaFlux</span></div>
               <div class="info-row"><span>GitHub</span><a href="https://github.com/arivano81/Panel-Naive-Mieru" target="_blank">arivano81/Panel-Naive-Mieru</a></div>

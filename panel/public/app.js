@@ -721,7 +721,7 @@ async function loadUsers(opts = {}) {
   const tbody = el('users-tbody');
   const apiOpts = { retry: opts.retry, silent: !!opts.retry };
   if (!opts.retry) {
-    tbody.innerHTML = `<tr><td colspan="15" class="table-empty">${t('users.loading')}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="table-empty">${t('users.loading')}</td></tr>`;
   }
   try {
     // BUG-163/165: the Users table showed 0 in «Naive (МБ)»/«Mieru (МБ)» because
@@ -756,7 +756,7 @@ async function loadUsers(opts = {}) {
     // error over the (already-saved) table — re-throw so saveUser() can show a
     // gentle "refresh shortly" hint instead of a false "save failed".
     if (opts.retry) throw err;
-    tbody.innerHTML = `<tr><td colspan="15" class="table-empty" style="color:var(--red)">${esc(err.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="table-empty" style="color:var(--red)">${esc(err.message)}</td></tr>`;
   }
 }
 
@@ -988,16 +988,18 @@ async function downloadUserImportFile(report) {
 function renderUsersTable(users) {
   const tbody = el('users-tbody');
   if (!users.length) {
-    tbody.innerHTML = `<tr><td colspan="15" class="table-empty">${t('users.noUsers')}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="9" class="table-empty">${t('users.noUsers')}</td></tr>`;
     return;
   }
   tbody.innerHTML = users.map(u => {
     // Bug 7 fix: protocols is already an array from server (parsed in GET /api/users)
     const protocols = Array.isArray(u.protocols) ? u.protocols : safeParseJSON(u.protocols, []);
-    const hasNaive  = protocols.includes('naive');
-    const hasMieru  = protocols.includes('mieru');
-    const hasHy2    = protocols.includes('hy2');
-    const hasVless  = protocols.includes('vless');
+    const protocolCell = (protocol, traffic) => {
+      const enabled = protocols.includes(protocol);
+      const status = esc(t(enabled ? 'users.protocolEnabled' : 'users.protocolDisabled'));
+      return `<td class="user-protocol"><span class="user-protocol-status ${enabled ? 'enabled' : ''}"
+        role="img" aria-label="${status}" title="${status}">${enabled ? '✓' : '×'}</span><span>${fmtNum(traffic)}</span></td>`;
+    };
     const expBadge  = u.expiry
       ? (new Date(u.expiry) < new Date()
           ? `<span class="badge badge-red">${t('users.expired')}</span>`
@@ -1006,7 +1008,8 @@ function renderUsersTable(users) {
 
     const quotaPct = u.quotaMB > 0 ? Math.min(100, Math.round((u.usedMB / u.quotaMB) * 100)) : 0;
     const quotaStr = u.quotaMB > 0
-      ? `<div class="quota-bar"><div class="quota-fill${quotaPct>80?' warn':''}" style="width:${quotaPct}%"></div></div> ${quotaPct}%`
+      ? `<div class="user-quota-progress"><div class="quota-bar" aria-hidden="true"><div class="quota-fill${quotaPct>80?' warn':''}" style="width:${quotaPct}%"></div></div><span>${quotaPct}%</span></div>
+        <small class="user-secondary">${fmtNum(u.quotaMB)} ${t('users.trafficUnit')}</small>`
       : `<span class="badge badge-gray">${t('users.unlimited')}</span>`;
 
     // v1.10.0 (PR-3b): "Deploy to all nodes" (довыпуск) is only meaningful when
@@ -1027,22 +1030,17 @@ function renderUsersTable(users) {
 
     // Bug 1 fix: use data-action + data-id instead of onclick="..."
     return `<tr>
-      <td><strong>${esc(u.username)}</strong></td>
-      <td>${esc(u.email)}</td>
+      <td class="user-identity"><strong title="${esc(u.username)}">${esc(u.username)}</strong>${u.email
+        ? `<small class="user-secondary" title="${esc(u.email)}">${esc(u.email)}</small>` : ''}</td>
       <td>${expBadge}</td>
-      <td>${hasNaive ? '<span class="badge badge-blue">✓</span>' : '<span class="badge badge-gray">—</span>'}</td>
-      <td>${hasMieru ? '<span class="badge badge-blue">✓</span>' : '<span class="badge badge-gray">—</span>'}</td>
-      <td>${hasHy2 ? '<span class="badge badge-blue">✓</span>' : '<span class="badge badge-gray">—</span>'}</td>
-      <td>${hasVless ? '<span class="badge badge-blue">✓</span>' : '<span class="badge badge-gray">—</span>'}</td>
-      <td>${fmtNum(u.naiveMB)}</td>
-      <td>${fmtNum(u.mieruMB)}</td>
-      <td>${fmtNum(u.hy2MB)}</td>
-      <td>${fmtNum(u.vlessMB)}</td>
-      <td>${u.quotaMB > 0 ? fmtNum(u.quotaMB) : '∞'}</td>
+      ${protocolCell('naive', u.naiveMB)}
+      ${protocolCell('mieru', u.mieruMB)}
+      ${protocolCell('hy2', u.hy2MB)}
+      ${protocolCell('vless', u.vlessMB)}
       <td>${quotaStr}</td>
       <td>${fmtLastSeen(u.lastSeen)}</td>
       <td>
-        <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <div class="user-row-actions">
           <button class="btn btn-xs btn-secondary" data-action="edit-user"   data-id="${u.id}">${t('users.edit')}</button>
           <button class="btn btn-xs btn-ghost"     data-action="open-config" data-id="${u.id}">${t('users.config')}</button>
           ${deployBtn}

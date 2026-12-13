@@ -6,7 +6,7 @@
 
 # ◈ VertaFlux
 
-**v1.22.0** — панель управления прокси-сервером на Debian или Ubuntu. Объединяет NaiveProxy, Mieru, Hysteria2 и VLESS/Xray. OpenFlux подключается отдельно по желанию администратора.
+**v1.23.0** — панель управления прокси-сервером на Debian или Ubuntu. Объединяет NaiveProxy, Mieru, Hysteria2 и VLESS/Xray. OpenFlux подключается отдельно по желанию администратора.
 
 ![VertaFlux — единая панель, несколько маршрутов](docs/assets/vertaflux-banner.svg)
 

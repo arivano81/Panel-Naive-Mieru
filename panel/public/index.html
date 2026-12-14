@@ -284,6 +284,10 @@
           <div class="card-body info-list" id="d-sysinfo"></div>
         </div>
         <div class="card">
+          <div class="card-header" data-i18n="diagnostics.certStatusTitle">TLS certificates</div>
+          <div class="card-body info-list" id="d-certificates" aria-live="polite"></div>
+        </div>
+        <div class="card">
           <div class="card-header" data-i18n="dashboard.quickLinks">Quick Links</div>
           <div class="card-body">
             <a href="https://github.com/klzgrad/naiveproxy/releases" target="_blank" class="quick-link">NaiveProxy Releases</a>
@@ -679,6 +683,9 @@
             </div>
             <button class="btn btn-primary mt-2" data-action="save-sub-base-url" data-i18n="settings.applySubDomain">Save Sub Domain</button>
             <div id="sub-base-url-msg" class="msg-inline hidden"></div>
+            <p class="card-desc mt-2" data-i18n="diagnostics.certStatusHelp">Caddy automatically obtains and renews certificates. The check uses the saved domains.</p>
+            <button type="button" class="btn btn-secondary" data-action="check-certificates" data-i18n="diagnostics.certStatusCheck">Check certificates</button>
+            <div class="info-list mt-2" id="s-certificates" aria-live="polite"></div>
           </div>
         </div>
 

@@ -318,6 +318,7 @@ function handleDelegatedClick(e) {
     case 'refresh-tuning-history': loadTuningHistory(); break;
     case 'change-mieru-ports':   changeMieruPorts(); break;
     case 'save-sub-base-url':    saveSubBaseUrl(); break;
+    case 'check-certificates':  refreshCertificates('s-certificates', btn); break;
     case 'save-fake-site-url':   saveFakeSiteUrl(); break;
     case 'save-server-flag':     saveServerFlag(); break;
 
@@ -513,8 +514,10 @@ async function logout() {
 // NAVIGATION
 // ══════════════════════════════════════════════════════════════
 
+let certificateTimer;
 function navigateTo(page) {
   if (page !== 'monitoring') clearInterval(monitoringTimer);
+  clearInterval(certificateTimer);
   state.currentPage = page;
 
   document.querySelectorAll('.nav-item').forEach(el => {
@@ -528,7 +531,13 @@ function navigateTo(page) {
   document.getElementById('topbar-title').textContent = titles[page] || page;
 
   switch (page) {
-    case 'dashboard':   loadDashboard();   break;
+    case 'dashboard':
+      loadDashboard();
+      refreshCertificates('d-certificates');
+      certificateTimer = setInterval(() => {
+        if (state.authenticated && !document.hidden) refreshCertificates('d-certificates');
+      }, 300_000);
+      break;
     case 'users':       loadUsers();       break;
     case 'settings':    loadSettings();    break;
     case 'openflux':    loadOpenFlux();    break;
@@ -705,6 +714,51 @@ async function loadDashboard() {
     }
   } catch (err) {
     console.error('Dashboard error:', err);
+  }
+}
+
+async function refreshCertificates(id, button) {
+  const box = el(id);
+  if (!box || box.ariaBusy === 'true') return;
+  box.ariaBusy = 'true';
+  if (!box.textContent) box.textContent = t('diagnostics.checking');
+  if (button) button.disabled = true;
+  try {
+    const snapshot = await api('GET', '/api/certificates/status', undefined,
+      { silent: true, signal: AbortSignal.timeout(10_000) });
+    const events = new Map(snapshot.acme.events.map(event => [event.host, event]));
+    box.innerHTML = snapshot.network.map(item => {
+      const event = events.get(item.host);
+      const cert = item.certificate;
+      const acmeFailed = event && ['failed', 'retrying'].includes(event.type);
+      const ok = item.dnsOk && cert?.ok && item.localCertificate?.ok && item.sameCertificate !== false;
+      const expiring = cert?.ok && Number.isFinite(cert.daysRemaining) && cert.daysRemaining <= 14;
+      const roles = item.roles.map(role => t('diagnostics.endpoint_' + role)).join(' / ');
+      const unset = item.dnsError === 'public-address-unset';
+      const title = unset ? roles : `${roles} · ${item.host}:${item.port}`;
+      const details = unset ? [t('diagnostics.publicAddressUnset')] : [
+        !item.dnsOk && t('diagnostics.check_network'),
+        cert?.ok ? t('diagnostics.certificateDays', { days: cert.daysRemaining }) : cert?.error,
+        cert?.issuer,
+        item.sameCertificate === false && t('diagnostics.certificatesDiffer'),
+        item.localCertificate?.ok === false && t('diagnostics.certLocalUnavailable'),
+        event && t(`diagnostics.acme_${event.type}`),
+        event?.reason && t(`diagnostics.acmeReason_${event.reason}`),
+      ];
+      if (button && cert?.subjectAltName) details.push(cert.subjectAltName);
+      if (button && cert?.validTo) details.push(fmtDate(cert.validTo));
+      const color = !ok ? 'red' : expiring || acmeFailed ? 'yellow' : 'green';
+      return `<div class="info-row"><span><strong>${esc(title)}</strong>
+        <small style="display:block;color:var(--text-muted)">${esc(details.filter(Boolean).join(' · '))}</small></span>
+        <span class="badge badge-${color}">${esc(t(color === 'green' ? 'diagnostics.healthy' : 'diagnostics.attention'))}</span></div>`;
+    }).join('') || `<p class="text-muted">${esc(t('diagnostics.noDomains'))}</p>`;
+    const at = new Date(snapshot.checkedAt).toLocaleString(currentLang === 'ru' ? 'ru-RU' : 'en-GB');
+    box.insertAdjacentHTML('beforeend', `<small class="text-muted">${esc(t('diagnostics.certStatusChecked', { at }))}</small>`);
+  } catch {
+    box.textContent = t('diagnostics.certStatusUnavailable');
+  } finally {
+    box.ariaBusy = 'false';
+    if (button) button.disabled = false;
   }
 }
 
@@ -2210,6 +2264,7 @@ async function saveSubBaseUrl() {
     el('s-vpn-domain').value = config.domain || '';
     el('s-acme-email').value = config.adminEmail || '';
     el('s-sub-base-url').value = config.subBaseUrl || '';
+    el('s-certificates').textContent = '';
     showMsg('sub-base-url-msg', t('settings.subDomainSaved') || 'Sub-домен сохранён', true);
     toast(t('settings.subDomainSaved') || 'Sub-домен сохранён', 'success');
   } catch (err) {

@@ -47,8 +47,10 @@ ExecReload=/bin/kill -USR1 \$MAINPID
 EOF
   systemctl daemon-reload
   systemctl start "$unit"
-  NODE_EXTRA_CA_CERTS="$cert" VERTAFLUX_CANARY_ADMIN_PASSWORD="$admin_password" \
-    node "$root/tests/naive-http2-canary.js" "$unit" "$caddy_config" "$cert" "$domain" "$fixture_ip"
+  env -u PANEL_GITHUB_TOKEN -u GITHUB_TOKEN -u GH_TOKEN \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.https.allow GIT_CONFIG_VALUE_0=never \
+    NODE_EXTRA_CA_CERTS="$cert" VERTAFLUX_CANARY_ADMIN_PASSWORD="$admin_password" \
+    node "$root/tests/naive-http2-canary.js" "$unit" "$caddy_config" "$cert" "$domain" "$fixture_ip" "$root/update.sh"
   journalctl -u "$unit" --no-pager -o cat > "$work/naive-h2-journal"
   # The upstream refuses one target independently of the canceled stream.
   grep -m 1 -E 'no allowed IP addresses|connection refused' "$work/naive-h2-journal"

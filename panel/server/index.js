@@ -7078,6 +7078,27 @@ async function collectCompleteDiagnostics({ includeAcme = false } = {}) {
   return report;
 }
 
+let certificateSnapshot;
+app.get('/api/certificates/status', requireAuth, async (_req, res, next) => {
+  const config = cfg;
+  const targets = diagnosticTargets(config);
+  const key = JSON.stringify([config.serverIp, targets]);
+  if (certificateSnapshot?.key !== key || Date.now() >= certificateSnapshot.expires) {
+    const snapshot = { key, expires: Date.now() + 60_000 };
+    snapshot.result = Promise.all([
+      checkDnsTls(config), readAcmeDiagnostics(targets.map(target => target.host)),
+    ]).then(([network, acme]) => ({ network, acme, checkedAt: new Date().toISOString() }));
+    certificateSnapshot = snapshot;
+  }
+  const snapshot = certificateSnapshot;
+  res.setHeader('Cache-Control', 'no-store');
+  try { res.json(await snapshot.result); }
+  catch (error) {
+    if (certificateSnapshot === snapshot) certificateSnapshot = undefined;
+    next(error);
+  }
+});
+
 app.get('/api/diagnostics', requireAuth, async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(await collectCompleteDiagnostics({ includeAcme: true }));

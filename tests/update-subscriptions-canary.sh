@@ -206,6 +206,15 @@ cmp "$panel/server/xrayConfig.js" "$root/panel/server/xrayConfig.js"
 for unit in caddy-naive mita xray pm2-root; do systemctl is-active --quiet "$unit"; done
 login
 capture "$work/after"
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "$api/api/certificates/status") == 401 ]]
+curl -fsS -b "$work/cookies" "$api/api/certificates/status" > "$work/certificates-first.json"
+jq -e --arg vpn "$domain" '
+  (.checkedAt | type == "string") and (.acme.events | type == "array") and
+  any(.network[]; .host == $vpn and (.roles | index("VPN"))) and
+  any(.network[]; .host == "sub.vertaflux.test" and (.roles | index("Subscription")))
+' "$work/certificates-first.json" >/dev/null
+curl -fsS -b "$work/cookies" "$api/api/certificates/status" | cmp - "$work/certificates-first.json"
+echo 'Certificate status requires a panel session and shares recent TLS observations across requests'
 curl -fsS "$api/" -D "$work/qr-csp" -o "$work/qr-panel"
 grep -Fq 'src="assets/qrcode.js"' "$work/qr-panel"
 grep -Eiq "^content-security-policy: .*script-src 'self';" "$work/qr-csp"

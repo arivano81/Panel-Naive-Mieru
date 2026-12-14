@@ -6,7 +6,7 @@
 
 # ◈ VertaFlux
 
-**v1.23.0** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.1** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux — one control plane, multiple routes](docs/assets/vertaflux-banner.svg)
 
@@ -561,6 +561,11 @@ The **Diagnostics → DNS and TLS** section checks the public A/AAAA records for
 panel, and subscription domains, verifies that they include the configured server IP,
 and validates the certificate name and remaining lifetime. The check is read-only and
 is included in the downloadable safe diagnostics report.
+
+The **TLS certificates** dashboard card refreshes every five minutes while the dashboard is open.
+It warns when a certificate has 14 days or less remaining, the DNS and loopback certificates
+differ, or Caddy reports an issuance error. Use **Settings → Public domains and TLS** to
+check saved domains and see which names a certificate covers. Caddy handles issuance and renewal.
 
 ---
 

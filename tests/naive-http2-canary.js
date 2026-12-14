@@ -9,13 +9,13 @@ const { once } = require('node:events');
 const { promisify } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const [unit, config, cert, domain, origin] = process.argv.slice(2);
+const [unit, config, cert, domain, origin, updateScript] = process.argv.slice(2);
 const sessions = new Set();
 const sockets = new Set();
 const servers = [];
 const property = name => execFileSync('systemctl', ['show', unit, '-p', name, '--value'], { encoding: 'utf8' }).trim();
-const limit = setTimeout(() => { throw new Error('HTTP/2 tunnel and panel recovery test exceeded its deadline'); }, 60000);
-const pm2 = promisify(execFile);
+const limit = setTimeout(() => { throw new Error('HTTP/2 tunnel and panel recovery test exceeded its deadline'); }, 150_000);
+const run = promisify(execFile);
 
 function client() {
   const session = http2.connect(`https://${domain}:19130`, { ca: fs.readFileSync(cert) });
@@ -109,7 +109,7 @@ async function checkPanelRecovery(keep, peer) {
   try {
     await Promise.all(['status', 'stats/users', 'users'].map(path =>
       waitForStatus(() => api(path, { headers: { Cookie: oldCookie } }), 200)));
-    await pm2('pm2', ['stop', 'panel-naive-mieru'], { timeout: 10000 });
+    await run('pm2', ['stop', 'panel-naive-mieru'], { timeout: 10000 });
     await waitForStatus(oldProbe, 502);
     const duringStop = bytes.slice();
     for (let attempt = 0; attempt < 12; attempt++) {
@@ -118,7 +118,7 @@ async function checkPanelRecovery(keep, peer) {
     }
     assert.ok(bytes.every((value, index) => value > duringStop[index]), 'both VPN sessions must carry traffic with the backend stopped');
   } finally {
-    try { await pm2('pm2', ['restart', 'panel-naive-mieru'], { timeout: 10000 }); }
+    try { await run('pm2', ['restart', 'panel-naive-mieru'], { timeout: 10000 }); }
     finally { running = false; }
     const error = await trafficResult;
     if (error) throw error;
@@ -130,6 +130,27 @@ async function checkPanelRecovery(keep, peer) {
   await Promise.all([echo(keep, 65536), echo(peer, 65536)]);
   assert.equal(serviceIds(), initialIds);
   console.log('Panel recovery: HTTP 200, 502 during real PM2 stop, 401 after restart, then 200 after login; both VPN streams stayed live');
+}
+
+async function checkPanelOnlyUpdate(keep, peer) {
+  let running = true;
+  let cycles = 0;
+  const traffic = (async () => {
+    while (running) {
+      await Promise.all([echo(keep, 65536), echo(peer, 65536)]);
+      cycles++;
+      await delay(125);
+    }
+  })().then(() => null, error => error);
+  try {
+    const report = await run('bash', [updateScript, '-y', '--panel-only'], { timeout: 110_000 });
+    assert.match(report.stdout, /proxy processes, executables and configs unchanged/);
+  } finally { running = false; }
+  const error = await traffic;
+  if (error) throw error;
+  assert.ok(cycles > 1, 'both existing tunnels must carry traffic during the update');
+  await Promise.all([echo(keep, 65536), echo(peer, 65536)]);
+  console.log('Panel-only update: both existing HTTP/2 VPN tunnels kept carrying data, and VPN service identities and files were unchanged');
 }
 
 async function main() {
@@ -180,6 +201,7 @@ async function main() {
   const fresh = await tunnel(client(), 'beta');
   await echo(fresh, 65536);
   await checkPanelRecovery(keep, peer);
+  await checkPanelOnlyUpdate(keep, peer);
   assert.ok(Number(property('IPIngressBytes')) >= 2 * 1048576);
   assert.ok(Number(property('IPEgressBytes')) >= 2 * 1048576);
   keep.end(); peer.end(); fresh.end();

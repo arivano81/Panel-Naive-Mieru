@@ -27,6 +27,7 @@
 'use strict';
 const fs   = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  \u2713 ' + m); } else { fail++; console.log('  \u2717 ' + m); } };
@@ -75,7 +76,7 @@ ok(reloadIdx > -1 && restartIdx > -1 && reloadIdx < restartIdx,
 // Reload is only attempted when the service is actually active (else restart).
 ok(/is-active caddy-naive/.test(fn),
    'checks the service is active before choosing reload');
-ok(/if \(isActive\(\) === 'active'\)/.test(fn),
+ok(/if \(initialState === 'active'\)/.test(fn),
    'reload path is gated on an active service');
 
 // The restart fallback must still guard against the "repeated too quickly" storm.
@@ -89,6 +90,39 @@ ok(/Caddy reload failed:[\s\S]*return \{ ok: false, error: lastCaddyError \}/.te
 const lastActive = fn.lastIndexOf('isActive()');
 ok(lastActive > restartIdx,
    'service liveness is re-verified after the reload/restart step');
+
+function exerciseReload(states) {
+  const commands = [];
+  let lastState;
+  const context = {
+    lastCaddyError: '',
+    validateCaddyfile: () => ({ ok: true }),
+    collectCaddyError: () => '',
+    execSync: command => {
+      commands.push(command);
+      if (command.includes('is-active')) {
+        lastState = states.shift() || lastState;
+        return Buffer.from(lastState);
+      }
+      return Buffer.alloc(0);
+    },
+    execFileSync: command => commands.push(command),
+  };
+  const result = vm.runInNewContext(`${fn}\napplyCaddyConfig()`, context);
+  return { result, commands };
+}
+
+const duringReload = exerciseReload(['active', 'reloading', 'active']);
+ok(duringReload.result.ok && !duringReload.commands.some(command => command.includes('restart')),
+   'a reload in progress after SIGUSR1 waits for readiness without restarting');
+const previousReload = exerciseReload(['reloading', 'active', 'active']);
+ok(previousReload.result.ok && previousReload.commands.some(command => command.includes('systemctl reload')) &&
+   !previousReload.commands.some(command => command.includes('restart')),
+   'an earlier reload in progress does not trigger a restart for the next update');
+const stuckReload = exerciseReload(['reloading']);
+ok(!stuckReload.result.ok && stuckReload.commands.filter(command => command === 'sleep').length === 30 &&
+   !stuckReload.commands.some(command => command.includes('restart')),
+   'a reload that never settles returns an error within the bounded wait');
 
 console.log('\n[2] systemd unit provides ExecReload (so `systemctl reload` works)');
 // install.sh and update.sh both write caddy-naive.service; both must define

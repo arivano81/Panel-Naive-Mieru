@@ -404,6 +404,12 @@ NODE
   subscription_b | cmp - "$work/hy2-before-binary-link"
   identities "$db" | cmp - "$work/hy2-switch-identities"
   unit_identity caddy-naive mita xray | cmp - "$work/hy2-switch-other-units"
-  api_write --data "$(jq -nc --arg domain "$domain" '{$domain}')" "$api/api/config" | jq -e .ok >/dev/null
+  response=$(api_write --no-fail -o "$work/hy2-switch-return.json" -w '%{http_code}' \
+    --data "$(jq -nc --arg domain "$domain" '{$domain}')" "$api/api/config")
+  if [[ $response != 200 ]]; then
+    jq -c '{error,code,tlsState,rolledBack}' "$work/hy2-switch-return.json" >&2
+    exit 1
+  fi
+  jq -e .ok "$work/hy2-switch-return.json" >/dev/null
   echo 'Hysteria2 selected a trusted pair at a different Caddy path and served the new domain with unchanged subscriptions'
 )

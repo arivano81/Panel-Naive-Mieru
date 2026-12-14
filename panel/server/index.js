@@ -844,12 +844,26 @@ function applyCaddyConfig({ reloadOnly = false } = {}) {
   // on every single edit. Reload an active service and let the transaction
   // restore the last Caddyfile if systemd rejects the reload request.
   const isActive = () => {
-    try { return execSync('systemctl is-active caddy-naive 2>/dev/null', { timeout: 5000 }).toString().trim(); }
-    catch (e) { return (e.stdout ? e.stdout.toString().trim() : '') || 'inactive'; }
+    const readState = () => {
+      try { return execSync('systemctl is-active caddy-naive 2>/dev/null', { timeout: 5000 }).toString().trim(); }
+      catch (error) { return error.stdout?.toString().trim() || 'unknown'; }
+    };
+    let active = readState();
+    // ExecReload sends SIGUSR1 and can return before Caddy sends READY=1.
+    for (let attempt = 0; active === 'reloading' && attempt < 30; attempt++) {
+      execFileSync('sleep', ['0.1'], { timeout: 1000 });
+      active = readState();
+    }
+    return active;
   };
 
   let reloaded = false;
-  if (isActive() === 'active') {
+  const initialState = isActive();
+  if (!['active', 'inactive', 'failed'].includes(initialState)) {
+    lastCaddyError = `Caddy did not settle before applying the configuration (${initialState})`;
+    return { ok: false, error: lastCaddyError };
+  }
+  if (initialState === 'active') {
     try {
       // Graceful in-place reload — no listener teardown, no cert re-provision.
       execSync('systemctl reload caddy-naive', { timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });

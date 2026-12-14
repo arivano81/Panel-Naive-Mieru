@@ -297,7 +297,10 @@ NODE
 
   source "$root/tests/hy2-quic-close-canary.sh"
 
-  cert_dir="/var/lib/caddy/caddy/certificates/vertaflux-fixture/$domain"
+  trap 'echo "Hysteria2 certificate fixture failed at line $LINENO" >&2; journalctl -u hysteria-server -u caddy-cert-watcher -n 25 --no-pager >&2' ERR
+  # Caddy applies its own directory permissions elsewhere in the VM. Give
+  # this fixture a traversable storage root and keep both files private.
+  cert_dir="/var/lib/vertaflux-hy2-fixture/caddy/certificates/$domain"
   install -d -o caddy -g caddy -m 0755 "$cert_dir"
   cert="$cert_dir/$domain.crt"
   key="$cert_dir/$domain.key"
@@ -308,6 +311,7 @@ NODE
   printf '[Service]\nType=oneshot\nExecStart=/bin/systemctl restart hysteria-server.service\n' \
     > /etc/systemd/system/caddy-cert-watcher.service
   bash "$panel/scripts/hy2-cert-access.sh" --install
+  echo 'Hysteria2 certificate watcher installed in fixture'
   systemctl restart hysteria-server
   unit_identity caddy-naive mita hysteria-server xray > "$work/hy2-rotation-units"
   start_client live-b 19034

@@ -7,7 +7,10 @@ if [[ ${1:-} == --grant ]]; then
     if ! runuser -u hysteria -- test -r "$file"; then
       # Use the certificate owner's privileges, even though ExecStartPre runs as root.
       runuser -u caddy -- /usr/bin/setfacl -m u:hysteria:r -- "$file"
-      runuser -u hysteria -- test -r "$file"
+      if ! runuser -u hysteria -- test -r "$file"; then
+        echo 'Hysteria2 cannot read the Caddy TLS files after granting access; check directory permissions' >&2
+        exit 1
+      fi
     fi
   done
   exit 0

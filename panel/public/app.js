@@ -3720,12 +3720,22 @@ async function runDiagnostics() {
 
     el('diag-network').innerHTML = (data.network || []).map(item => {
       const ok = item.dnsOk && item.certificate?.ok;
-      const dns = item.addresses?.length ? item.addresses.join(', ') : (item.dnsError || 'unresolved');
-      const tls = item.certificate?.ok
-        ? t('diagnostics.certificateDays', { days: item.certificate.daysRemaining })
-        : (item.certificate?.error || 'TLS failed');
-      return healthRow(`${item.role}: ${item.host}:${item.port}`, ok ? 'ok' : 'warn',
-        `DNS: ${dns} · TLS: ${tls}`);
+      const describe = cert => [
+        cert.ok ? t('diagnostics.certificateDays', { days: cert.daysRemaining }) : cert.error,
+        cert.issuer, cert.validTo ? fmtDate(cert.validTo) : '',
+      ].filter(Boolean).join(' · ');
+      const roles = (item.roles || [item.role]).map(role => t('diagnostics.endpoint_' + role)).join(' / ');
+      if (item.dnsError === 'public-address-unset')
+        return healthRow(roles, 'warn', t('diagnostics.publicAddressUnset'));
+      const details = [
+        `A: ${item.ipv4?.join(', ') || '—'} · AAAA: ${item.ipv6?.join(', ') || '—'}`,
+        item.dnsError,
+        !item.dnsOk && item.expectedIp && t('diagnostics.expectedEndpointIp', { ip: item.expectedIp }),
+        item.certificate && `${t('diagnostics.tlsViaDns')}${item.probeAddress ? ' (' + item.probeAddress + ')' : ''}: ${describe(item.certificate)}`,
+        item.localCertificate && `${t('diagnostics.tlsLoopback')}: ${describe(item.localCertificate)}`,
+        item.sameCertificate === false && t('diagnostics.certificatesDiffer'),
+      ].filter(Boolean).join(' · ');
+      return healthRow(`${roles}: ${item.host}:${item.port}`, ok ? 'ok' : 'warn', details);
     }).join('') || `<p class="text-muted">${t('diagnostics.noDomains')}</p>`;
 
     el('diag-ports').innerHTML = `

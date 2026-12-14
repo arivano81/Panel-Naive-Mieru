@@ -72,4 +72,4 @@ async function readHy2OnlineClients(config, user, token, fetchOnline = fetch) {
   } catch { return null; }
 }
 
-module.exports = { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess, hy2ClientId, hy2Username, authenticateHy2, readHy2OnlineClients };
+module.exports = { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, readHy2Block, hy2AuthMode, hy2StatsAccess, hy2ClientId, hy2Username, authenticateHy2, readHy2OnlineClients };

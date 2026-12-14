@@ -52,6 +52,7 @@ const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, 
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
 const { checkDnsTls, diagnosticTargets } = require('./networkDiagnostics');
 const { readAcmeDiagnostics } = require('./acmeDiagnostics');
+const { inspectHy2Tls } = require('./hy2Tls');
 const { buildUserConnectionDiagnostics, selectedProtocols } = require('./connectionDiagnostics');
 const { applyFileTransaction } = require('./fileTransaction');
 const { applyMultiFileTransaction } = require('./multiFileTransaction');
@@ -1437,6 +1438,11 @@ function shredFile(fp) {
 // so unrelated formatting/comments are untouched.
 const HY2_CONFIG = '/etc/hysteria/config.yaml';
 
+function configuredHy2Tls(host) {
+  try { return inspectHy2Tls(fs.readFileSync(HY2_CONFIG, 'utf8'), host); }
+  catch { return { state: 'unverified_config' }; }
+}
+
 // The panel runs as root; hysteria-server runs as the dedicated `hysteria`
 // system user (cascade owner-match, since v1.8.4). fs.writeFileSync therefore
 // creates config files owned root:root, which the service user then cannot
@@ -2511,6 +2517,13 @@ function changePanelConfig(req, res) {
   let endpoints;
   try { endpoints = endpointChanges(req.body, cfg); }
   catch (error) { return res.status(400).json({ error: error.message }); }
+  if (endpoints.domain && endpoints.domain !== cfg.domain && cfg.stack?.hy2 && hy2Installed()) {
+    const tls = configuredHy2Tls(endpoints.domain);
+    if (tls.state !== 'matches') return res.status(409).json({
+      error: 'Hysteria2 TLS is not ready for the requested VPN domain',
+      code: 'HY2_TLS_DOMAIN_UNVERIFIED', tlsState: tls.state,
+    });
+  }
 
   // The first-run flag is deliberately one-way through the public API. A
   // malformed value cannot suppress onboarding, and an authenticated client
@@ -6959,6 +6972,7 @@ async function collectCompleteDiagnostics({ includeAcme = false } = {}) {
     includeAcme ? readAcmeDiagnostics(diagnosticTargets(config).map(target => target.host)) : null,
   ]);
   report.network = network;
+  if (config.stack?.hy2 && report.ports.hy2Installed) report.hy2Tls = configuredHy2Tls(config.domain);
   if (acme) report.acme = acme;
   return report;
 }

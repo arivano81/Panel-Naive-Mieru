@@ -168,6 +168,8 @@ Recommendations are editable and stored in a bounded, secret-free history. Apply
 does not restart unrelated VPN services. Hysteria2 remains opt-in and is installed from Settings;
 existing users receive it when the administrator enables the protocol for them.
 
+When Hysteria2 uses Caddy TLS files, VertaFlux restores read access after rotation at the same paths. Before changing the public VPN domain with Hysteria2 enabled, configure a certificate whose SAN already covers the new name. The panel checks the name, validity period, and matching private key. Hysteria2's standalone ACME setup requires a separate domain-change procedure.
+
 In the Hysteria2 card, choose **Enable user updates without restarting Hysteria2** to switch existing installations to live authorization. The switch restarts Hysteria2 once. Subsequent user changes apply while other sessions remain connected, and existing client profiles remain valid. Live authorization requires a running panel for new connections.
 
 VertaFlux stores per-user Hysteria2 upload and download totals in SQLite and includes them in the shared quota. It samples when the statistics page is viewed and every minute in the background. During a normal stop, systemd takes a final sample even if the panel is offline. After a crash, data from the most recent successful sample survives. Traffic lost to a restart before the upgrade cannot be recovered.

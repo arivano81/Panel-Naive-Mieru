@@ -43,6 +43,15 @@ assert.strictEqual(sampled(2).protocols[0].onlineClients, 2);
 assert.strictEqual(sampled(0).protocols[0].onlineClients, 0);
 assert.strictEqual(sampled(undefined).protocols[0].onlineClients, null);
 assert(!Object.hasOwn(ready.protocols[0], 'onlineClients'));
+const hy2Diagnostics = {
+  ...diagnostics, services: { ...diagnostics.services, hysteria2: 'active' },
+  ports: { ...diagnostics.ports, hy2Installed: true, hy2: true },
+};
+for (const state of ['matches', 'name_mismatch', 'standalone_acme']) {
+  const result = buildUserConnectionDiagnostics(hy2User, { stack: { hy2: true } },
+    { ...hy2Diagnostics, hy2Tls: { state } }, access);
+  assert.equal(result.ready, state === 'matches', 'Hysteria2 readiness follows its own certificate');
+}
 
 const root = path.resolve(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'panel/server/index.js'), 'utf8');

@@ -100,9 +100,9 @@ NODE
   }
   hy_pid() { systemctl show hysteria-server -p MainPID --value; }
   start_client() {
-    local name=$1 socks=$2 client_bin=${3:-$hybin} ca=${4:-}
+    local name=$1 socks=$2 client_bin=${3:-$hybin} ca=${4:-} server_name=${5:-$domain}
     jq -nc --arg server "127.0.0.1:$hy_port" --arg auth "$name:fixture-hy2-password" \
-      --arg sni "$domain" --arg listen "127.0.0.1:$socks" \
+      --arg sni "$server_name" --arg listen "127.0.0.1:$socks" \
       --arg ca "$ca" '{$server,$auth,tls:({$sni} + if $ca == "" then {} else {$ca} end),socks5:{$listen}}' > "$work/hy2-client-$socks.json"
     "$client_bin" client --config "$work/hy2-client-$socks.json" > "$work/hy2-client-$socks.log" 2>&1 &
     children+=("$!")
@@ -317,8 +317,9 @@ NODE
   start_client live-b 19034
   begin_stream rotation 19034
   rotation_stream=$stream_pid
+  next_domain=next-vpn.vertaflux.test
   openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=$domain" \
-    -addext "subjectAltName=DNS:$domain" -keyout "$work/hy2-renewed.key" -out "$work/hy2-renewed.crt" 2>/dev/null
+    -addext "subjectAltName=DNS:$domain,DNS:$next_domain" -keyout "$work/hy2-renewed.key" -out "$work/hy2-renewed.crt" 2>/dev/null
   for file in "$cert" "$key"; do
     install -o caddy -g caddy -m 0600 "$work/hy2-renewed.${file##*.}" "$file.new"
     mv -f "$file.new" "$file"
@@ -339,4 +340,25 @@ NODE
   unit_identity caddy-naive mita hysteria-server xray | cmp - "$work/hy2-rotation-units"
   subscription_b | cmp - "$work/hy2-before-binary-link"
   echo 'Hysteria2 served the replacement certificate without restarting or interrupting an existing stream'
+
+  cp "$config" "$work/hy2-before-domain-panel.json"
+  cp /etc/caddy-naive/Caddyfile "$work/hy2-before-domain-Caddyfile"
+  cp /etc/hysteria/config.yaml "$work/hy2-before-domain.yaml"
+  response=$(api_write --no-fail -o "$work/hy2-domain-rejected.json" -w '%{http_code}' \
+    --data '{"domain":"uncovered.vertaflux.test"}' "$api/api/config")
+  [[ $response == 409 ]]
+  jq -e '.code == "HY2_TLS_DOMAIN_UNVERIFIED" and .tlsState == "name_mismatch"' "$work/hy2-domain-rejected.json" >/dev/null
+  cmp "$config" "$work/hy2-before-domain-panel.json"
+  cmp /etc/caddy-naive/Caddyfile "$work/hy2-before-domain-Caddyfile"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  api_write --data "$(jq -nc --arg domain "$next_domain" '{$domain}')" "$api/api/config" | jq -e .ok >/dev/null
+  token_b=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='live-b';")
+  curl -fsS "$api/sub/$token_b?client=karing" | jq -e --arg host "$next_domain" \
+    'any(.outbounds[]; .type == "hysteria2" and .server == $host and .tls.server_name == $host)' >/dev/null
+  start_client live-b 19036 "$hybin" "$work/hy2-renewed.crt" "$next_domain"
+  cmp /etc/hysteria/config.yaml "$work/hy2-before-domain.yaml"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  unit_identity caddy-naive mita hysteria-server xray | cmp - "$work/hy2-rotation-units"
+  api_write --data "$(jq -nc --arg domain "$domain" '{$domain}')" "$api/api/config" | jq -e .ok >/dev/null
+  echo 'Hysteria2 rejected a domain missing from SAN and issued working profiles for a covered domain without restarting VPN services'
 )

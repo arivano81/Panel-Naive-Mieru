@@ -2204,7 +2204,7 @@ async function saveSubBaseUrl() {
   const btn = document.querySelector('[data-action="save-sub-base-url"]');
   setBtnBusy(btn, true);
   try {
-    await api('POST', '/api/config', { subBaseUrl: raw, domain, adminEmail });
+    await api('POST', '/api/config', { subBaseUrl: raw, domain, adminEmail }, { silent: true });
     const config = await api('GET', '/api/config');
     state.config = config;
     el('s-vpn-domain').value = config.domain || '';
@@ -2213,7 +2213,10 @@ async function saveSubBaseUrl() {
     showMsg('sub-base-url-msg', t('settings.subDomainSaved') || 'Sub-домен сохранён', true);
     toast(t('settings.subDomainSaved') || 'Sub-домен сохранён', 'success');
   } catch (err) {
-    showMsg('sub-base-url-msg', err.message, false);
+    const message = err.code === 'HY2_TLS_DOMAIN_UNVERIFIED'
+      ? t('settings.hy2DomainBlocked') + ' ' + t('diagnostics.hy2Tls_' + err.tlsState)
+      : err.message;
+    showMsg('sub-base-url-msg', message, false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -3738,6 +3741,12 @@ async function runDiagnostics() {
       ].filter(Boolean).join(' · ');
       return healthRow(`${roles}: ${item.host}:${item.port}`, ok ? 'ok' : 'warn', details);
     }).join('') || `<p class="text-muted">${t('diagnostics.noDomains')}</p>`;
+    if (data.hy2Tls) {
+      const { state: tlsState, validTo } = data.hy2Tls;
+      const detail = [t('diagnostics.hy2Tls_' + tlsState), validTo && fmtDate(validTo)].filter(Boolean).join(' · ');
+      el('diag-network').insertAdjacentHTML('beforeend', healthRow('Hysteria2 TLS',
+        tlsState === 'matches' ? 'ok' : 'warn', detail));
+    }
 
     const acme = data.acme;
     el('diag-acme').innerHTML = (acme?.events || []).map(event => {
@@ -4004,7 +4013,10 @@ async function api(method, path, body, apiOpts = {}) {
     const msg = (typeof data === 'object' && data.error) ? data.error : String(data);
     const errMsg = msg || `HTTP ${res.status}`;
     if (!apiOpts.silent) toast(errMsg, 'error');   // Bug 10: always show toast on error
-    throw new Error(errMsg);
+    const error = new Error(errMsg);
+    if (typeof data?.code === 'string') error.code = data.code;
+    if (error.code === 'HY2_TLS_DOMAIN_UNVERIFIED') error.tlsState = data.tlsState;
+    throw error;
   }
   return data;
 }

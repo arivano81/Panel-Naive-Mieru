@@ -89,8 +89,10 @@ console.log('\n[1b] install_hysteria.sh: cert search covers /var/lib/caddy/caddy
   // successful cert path still writes real tls: block + cert-watcher
   ok(/tls:\s*\n\s*cert: \$\{CADDY_CERT_DIR\}\/\$\{DOMAIN\}\.crt/.test(hy2Src),
      'writes real tls: block pointing at discovered cert dir');
-  ok(/caddy-cert-watcher\.path/.test(hy2Src),
-     'sets up caddy-cert-watcher.path to restart Hy2 on cert renewal');
+  const certAccess = fs.readFileSync(path.join(ROOT, 'panel/scripts/hy2-cert-access.sh'), 'utf8');
+  ok(/caddy-cert-watcher/.test(certAccess) && certAccess.includes('ExecStart=/usr/bin/bash $helper --refresh') &&
+     !/^ExecStart=.*restart hysteria-server/m.test(certAccess + hy2Src),
+     'certificate rotation updates access through the watcher');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

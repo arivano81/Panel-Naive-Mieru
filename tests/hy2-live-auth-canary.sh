@@ -22,6 +22,7 @@
   "$candidate" version >/dev/null
   install -m 0755 "$previous" "$hybin"
   id hysteria >/dev/null 2>&1 || useradd --system --user-group hysteria
+  usermod -aG caddy hysteria
   install -d -m 0750 -o root -g hysteria /etc/hysteria
   install -m 0640 -o root -g hysteria "$work/tls.key" /etc/hysteria/fixture.key
   cat >/etc/hysteria/config.yaml <<EOF
@@ -99,10 +100,10 @@ NODE
   }
   hy_pid() { systemctl show hysteria-server -p MainPID --value; }
   start_client() {
-    local name=$1 socks=$2 client_bin=${3:-$hybin}
+    local name=$1 socks=$2 client_bin=${3:-$hybin} ca=${4:-}
     jq -nc --arg server "127.0.0.1:$hy_port" --arg auth "$name:fixture-hy2-password" \
       --arg sni "$domain" --arg listen "127.0.0.1:$socks" \
-      '{$server,$auth,tls:{$sni},socks5:{$listen}}' > "$work/hy2-client-$socks.json"
+      --arg ca "$ca" '{$server,$auth,tls:({$sni} + if $ca == "" then {} else {$ca} end),socks5:{$listen}}' > "$work/hy2-client-$socks.json"
     "$client_bin" client --config "$work/hy2-client-$socks.json" > "$work/hy2-client-$socks.log" 2>&1 &
     children+=("$!")
     for _ in {1..24}; do
@@ -295,4 +296,43 @@ NODE
   start_client live-b 19014
 
   source "$root/tests/hy2-quic-close-canary.sh"
+
+  cert_dir="/var/lib/caddy/caddy/certificates/vertaflux-fixture/$domain"
+  install -d -o caddy -g caddy -m 0755 "$cert_dir"
+  cert="$cert_dir/$domain.crt"
+  key="$cert_dir/$domain.key"
+  install -o caddy -g caddy -m 0600 /usr/local/share/ca-certificates/vertaflux-canary.crt "$cert"
+  install -o caddy -g caddy -m 0600 "$work/tls.key" "$key"
+  sed -i "s|^  cert: .*|  cert: $cert|; s|^  key: .*|  key: $key|" /etc/hysteria/config.yaml
+  # Cover replacing the watcher shipped by earlier versions.
+  printf '[Service]\nType=oneshot\nExecStart=/bin/systemctl restart hysteria-server.service\n' \
+    > /etc/systemd/system/caddy-cert-watcher.service
+  bash "$panel/scripts/hy2-cert-access.sh" --install
+  systemctl restart hysteria-server
+  unit_identity caddy-naive mita hysteria-server xray > "$work/hy2-rotation-units"
+  start_client live-b 19034
+  begin_stream rotation 19034
+  rotation_stream=$stream_pid
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=$domain" \
+    -addext "subjectAltName=DNS:$domain" -keyout "$work/hy2-renewed.key" -out "$work/hy2-renewed.crt" 2>/dev/null
+  for file in "$cert" "$key"; do
+    install -o caddy -g caddy -m 0600 "$work/hy2-renewed.${file##*.}" "$file.new"
+    mv -f "$file.new" "$file"
+  done
+  for _ in {1..40}; do
+    if runuser -u hysteria -- test -r "$cert" && runuser -u hysteria -- test -r "$key"; then break; fi
+    sleep 0.25
+  done
+  runuser -u hysteria -- test -r "$key"
+  if runuser -u nobody -- test -r "$key"; then
+    echo 'The rotated key must remain private' >&2
+    exit 1
+  fi
+  start_client live-b 19035 "$hybin" "$work/hy2-renewed.crt"
+  touch "$work/hy2-release-rotation"
+  wait "$rotation_stream"
+  grep -qx after "$work/hy2-stream-rotation"
+  unit_identity caddy-naive mita hysteria-server xray | cmp - "$work/hy2-rotation-units"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  echo 'Hysteria2 served the replacement certificate without restarting or interrupting an existing stream'
 )

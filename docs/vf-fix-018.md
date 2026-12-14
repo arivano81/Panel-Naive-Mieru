@@ -12,7 +12,7 @@
 | 04 | `renderPanelBlock` и `renderSubBlock`; FIX-008/011 | PARTIAL. При закрытом admin сохраняются публичные блоки. Подтвердить обоими TLS endpoint на изолированном стенде. |
 | 05 | `caddyTemplate.js`, транзакция `applyCaddyTransaction`; FIX-008/009 | PARTIAL. Исправлена дублирующая секция подписок на общем домене. Нужна проверка маршрутов и трафика с рабочим Caddy. |
 | 06 | `networkDiagnostics.js` проверяет выдаваемый TLS | MISSING. Управление выдачей требует отдельной проверки возможностей закреплённой сборки Caddy. |
-| 07 | Скрипт доступа Hysteria2 к сертификатам и тест `hy2-cert-access.sh`; FIX-003/004 | UNVERIFIED для смены домена. Проверить потребителей после ротации. |
+| 07 | `hy2-cert-access.sh`, `caddy-cert-watcher.path`, `hy2-live-auth-canary.sh`; FIX-003/004 | PARTIAL. При замене пары на прежнем пути watcher восстанавливает ACL. Hysteria2 читает новую пару при следующем подключении. Переход на сертификат с другим путём и доменом остаётся отдельной задачей. |
 | 08 | `backupRestore.js` и `update.sh` сохраняют настройки и данные; FIX-015 | PARTIAL. Проверить перенос между IP и отдельно сохранение серверной идентичности REALITY. |
 | 09 | `applyAllConfigs`, `buildCaddyfile` и прямой генератор обновления; FIX-009 | PARTIAL. Добавлена защита от перегенерации Caddy при потерянном публичном адресе. Проверить CRUD и reboot. |
 | 10 | `saveAndApplyCaddySettings` и `fileTransaction.js`; FIX-009 | PARTIAL. Применяется существующий откат файлов. Нужна проверка асинхронных отказов ACME. |

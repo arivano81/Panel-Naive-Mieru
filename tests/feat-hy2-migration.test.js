@@ -551,13 +551,14 @@ console.log('\n[14] Subscription link: sub_token, /sub route, universal Hy2, sub
      'server: admin sub-link helper route present (auth-gated)');
   ok(/function subBaseUrl\(/.test(serverSrc),
      'server: subBaseUrl() resolves configured domain with fallback');
-  ok(/base = `https:\/\/\$\{cfg\.domain/.test(serverSrc),
+  ok(serverSrc.includes('hasPublicVpnHost(cfg.domain) ? `https://${cfg.domain}`'),
      'server: subBaseUrl falls back to the panel domain when unset');
 
   // ── subBaseUrl config plumbing ────────────────────────────────────────────
   ok(/subBaseUrl: ''/.test(serverSrc),
      'server: subBaseUrl default present in config defaults');
-  ok(/'subBaseUrl'\]\.forEach/.test(serverSrc) || /'fakeSiteUrl','subBaseUrl'/.test(serverSrc),
+  ok(serverSrc.includes('endpointChanges(req.body, cfg)') &&
+     serverSrc.includes('Object.assign(cfg, endpoints)'),
      'server: POST /api/config accepts subBaseUrl');
 
   // ── Caddy sub-domain block ────────────────────────────────────────────────

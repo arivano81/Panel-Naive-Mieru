@@ -54,6 +54,7 @@ const NAMES = ['normalizeBonusLinks', 'enabledBonusUrls',
 
 const sandbox = {
   ...require('../panel/server/vlessProfiles'),
+  ...require('../panel/server/publicEndpoints'),
   encodeURIComponent,
   parseInt, parseFloat, Number, Math, Buffer, isNaN, Array, Date, JSON,
   crypto: require('crypto'),

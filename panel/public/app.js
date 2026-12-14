@@ -1733,6 +1733,8 @@ async function loadSettings() {
       transport: cfg.udpEnabled ? 'TCP_UDP' : 'TCP', trafficPattern: cfg.trafficPattern || 'NOOP' });
     const subBaseEl = el('s-sub-base-url');
     if (subBaseEl) subBaseEl.value = cfg.subBaseUrl || '';
+    el('s-vpn-domain').value = cfg.domain || '';
+    el('s-acme-email').value = cfg.adminEmail || '';
     const flagEl = el('s-server-flag');
     if (flagEl) flagEl.value = cfg.serverFlag || '';   // v1.9.4
     const fakeSiteEl = el('s-fake-site-url');
@@ -2195,19 +2197,21 @@ async function applyCaddyTuning() {
 // Caddy provisions the sub-domain TLS cert + reverse_proxies /sub/* to the panel.
 async function saveSubBaseUrl() {
   const raw = (el('s-sub-base-url').value || '').trim();
-  // Light client-side validation: allow empty, else must look like a URL/host.
-  if (raw && !/^([a-z]+:\/\/)?[a-z0-9.-]+(\.[a-z]{2,})(:\d+)?(\/.*)?$/i.test(raw)) {
-    showMsg('sub-base-url-msg', t('settings.subDomainInvalid') || 'Неверный URL/домен', false);
-    return;
-  }
+  const domain = el('s-vpn-domain').value.trim();
+  const adminEmail = el('s-acme-email').value.trim();
+  if (raw !== (state.config?.subBaseUrl || '') &&
+      !confirm(t('settings.subDomainChangeConfirm'))) return;
   const btn = document.querySelector('[data-action="save-sub-base-url"]');
   setBtnBusy(btn, true);
   try {
-    const res = await api('POST', '/api/config', { subBaseUrl: raw });
-    state.config = { ...state.config, subBaseUrl: raw };
+    await api('POST', '/api/config', { subBaseUrl: raw, domain, adminEmail });
+    const config = await api('GET', '/api/config');
+    state.config = config;
+    el('s-vpn-domain').value = config.domain || '';
+    el('s-acme-email').value = config.adminEmail || '';
+    el('s-sub-base-url').value = config.subBaseUrl || '';
     showMsg('sub-base-url-msg', t('settings.subDomainSaved') || 'Sub-домен сохранён', true);
     toast(t('settings.subDomainSaved') || 'Sub-домен сохранён', 'success');
-    void res;
   } catch (err) {
     showMsg('sub-base-url-msg', err.message, false);
   } finally {

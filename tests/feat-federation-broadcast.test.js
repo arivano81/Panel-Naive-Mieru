@@ -86,7 +86,7 @@ ok(/app\.post\('\/api\/federation\/provision', fedLimiter,/.test(serverSrc),
      'falls back to the email local-part only when the hub sent no usable username');
   ok(/for \(let i = 2; getUserByUsername\(username\); i\+\+\)/.test(seg),
      'username is de-collided ONLY on a genuine clash so a provision never 409s');
-  ok(/subLink: token \? `\$\{subBaseUrl\(\)\}\/sub\/\$\{token\}`/.test(seg),
+  ok(seg.includes('subLink: userSubscriptionLink({ sub_token: token })'),
      'returns the ready-to-share sub link for this node');
   ok(/catch \(e\) \{[\s\S]*provision failed on node/.test(seg),
      'internal errors are caught → clean JSON 500 (never throws to the peer)');

@@ -109,8 +109,8 @@ ok(/desiredCaddyfile\s*=\s*buildCaddyfile\(/.test(cfgSlice),
    'desired Caddyfile is rendered for the drift comparison');
 ok(/readFileSync\(\s*resolvedCaddyFile/.test(cfgSlice),
    'on-disk Caddyfile is read for the drift comparison');
-ok(/if\s*\(\s*subChanged\s*\|\|\s*fakeChanged\s*\|\|\s*driftHeal\s*\)/.test(cfgSlice),
-   'rebuild guard is subChanged || fakeChanged || driftHeal');
+ok(cfgSlice.includes('if (subChanged || fakeChanged || driftHeal || Object.keys(endpoints).length)'),
+   'the rebuild covers drift and changes to all public endpoint settings');
 ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile\)/.test(cfgSlice),
    'rebuild reuses the already-rendered desiredCaddyfile (no double build)');
 ok(/\[HEAL\]/.test(cfgSlice),

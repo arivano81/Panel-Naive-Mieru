@@ -725,6 +725,9 @@ const FAKE_SITE    = process.env.RB_FAKE_SITE;
 const db  = new Database(DB_PATH, { readonly: true });
 const cfg = JSON.parse(fs.readFileSync(PANEL_CONFIG, 'utf8'));
 const templateDir = require('node:path').dirname(TEMPLATE_JS);
+const endpointModule = require('node:path').join(templateDir, 'publicEndpoints.js');
+if (fs.existsSync(endpointModule) && !require(endpointModule).hasPublicVpnHost(cfg.domain))
+  throw new Error('Public VPN address is missing; existing Caddy configuration was kept');
 const accessModule = require('node:path').join(templateDir, 'userAccess.js');
 const userAccessActive = fs.existsSync(accessModule) ? require(accessModule).userAccessActive : () => true;
 

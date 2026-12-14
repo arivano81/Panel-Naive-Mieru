@@ -62,6 +62,7 @@ ok(Buffer.from(renderXray(base)).equals(Buffer.from(renderXray(disabled))),
 
 const sandbox = {
   ...require('../panel/server/vlessProfiles'),
+  ...require('../panel/server/publicEndpoints'),
   ...require('../panel/server/userAccess'),
   ...require('../panel/server/mieruUsers'),
   cfg: { ...base, stack: { ...base.stack } }, getAllUsers: () => users,

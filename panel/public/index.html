@@ -660,6 +660,16 @@
           <div class="card-header" data-i18n="settings.subDomainTitle">Subscription Domain (Sub-ссылка)</div>
           <div class="card-body">
             <p class="card-desc" data-i18n="settings.subDomainDesc">Optional dedicated domain for client subscription links (e.g. https://sub.example.com). Leave empty to serve sub-links from the panel domain. Caddy auto-provisions the TLS certificate.</p>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="s-vpn-domain" data-i18n="settings.vpnDomainField">Публичный домен VPN</label>
+                <input type="text" id="s-vpn-domain" placeholder="vpn.example.com" />
+              </div>
+              <div class="form-group">
+                <label for="s-acme-email" data-i18n="settings.acmeEmailField">Email для ACME</label>
+                <input type="email" id="s-acme-email" placeholder="admin@example.com" />
+              </div>
+            </div>
             <div class="form-group">
               <label data-i18n="settings.subDomainLabel">Sub base URL</label>
               <input type="text" id="s-sub-base-url" placeholder="https://sub.example.com" />

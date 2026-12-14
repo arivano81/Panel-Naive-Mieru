@@ -217,7 +217,7 @@ function subHostFromCfg(cfg) {
 
 function renderSubBlock(cfg) {
   const host = subHostFromCfg(cfg);
-  if (!host) return '';
+  if (!host || host.toLowerCase().replace(/:443$/, '') === String(cfg.domain || '').toLowerCase()) return '';
   const email     = String(cfg.adminEmail || '').trim();
   const panelPort = parseInt(cfg.panelPort, 10) || 3000;
   // v1.9.6: also expose the federation NODE endpoints on the sub domain. They are

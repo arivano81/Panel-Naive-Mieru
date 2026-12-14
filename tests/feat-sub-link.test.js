@@ -47,7 +47,7 @@ function extractFn(src, name) {
 const NAMES = ['buildMierusLink', 'buildHy2Link', 'buildNaiveLink',
                'buildShadowrocketHttpsLink',
                'buildUserUris', 'buildSingboxConfig', 'detectSubClient',
-               'buildSubUserinfo', 'subBaseUrl',
+               'buildSubUserinfo', 'subBaseUrl', 'userSubscriptionLink',
                // v1.9.2: buildSingboxConfig now folds the user's enabled bonus
                // links into the sing-box JSON, so its dependency chain
                // (normalizeBonusLinks → enabledBonusUrls → bonusUrlToSingboxOutbound)
@@ -68,6 +68,7 @@ const NAMES = ['buildMierusLink', 'buildHy2Link', 'buildNaiveLink',
 // Mocked runtime environment.
 const sandbox = {
   ...require('../panel/server/vlessProfiles'),
+  ...require('../panel/server/publicEndpoints'),
   measuredUsageMB: require('../panel/server/userAccess').measuredUsageMB,
   encodeURIComponent,
   parseInt,
@@ -255,6 +256,44 @@ console.log('\n[sub-link] subBaseUrl resolution (dedicated domain vs panel fallb
   sandbox.cfg.subBaseUrl = 'sub.example.com';
   ok(vm.runInContext('subBaseUrl()', sandbox) === 'https://sub.example.com', 'bare host → https:// prefixed');
   sandbox.cfg.subBaseUrl = '';
+}
+
+console.log('\n[VF-FIX-018] Recover public VPN settings without reissuing subscriptions');
+{
+  sandbox.cfg.domain = 'localhost';
+  sandbox.cfg.subBaseUrl = 'https://sub.example.test';
+  sandbox.__recover = { ...mkUser(['naive', 'mieru']), sub_token: 'fixture-token' };
+  const link = vm.runInContext('userSubscriptionLink(__recover)', sandbox);
+  const before = vm.runInContext('buildUserUris(__recover)', sandbox);
+  const outbounds = () => vm.runInContext('buildProxyOutbounds(__recover).proxyOutbounds', sandbox);
+  ok(before.length === 1 && before[0].startsWith('mierus://') &&
+     !outbounds().some(profile => profile.type === 'naive'),
+     'missing domain suppresses localhost NaiveProxy in URI and JSON while keeping Mieru');
+  Object.assign(sandbox.cfg, sandbox.endpointChanges({
+    domain: 'VPN.Example.Test.', adminEmail: 'admin@example.test',
+  }, sandbox.cfg));
+  const after = vm.runInContext('buildUserUris(__recover)', sandbox);
+  ok(after.length === 2 && after[1] === before[0] &&
+     outbounds().some(profile => profile.type === 'naive' &&
+       profile.server === 'vpn.example.test' && profile.tls.server_name === 'vpn.example.test'),
+     'recovering the domain restores NaiveProxy at the correct address');
+  ok(link === 'https://sub.example.test/sub/fixture-token' &&
+     link === vm.runInContext('userSubscriptionLink(__recover)', sandbox),
+     'the existing subscription URL and token are preserved');
+  sandbox.cfg.domain = 'localhost';
+  sandbox.cfg.subBaseUrl = '';
+  ok(vm.runInContext('userSubscriptionLink(__recover)', sandbox) === null,
+     'missing public settings never produce a localhost subscription URL');
+  for (const [input, current, expected] of [
+    [{ domain: 'https://vpn.example.test/path' }, {}, /public DNS name/],
+    [{ subBaseUrl: 'https://sub.example.test/api' }, {}, /without a path/],
+    [{ adminEmail: 'admin@localhost' }, {}, /ACME email/],
+    [{ domain: 'admin.example.test' }, { exposePanel: true, panelDomain: 'admin.example.test' }, /separate DNS name/],
+  ]) {
+    let message = '';
+    try { sandbox.endpointChanges(input, current); } catch (error) { message = error.message; }
+    ok(expected.test(message), 'public endpoint settings reject ' + Object.keys(input)[0] + ' conflicts or invalid syntax');
+  }
 }
 
 console.log('\nResult: ' + pass + ' passed, ' + fail + ' failed');

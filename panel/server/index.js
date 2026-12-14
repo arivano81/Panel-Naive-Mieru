@@ -66,6 +66,7 @@ const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   validateXrayConfigFile, normalizeXrayLogLevel } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { VLESS_PROFILES, validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
+const { endpointChanges, hasPublicVpnHost } = require('./publicEndpoints');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
   hy2ClientId, authenticateHy2, readHy2OnlineClients } = require('./hy2Auth');
@@ -332,14 +333,15 @@ function getUserById(id) {
 // Always returns a value WITHOUT a trailing slash.
 function subBaseUrl() {
   let base = String(cfg.subBaseUrl || '').trim();
-  if (!base) base = `https://${cfg.domain || 'localhost'}`;
+  if (!base) base = hasPublicVpnHost(cfg.domain) ? `https://${cfg.domain}` : '';
+  if (!base) return '';
   // Normalize: ensure a scheme, strip trailing slashes.
   if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
   return base.replace(/\/+$/, '');
 }
 
 function userSubscriptionLink(user, base = subBaseUrl()) {
-  return user.sub_token ? `${base}/sub/${user.sub_token}` : null;
+  return base && user.sub_token ? `${base}/sub/${user.sub_token}` : null;
 }
 
 // Extract the bare host[:port] from subBaseUrl for the Caddy sub-domain block.
@@ -538,6 +540,8 @@ function normalizeUpstream(raw) {
 }
 
 function buildCaddyfile(config, users) {
+  if (!hasPublicVpnHost(config.domain))
+    throw new Error('Public VPN address is missing; existing Caddy configuration was kept');
   // Filter to naive-protocol users only
   // Bug 44: skip users without a plaintext password — caddy-forwardproxy-naive
   //         hashes the password internally; we cannot feed it a bcrypt hash.
@@ -2503,6 +2507,9 @@ function changePanelConfig(req, res) {
   const prevSubBase = cfg.subBaseUrl  || '';
   const prevFake    = cfg.fakeSiteUrl || '';   // v1.9.3: watch the masquerade URL too
   const prevFedNodes = Array.isArray(cfg.federationNodes) ? cfg.federationNodes : []; // v1.9.5
+  let endpoints;
+  try { endpoints = endpointChanges(req.body, cfg); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
 
   // The first-run flag is deliberately one-way through the public API. A
   // malformed value cannot suppress onboarding, and an authenticated client
@@ -2539,9 +2546,10 @@ function changePanelConfig(req, res) {
     }
   }
 
-  ['domain','naivePort','mieruPortStart','mieruPortEnd',
-   'trafficPattern','mtu','udpEnabled','adminEmail','language',
-   'probeSecret','fakeSiteUrl','subBaseUrl','serverFlag',
+  Object.assign(cfg, endpoints);
+  ['naivePort','mieruPortStart','mieruPortEnd',
+   'trafficPattern','mtu','udpEnabled','language',
+   'probeSecret','fakeSiteUrl','serverFlag',
    'federationToken','federationNodes','onboardingComplete'].forEach(k => {
     if (req.body[k] !== undefined) cfg[k] = req.body[k];
   });
@@ -2620,7 +2628,7 @@ function changePanelConfig(req, res) {
     console.warn('[CONFIG] Caddyfile drift check failed (non-fatal):', e && e.message);
   }
 
-  if (subChanged || fakeChanged || driftHeal) {
+  if (subChanged || fakeChanged || driftHeal || Object.keys(endpoints).length) {
     try {
       // Reuse the already-rendered desiredCaddyfile when available to avoid a
       // second build; fall back to a fresh build if the drift check threw.
@@ -2633,7 +2641,8 @@ function changePanelConfig(req, res) {
       if (driftHeal && !subChanged && !fakeChanged)
         console.log('[HEAL] Caddyfile was stale vs config — rebuilt to re-sync (v1.11.1 self-heal)');
     } catch (e) {
-      console.warn('[CONFIG] Caddy reload after config change failed:', e && e.message);
+      cfg = previous;
+      return res.status(409).json({ error: e.message });
     }
   } else if (!saveConfig()) {
     cfg = previous;
@@ -4751,9 +4760,11 @@ app.post('/api/settings/warp/reset', requireAuth, (req, res) => {
 app.get('/api/users/:id/config/naive', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if (!hasPublicVpnHost(cfg.domain))
+    return res.status(409).json({ error: 'Configure the public VPN address before exporting NaiveProxy' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
   // naive+https:// link for caddy-forwardproxy-naive
-  const link = `naive+https://${user.username}:${encodeURIComponent(password)}@${cfg.domain}:${cfg.naivePort}`;
+  const link = buildNaiveLink({ username: user.username, password, domain: cfg.domain, port: cfg.naivePort });
   res.json({ link, username: user.username });
 });
 
@@ -4985,7 +4996,7 @@ function buildUserUris(user, opts = {}) {
   const _pe = parseInt(cfg.mieruPortEnd,   10) || 2010;
   const mieruPort = pickMieruPort(opts.port, _ps, _pe);
 
-  if (protos.includes('naive')) {
+  if (protos.includes('naive') && hasPublicVpnHost(cfg.domain)) {
     // v1.8.8: this URI list feeds the base64 subscription consumed by
     // Shadowrocket / v2ray-style clients. Shadowrocket ignores `naive+https://`,
     // so emit its native HTTPS-proxy scheme instead (Naive == HTTP CONNECT over
@@ -5327,7 +5338,7 @@ function buildProxyOutbounds(user, opts = {}) {
   // "naive-out"/"mieru-out"/"hy2-out" as before (byte-identical for old installs).
   const tagFor = base => applyServerFlag(base) + suffix;
 
-  if (protos.includes('naive')) {
+  if (protos.includes('naive') && hasPublicVpnHost(cfg.domain)) {
     const tag = tagFor('naive-out');
     selectTags.push(tag);
     proxyOutbounds.push({
@@ -5790,7 +5801,7 @@ app.post('/api/federation/provision', fedLimiter, (req, res) => {
       return res.json({
         ok: true, action: 'updated',
         username: updated.username,
-        subLink: token ? `${subBaseUrl()}/sub/${token}` : null,
+        subLink: userSubscriptionLink({ sub_token: token }),
         safetyBackup,
       });
     }
@@ -5836,7 +5847,7 @@ app.post('/api/federation/provision', fedLimiter, (req, res) => {
     return res.json({
       ok: true, action: result.created ? 'created' : 'updated',
       username: row.username,
-      subLink: token ? `${subBaseUrl()}/sub/${token}` : null,
+      subLink: userSubscriptionLink({ sub_token: token }),
       safetyBackup,
     });
   } catch (e) {
@@ -6332,6 +6343,7 @@ app.get('/api/users/:id/sub-link', requireAuth, (req, res) => {
   const token = user.sub_token;
   if (!token) return res.status(409).json({ error: 'User has no subscription token' });
   const base = subBaseUrl();
+  if (!base) return res.status(409).json({ error: 'Configure the public subscription or VPN domain first' });
   const link = userSubscriptionLink(user, base);
   res.set('Cache-Control', 'no-store').json({ link, token, base, username: user.username });
 });
@@ -6339,10 +6351,12 @@ app.get('/api/users/:id/sub-link', requireAuth, (req, res) => {
 app.post('/api/users/:id/sub-link/rotate', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  const base = subBaseUrl();
+  if (!base) return res.status(409).json({ error: 'Configure the public subscription or VPN domain first' });
   const token = crypto.randomBytes(16).toString('hex');
   if (db) db.prepare('UPDATE users SET sub_token = ? WHERE id = ?').run(token, user.id);
   else user.sub_token = token;
-  res.set('Cache-Control', 'no-store').json({ link: `${subBaseUrl()}/sub/${token}` });
+  res.set('Cache-Control', 'no-store').json({ link: userSubscriptionLink({ sub_token: token }, base) });
 });
 
 // ── v1.10.0 (PR-3b): POST /api/users/:id/federation/deploy ──────────────────

@@ -790,6 +790,36 @@ EOF
   echo 'Rejected NaiveProxy port preserved useful stderr, masked credentials and kept the old Caddyfile and all VPN PIDs'
 )
 
+(
+  cp "$config" "$work/recovery-settings"
+  cp /etc/caddy-naive/Caddyfile "$work/recovery-Caddyfile"
+  identities "$db" > "$work/recovery-identities"
+  fixture_id=$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")
+  fixture_token=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='fixture-a';")
+  link_endpoint="$api/api/users/$fixture_id/sub-link"
+  curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link > "$work/recovery-link"
+  jq '.domain = "localhost" | .exposePanel = false' "$config" > "$work/recovery-incomplete"
+  cat "$work/recovery-incomplete" > "$config"
+  pm2 restart panel-naive-mieru >/dev/null
+  login
+  curl -fsS "$api/sub/$fixture_token?client=karing" |
+    jq -e 'all(.outbounds[]; .type != "naive")' >/dev/null
+  api_write --no-fail -X POST "$api/api/services/rebuild-all" |
+    jq -e '(.caddyOk == false) and (.caddyError | contains("Public VPN address is missing"))' >/dev/null
+  cmp "$work/recovery-Caddyfile" /etc/caddy-naive/Caddyfile
+  [[ $(api_write --no-fail -o /dev/null -w '%{http_code}' --data '{"domain":"https://invalid.example.test/path"}' "$api/api/config") == 400 ]]
+  api_write --data "$(jq -c '{domain,subBaseUrl,adminEmail}' "$work/recovery-settings")" "$api/api/config" |
+    jq -e .ok >/dev/null
+  curl -fsS "$api/sub/$fixture_token?client=karing" |
+    jq -e --arg domain "$domain" 'any(.outbounds[]; .type == "naive" and .server == $domain and .tls.server_name == $domain)' >/dev/null
+  curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link | cmp - "$work/recovery-link"
+  identities "$db" | cmp - "$work/recovery-identities"
+  jq -e '.exposePanel == false' "$config" >/dev/null
+  cmp "$work/recovery-Caddyfile" /etc/caddy-naive/Caddyfile
+  echo 'Public domain recovery repaired Naive subscriptions and preserved existing routes, identities and links'
+)
+login
+
 source "$root/tests/hy2-live-auth-canary.sh"
 source "$root/tests/component-versions-canary.sh"
 source "$root/tests/mieru-regressions-canary.sh"

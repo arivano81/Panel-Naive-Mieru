@@ -453,6 +453,36 @@ NODE
   curl -fsS "$api/sub/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" | base64 -d | grep -q '11111111-1111-4111-8111-111111111111@'
   echo 'Encrypted restore preserved existing identities and served the restored subscription while HTTP stayed responsive'
 
+  dest_ip=$(jq -er .serverIp "$config")
+  move_id=$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")
+  move_token=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='fixture-a';")
+  move_link_endpoint="$api/api/users/$move_id/sub-link"
+  identities "$db" > "$work/before-move-identities"
+  cp "$config" "$work/before-move-config"
+  cp /etc/xray/config.json "$work/before-move-xray"
+  curl -fsS -b "$work/cookies" "$move_link_endpoint" | jq -er .link > "$work/before-move-link"
+  jq -n --slurpfile config "$config" --slurpfile user "$work/restore-source.json" '
+    {domainMode:"move", backup:{format:"vertaflux-backup",schema:7,
+      config:($config[0] + {serverIp:"198.51.100.228",panelPort:3500,exposePanel:true,panelDomain:"admin.vertaflux.test"}),
+      users:$user[0]}}
+  ' > "$work/move-request.json"
+  jq '.backup.config.vlessReality.publicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' "$work/move-request.json" > "$work/move-wrong-key.json"
+  move_status=$(api_write --no-fail -o "$work/move-rejected.json" -w '%{http_code}' \
+    --data-binary "@$work/move-wrong-key.json" "$api/api/backup/import")
+  [[ $move_status == 409 ]]
+  jq -e '.code == "MOVE_NOT_READY" and (.error | contains("original REALITY private key"))' "$work/move-rejected.json" >/dev/null
+  cmp "$config" "$work/before-move-config"
+  identities "$db" | cmp - "$work/before-move-identities"
+  api_write --data-binary "@$work/move-request.json" "$api/api/backup/import" |
+    jq -e --arg ip "$dest_ip" '.ok and .domainMode == "move" and .serverIp == $ip and (.exposePanel == false)' >/dev/null
+  jq -e --arg ip "$dest_ip" '.serverIp == $ip and .panelPort == 3000 and .panelHost == "127.0.0.1" and (.exposePanel == false)' "$config" >/dev/null
+  cmp /etc/xray/config.json "$work/before-move-xray"
+  identities "$db" | cmp - "$work/before-move-identities"
+  curl -fsS -b "$work/cookies" "$move_link_endpoint" | jq -er .link | cmp - "$work/before-move-link"
+  curl -fsS "$api/sub/$move_token?client=karing" | jq -e --arg ip "$dest_ip" \
+    'any(.outbounds[]; .type == "mieru" and .server == $ip)' >/dev/null
+  echo 'Migration restore retained the destination IP, private administration, subscription URL and original REALITY identity'
+
   identities "$db" > "$work/before-tuning-identities"
   jq -S . "$config" > "$work/before-tuning-settings"
   cp /etc/xray/config.json "$work/before-tuning-xray"

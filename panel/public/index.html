@@ -1224,6 +1224,14 @@
             <label for="backup-unlock-passphrase" data-i18n="settings.backupUnlockPassphraseLabel">Passphrase for an encrypted backup being restored</label>
             <input type="password" id="backup-unlock-passphrase" autocomplete="current-password" />
           </div>
+          <div class="form-group">
+            <label for="backup-restore-mode" data-i18n="settings.backupRestoreMode">Режим восстановления</label>
+            <select id="backup-restore-mode">
+              <option value="backup" data-i18n="settings.backupModeOriginal">Параметры из копии</option>
+              <option value="move" data-i18n="settings.backupModeMove">Прежние домены, IP нового сервера</option>
+              <option value="current" data-i18n="settings.backupModeCurrent">Текущий домен VPN и порты</option>
+            </select>
+          </div>
           <div id="backup-import-msg" class="msg-inline hidden"></div>
         </div>
       </div>

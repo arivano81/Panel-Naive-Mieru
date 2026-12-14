@@ -2075,17 +2075,14 @@ async function backupImportFile(file) {
     bDomain = (backup.config && backup.config.domain) || '—';
   }
 
-  // Ask which domain to use. OK = keep backup domain (same-DNS move, clients
-  // unaffected); Cancel = keep current server's domain (clients need new keys).
-  const useBackupDomain = confirm(
-    (t('settings.backupDomainPrompt') ||
-      'Restore {n} user(s) from backup.\n\nKeep the DOMAIN/ports FROM THE BACKUP ("{d}")?\n\n• OK = keep backup domain (same DNS → existing client keys keep working)\n• Cancel = keep THIS server\'s current domain (clients must download new keys)')
-      .replace('{n}', nUsers).replace('{d}', bDomain)
-  );
-  const domainMode = useBackupDomain ? 'backup' : 'current';
+  const mode = el('backup-restore-mode');
+  const domainMode = mode.value;
+  const summary = t('settings.backupRestoreSummary', {
+    count: nUsers, domain: bDomain, mode: mode.selectedOptions[0].textContent,
+  });
+  const warning = domainMode === 'move' ? '\n\n' + t('settings.backupMoveLocalOnly') : '';
 
-  if (!confirm(t('settings.backupImportConfirm') ||
-      'This will OVERWRITE the current users and settings with the backup. Continue?')) {
+  if (!confirm(summary + warning + '\n\n' + t('settings.backupImportConfirm'))) {
     if (el('backup-file-input')) el('backup-file-input').value = '';
     if (el('backup-unlock-passphrase')) el('backup-unlock-passphrase').value = '';
     return;
@@ -2096,7 +2093,8 @@ async function backupImportFile(file) {
   show(t('settings.backupImporting') || 'Restoring…', true);
   try {
     const r = await api('POST', '/api/backup/import', { backup, domainMode, passphrase });
-    show((r.message || 'Restore complete') +
+    const message = domainMode === 'move' ? t('settings.backupMoveComplete', { ip: r.serverIp }) : r.message;
+    show((message || 'Restore complete') +
       (r.servicesReloaded ? '' : ' ⚠ services may need a manual restart'), true);
     toast((t('settings.backupImported') || 'Backup restored') + ` (${r.restoredUsers})`, 'success');
     // Reflect restored state everywhere.

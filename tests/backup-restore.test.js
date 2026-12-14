@@ -2,7 +2,7 @@
 'use strict';
 
 const Database = require('../panel/node_modules/better-sqlite3');
-const { restoreBackupState } = require('../panel/server/backupRestore');
+const { mergeBackupConfig, restoreBackupState } = require('../panel/server/backupRestore');
 
 let pass = 0, fail = 0;
 function ok(value, message) {
@@ -75,6 +75,25 @@ ok(!!failure, 'failed service activation rejects the restore');
 ok(failure.recoverySucceeded === true, 'previous service state is reapplied');
 ok(config.domain === 'old.example' && persisted === beforeConfig, 'previous config restored');
 ok(!db.prepare('SELECT 1 FROM users WHERE id=?').get('u2'), 'database transaction rolled back');
+
+const destination = { ...config, serverIp: '203.0.113.17', panelPort: 3123 };
+const portable = { ...base.config, subBaseUrl: 'https://sub.example.test', adminEmail: 'admin@example.test',
+  naivePort: 8443, panelPort: 9000, exposePanel: true, panelHost: '0.0.0.0' };
+const moved = mergeBackupConfig(destination, portable, 'move');
+ok(moved.exposePanel === false && moved.panelHost === '127.0.0.1' && moved.panelPort === 3123,
+  'move retains the destination panel port and disables public administration');
+ok(moved.serverIp === destination.serverIp && moved.domain === portable.domain &&
+  moved.subBaseUrl === portable.subBaseUrl && moved.adminEmail === portable.adminEmail &&
+  moved.naivePort === portable.naivePort,
+  'move restores public domains and ports while keeping the destination IP');
+let preflightFailed = false;
+let writes = 0;
+try {
+  restoreBackupState({ ...adapter(() => { writes++; return { servicesReloaded: true }; }),
+    backup: { ...base, config: portable }, domainMode: 'move', currentConfig: destination,
+    setConfig() { writes++; }, validateIncoming() { throw new Error('incompatible destination'); } });
+} catch (error) { preflightFailed = error.message === 'incompatible destination'; }
+ok(preflightFailed && writes === 0, 'move preflight runs before config, user or service changes');
 
 db.close();
 console.log(`\nResult: ${pass} passed, ${fail} failed`);

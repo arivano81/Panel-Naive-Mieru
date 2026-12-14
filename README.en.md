@@ -282,9 +282,13 @@ export, logout, and the recovery toggle available.
 Before domain, port, or VPN identity changes, the panel writes a validated portable snapshot to
 `/etc/vertaflux/backups/operations/` (`0700` directory, `0600` files, last 20 retained). If the
 snapshot cannot be written, the mutation does not start. Manual exports use AES-256-GCM with scrypt
-and require both the administrator password and a separate backup passphrase. A clean installation
-can inspect and restore the encrypted file while either preserving backup network identity or the
-current server's domains and ports.
+and require both the administrator password and a separate backup passphrase. To move to a new IP,
+open the destination panel through an SSH tunnel and select **Backup domains, destination IP**.
+The restore keeps the destination IP and disables public panel access. Prepare the original
+REALITY key on the destination when VLESS is enabled. Hysteria2 requires a certificate for the
+original VPN domain and the same UDP port. Check DNS, TLS, and connections before moving clients.
+Subscription URLs stay the same when the subscription domain stays the same. Update Mieru profiles
+that contain the old IP directly.
 
 If panel credentials or TOTP are lost, run:
 

@@ -58,14 +58,14 @@ const { applyFileTransaction } = require('./fileTransaction');
 const { applyMultiFileTransaction } = require('./multiFileTransaction');
 const { runDatabaseMigrations } = require('./databaseMigrations');
 const { runConfigMigrations } = require('./configMigrations');
-const { BACKUP_FORMAT, BACKUP_SCHEMA, validateBackup, restoreBackupState } = require('./backupRestore');
+const { BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, validateBackup, restoreBackupState } = require('./backupRestore');
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildManagedXhttpRoutes, readNamedVlessProfiles, normalizeXhttpSettings,
-  validateXrayConfigFile, normalizeXrayLogLevel } = require('./xrayConfig');
+  validateXrayConfigFile, normalizeXrayLogLevel, realityKeyMatches } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { VLESS_PROFILES, validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
 const { endpointChanges, hasPublicVpnHost } = require('./publicEndpoints');
@@ -2862,15 +2862,39 @@ app.post('/api/backup/inspect', requireAuth, backupSecretLimiter, (req, res) => 
   }
 });
 
-// Import/restore. Body: { backup: <parsed backup object>, domainMode: 'backup'|'current' }
-//   domainMode 'backup'  → keep domains/IP/ports from the backup (same-DNS move; clients unaffected)
-//   domainMode 'current' → keep THIS server's current domain/IP/ports (new DNS; clients need new keys)
+function requireMoveReady(incoming) {
+  const reject = message => { throw Object.assign(new Error(message), { code: 'MOVE_NOT_READY' }); };
+  const bind = process.env.PANEL_HOST || cfg.panelHost || '127.0.0.1';
+  if (!['127.0.0.1', '::1', 'localhost'].includes(bind))
+    reject('Open the destination panel through its loopback listener before restoring');
+  if (!hasPublicVpnHost(incoming.domain)) reject('The backup does not have a public VPN domain');
+  if (incoming.stack?.vless) {
+    let matches = false;
+    try {
+      matches = xrayInstalled() &&
+        realityKeyMatches(getVlessRealitySettings().privateKey, incoming.vlessReality?.publicKey);
+    } catch { /* Missing or invalid destination Xray configuration. */ }
+    if (!matches) reject('The destination Xray does not have the original REALITY private key');
+  }
+  if (incoming.stack?.hy2) {
+    if (!hy2Installed() || configuredHy2Tls(incoming.domain).state !== 'matches')
+      reject('Prepare Hysteria2 TLS for the restored VPN domain on the destination server');
+    const config = fs.readFileSync(HY2_CONFIG, 'utf8');
+    const listen = config.match(/^listen:[ \t]*["']?[^\s"']*:(\d{1,5})["']?[ \t]*(?:#.*)?$/m);
+    if (!listen || Number(listen[1]) !== (Number(incoming.hy2Port) || 443))
+      reject('The destination Hysteria2 UDP port must match the backup');
+  }
+}
+
+// 'move' keeps backup public domains and ports, with the destination IP and local admin access.
 app.post('/api/backup/import', requireAuth, backupSecretLimiter, offloadConfigOperation(restorePanelBackup));
 function restorePanelBackup(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   let backup       = req.body && req.body.backup;
-  const domainMode = (req.body && req.body.domainMode) === 'current' ? 'current' : 'backup';
+  const domainMode = req.body?.domainMode ?? 'backup';
+  if (!BACKUP_DOMAIN_MODES.includes(domainMode))
+    return res.status(400).json({ error: 'Invalid backup restore mode' });
 
   try {
     if (backup && [ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT].includes(backup.format))
@@ -2896,6 +2920,7 @@ function restorePanelBackup(req, res) {
       setConfig: value => { cfg = value; },
       saveConfig: () => { if (!saveConfig()) throw new Error('could not persist restored config'); },
       upsertUser: user => upsertUser(user, true), applyAllConfigs, transaction,
+      validateIncoming: domainMode === 'move' ? requireMoveReady : undefined,
     });
     const apply = restored.apply;
 
@@ -2904,6 +2929,7 @@ function restorePanelBackup(req, res) {
       restoredUsers: restored.restoredUsers,
       domainMode,
       domain: cfg.domain,
+      ...(domainMode === 'move' ? { serverIp: cfg.serverIp, exposePanel: false } : {}),
       servicesReloaded: apply.servicesReloaded,
       caddyOk: apply.caddyOk,
       mitaOk:  apply.mitaOk,
@@ -2912,11 +2938,14 @@ function restorePanelBackup(req, res) {
       mitaError: apply.mitaError || undefined,
       hy2Error: apply.hy2Error || undefined,
       message: `Restored ${restored.restoredUsers} user(s). ` +
-        (domainMode === 'backup'
-          ? 'Domains/ports taken from the backup — existing client keys keep working if DNS points here.'
-          : 'Kept this server\'s current domains/ports — clients must download fresh keys.')
+        (domainMode === 'move'
+          ? 'Backup domains restored with the destination IP. Check DNS and TLS before switching clients.'
+          : domainMode === 'backup'
+            ? 'Domains/ports taken from the backup — verify DNS and service certificates before switching clients.'
+            : 'Kept this server\'s current domains/ports — clients must download fresh keys.')
     });
   } catch (e) {
+    if (e.code === 'MOVE_NOT_READY') return res.status(409).json({ error: e.message, code: e.code });
     console.error('[BACKUP] import failed:', e && e.message);
     const validationError = /No backup|bad format|Unsupported backup schema|missing its|malformed user|Backup passphrase|Encrypted backup|supported encrypted/.test(e && e.message);
     res.status(validationError ? 400 : 500).json({

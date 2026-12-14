@@ -3,12 +3,14 @@
 const net = require('net');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
+const { createPrivateKey, createPublicKey } = require('node:crypto');
 const { normalizeXrayTuning } = require('./xrayTuning');
 const { redactLogText } = require('./logRedaction');
 const { allowsVlessProfile, PROFILE_ID_RE, MAX_NAMED_VLESS_PROFILES } = require('./vlessProfiles');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
+const X25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
 const SHORT_ID_RE = /^(?:[0-9a-f]{2}){1,8}$/i;
 const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const XRAY_LOG_LEVELS = new Set(['debug', 'info', 'warning', 'error', 'none']);
@@ -39,6 +41,15 @@ function normalizeRealitySettings(input) {
   return { port, serverName, target, privateKey, publicKey, shortId };
 }
 
+function realityKeyMatches(privateKey, publicKey) {
+  if (typeof privateKey !== 'string' || typeof publicKey !== 'string' ||
+      !KEY_RE.test(privateKey) || !KEY_RE.test(publicKey)) return false;
+  try {
+    const key = createPrivateKey({ key: Buffer.concat([X25519_PKCS8_PREFIX, Buffer.from(privateKey, 'base64url')]),
+      format: 'der', type: 'pkcs8' });
+    return createPublicKey(key).export({ format: 'jwk' }).x === publicKey;
+  } catch { return false; }
+}
 function normalizeVlessUsers(users) {
   assert(Array.isArray(users), 'VLESS users must be an array');
   const ids = new Set();
@@ -236,7 +247,7 @@ function validateXrayConfigFile(binary, file) {
 }
 
 module.exports = {
-  normalizeRealitySettings, normalizeXhttpSettings, normalizeVlessUsers, normalizeXrayLogLevel,
+  normalizeRealitySettings, normalizeXhttpSettings, normalizeVlessUsers, normalizeXrayLogLevel, realityKeyMatches,
   buildXhttpInbound, buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildCaddyXhttpRoute, buildManagedXhttpRoutes, readNamedVlessProfiles, validateXrayConfigFile,
 };

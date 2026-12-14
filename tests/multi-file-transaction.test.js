@@ -41,6 +41,14 @@ ok(!result.ok && result.rolledBack, 'second service failure triggers a full roll
 ok(fs.readFileSync(a, 'utf8') === 'stable-xray' && fs.readFileSync(b, 'utf8') === 'stable-caddy',
   'rollback restores both original files');
 ok(applied.includes('caddy-old') && applied.includes('xray-old'), 'both old services are reapplied');
+applied = [];
+result = applyMultiFileTransaction({ items: [
+  { targetPath: a, content: 'bad-first', rollbackApply: () => { applied.push('first-old'); return true; } },
+  { targetPath: b, content: 'bad-second', apply: () => false,
+    rollbackApply: () => ({ ok: false, error: 'second rollback failed' }) },
+] });
+ok(result.phase === 'rollback-failed' && result.rollbackError.includes('second rollback failed') &&
+   applied.includes('first-old'), 'failure to reload one restored service does not prevent other recovery');
 
 fs.writeFileSync(a, 'safe-xray');
 result = applyMultiFileTransaction({ items: [

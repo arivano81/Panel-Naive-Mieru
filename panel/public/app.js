@@ -2201,6 +2201,8 @@ async function saveSubBaseUrl() {
   const adminEmail = el('s-acme-email').value.trim();
   if (raw !== (state.config?.subBaseUrl || '') &&
       !confirm(t('settings.subDomainChangeConfirm'))) return;
+  if (state.config?.stack?.hy2 && domain !== state.config.domain &&
+      !confirm(t('settings.hy2DomainRestartConfirm'))) return;
   const btn = document.querySelector('[data-action="save-sub-base-url"]');
   setBtnBusy(btn, true);
   try {

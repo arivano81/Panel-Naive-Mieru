@@ -52,7 +52,7 @@ const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, 
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
 const { checkDnsTls, diagnosticTargets } = require('./networkDiagnostics');
 const { readAcmeDiagnostics } = require('./acmeDiagnostics');
-const { inspectHy2Tls } = require('./hy2Tls');
+const { inspectHy2Tls, planHy2DomainChange } = require('./hy2Tls');
 const { buildUserConnectionDiagnostics, selectedProtocols } = require('./connectionDiagnostics');
 const { applyFileTransaction } = require('./fileTransaction');
 const { applyMultiFileTransaction } = require('./multiFileTransaction');
@@ -1443,6 +1443,69 @@ function configuredHy2Tls(host) {
   catch { return { state: 'unverified_config' }; }
 }
 
+function applyHy2DomainSwitch(previous, candidate, caddyfile) {
+  let hy2RestartAttempted = false;
+  let caddyReloadAttempted = false;
+  const caddyReload = () => applyCaddyConfig({ reloadOnly: true });
+  const prepareAccess = () => execFileSync('bash', [
+    path.join(__dirname, '../scripts/hy2-cert-access.sh'), '--install',
+  ], { timeout: 10000, stdio: 'ignore' });
+  const restart = () => {
+    try { prepareAccess(); }
+    catch { return { ok: false, error: 'Could not set Hysteria2 certificate access' }; }
+    hy2RestartAttempted = true;
+    const result = reloadHysteria();
+    return result.ok ? checkHy2DomainListener() : { ok: false, error: 'Hysteria2 rejected the certificate configuration; see its service log' };
+  };
+  let result;
+  try {
+    result = applyMultiFileTransaction({ items: [
+      {
+        targetPath: HY2_CONFIG, content: candidate, mode: 0o640,
+        validate: file => {
+          const text = fs.readFileSync(file, 'utf8');
+          return { ok: hy2ConfigLooksValid(text) && inspectHy2Tls(text, cfg.domain).state === 'matches',
+            error: 'The prepared Hysteria2 TLS pair is no longer valid' };
+        },
+        afterWrite: () => hy2ChownConfig(HY2_CONFIG),
+        apply: restart,
+        rollbackApply: () => {
+          try { prepareAccess(); }
+          catch { return { ok: false, error: 'Could not restore Hysteria2 certificate access' }; }
+          if (!hy2RestartAttempted) return true;
+          return reloadHysteria().ok ? checkHy2DomainListener() :
+            { ok: false, error: 'Could not restart Hysteria2 with its previous certificate' };
+        },
+      },
+      {
+        targetPath: resolvedCaddyFile, content: caddyfile, mode: 0o640,
+        validate: validateCaddyfile, afterWrite: fixCaddyPerms,
+        apply: () => { caddyReloadAttempted = true; return caddyReload(); },
+        rollbackApply: () => !caddyReloadAttempted || caddyReload(),
+      },
+      { targetPath: PANEL_CONFIG, content: JSON.stringify(cfg, null, 2), mode: 0o600 },
+    ] });
+  } catch { result = { ok: false, error: 'Could not prepare the domain change', rolledBack: false }; }
+  if (!result.ok) cfg = previous;
+  return result;
+}
+
+function checkHy2DomainListener() {
+  const port = Number(cfg.hy2Port) || 443;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      execFileSync('sleep', ['0.25'], { timeout: 2000 });
+      if (!unitIsActive('hysteria-server')) break;
+      const pid = execFileSync('systemctl', ['show', 'hysteria-server', '-p', 'MainPID', '--value'],
+        { encoding: 'utf8', timeout: 2000 }).trim();
+      const sockets = execFileSync('ss', ['-H', '-lunp', 'sport', '=', `:${port}`],
+        { encoding: 'utf8', timeout: 2000 });
+      if (Number(pid) > 0 && sockets.includes(`pid=${pid},`)) return { ok: true };
+    } catch { break; }
+  }
+  return { ok: false, error: 'Hysteria2 did not open its configured UDP port after restart' };
+}
+
 // The panel runs as root; hysteria-server runs as the dedicated `hysteria`
 // system user (cascade owner-match, since v1.8.4). fs.writeFileSync therefore
 // creates config files owned root:root, which the service user then cannot
@@ -2515,14 +2578,20 @@ function changePanelConfig(req, res) {
   const prevFake    = cfg.fakeSiteUrl || '';   // v1.9.3: watch the masquerade URL too
   const prevFedNodes = Array.isArray(cfg.federationNodes) ? cfg.federationNodes : []; // v1.9.5
   let endpoints;
+  let hy2Candidate;
   try { endpoints = endpointChanges(req.body, cfg); }
   catch (error) { return res.status(400).json({ error: error.message }); }
   if (endpoints.domain && endpoints.domain !== cfg.domain && cfg.stack?.hy2 && hy2Installed()) {
-    const tls = configuredHy2Tls(endpoints.domain);
+    let tls;
+    try { tls = planHy2DomainChange(fs.readFileSync(HY2_CONFIG, 'utf8'), endpoints.domain, cfg.domain); }
+    catch { tls = { state: 'unverified_config' }; }
     if (tls.state !== 'matches') return res.status(409).json({
       error: 'Hysteria2 TLS is not ready for the requested VPN domain',
       code: 'HY2_TLS_DOMAIN_UNVERIFIED', tlsState: tls.state,
     });
+    hy2Candidate = tls.candidate;
+    if (hy2Candidate && (!unitIsActive('hysteria-server') || !unitIsActive('caddy-naive')))
+      return res.status(409).json({ error: 'Hysteria2 and Caddy must be active before switching certificate paths' });
   }
 
   // The first-run flag is deliberately one-way through the public API. A
@@ -2646,7 +2715,9 @@ function changePanelConfig(req, res) {
     try {
       // Reuse the already-rendered desiredCaddyfile when available to avoid a
       // second build; fall back to a fresh build if the drift check threw.
-      const result = saveAndApplyCaddySettings(previous, desiredCaddyfile);
+      const result = hy2Candidate
+        ? applyHy2DomainSwitch(previous, hy2Candidate, desiredCaddyfile || buildCaddyfile(cfg, getAllUsers()))
+        : saveAndApplyCaddySettings(previous, desiredCaddyfile);
       if (!result.ok) return res.status(409).json(result);
       if (subChanged)
         console.log('[SUB] Caddy reloaded for subBaseUrl change ->', cfg.subBaseUrl || '(cleared)');
@@ -2665,7 +2736,7 @@ function changePanelConfig(req, res) {
   // No caller consumes a config echo here. Returning cfg used to expose stored
   // Basic Auth, federation and cascade secrets after an otherwise harmless
   // settings write. Keep mutation responses deliberately content-free.
-  res.json({ ok: true });
+  res.json(hy2Candidate ? { ok: true, hysteriaRestarted: true } : { ok: true });
 }
 
 app.post('/api/config/password', requireAuth, (req, res) => {

@@ -97,7 +97,8 @@ console.log('\n[2] source wiring (guards against silent regression)');
 // Isolate the POST /api/config handler body for scoped assertions.
 const cfgStart = serverSrc.indexOf("app.post('/api/config',");
 ok(cfgStart >= 0, "POST /api/config handler present");
-const cfgSlice = serverSrc.slice(cfgStart, cfgStart + 8000);
+const cfgEnd = serverSrc.indexOf("app.post('/api/config/password',", cfgStart);
+const cfgSlice = serverSrc.slice(cfgStart, cfgEnd);
 
 ok(/const\s+subChanged\s*=/.test(cfgSlice),
    'subChanged guard still present (back-compat)');

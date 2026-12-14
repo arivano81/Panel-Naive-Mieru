@@ -42,6 +42,7 @@ function applyMultiFileTransaction({ items, io = fs }) {
         if (typeof io.chmodSync === 'function') io.chmodSync(state.backup, state.mode);
       }
       io.renameSync(state.tmp, state.target);
+      state.written = true;
       if (typeof state.item.afterWrite === 'function') state.item.afterWrite(state.target);
     }
     for (const state of states) {
@@ -53,20 +54,28 @@ function applyMultiFileTransaction({ items, io = fs }) {
     return { ok: true, phase: 'complete', error: '', rolledBack: false,
       backups: states.map(state => state.hadOriginal ? state.backup : null) };
   } catch (error) {
-    let rollbackError = '';
-    try {
-      for (const state of states) {
-        if (state.hadOriginal) io.writeFileSync(state.target, state.original, { mode: state.mode });
-        else remove(state.target, io);
+    const errors = [];
+    for (const state of states.filter(state => state.written)) {
+      try {
+        if (state.hadOriginal) {
+          remove(state.tmp, io);
+          io.writeFileSync(state.tmp, state.original, { mode: state.mode });
+          if (typeof io.chmodSync === 'function') io.chmodSync(state.tmp, state.mode);
+          io.renameSync(state.tmp, state.target);
+        } else io.unlinkSync(state.target);
         if (typeof state.item.afterWrite === 'function') state.item.afterWrite(state.target);
-      }
-      for (const state of [...states].reverse()) {
-        if (!state.hadOriginal) continue;
+        state.restored = true;
+      } catch (rollback) { errors.push(message(rollback)); }
+    }
+    for (const state of [...states].reverse()) {
+      if (!state.hadOriginal || !state.restored) continue;
+      try {
         const restored = normalizeResult((state.item.rollbackApply || state.item.apply || (() => true))(state.target),
           'rollback apply failed');
-        if (!restored.ok) throw new Error(restored.error);
-      }
-    } catch (rollback) { rollbackError = message(rollback); }
+        if (!restored.ok) errors.push(restored.error);
+      } catch (rollback) { errors.push(message(rollback)); }
+    }
+    const rollbackError = errors.join('; ');
     for (const state of states) remove(state.tmp, io);
     return { ok: false, phase: rollbackError ? 'rollback-failed' : 'rolled-back', error: message(error),
       rollbackError, rolledBack: !rollbackError,

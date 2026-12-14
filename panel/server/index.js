@@ -2733,10 +2733,11 @@ function changePanelConfig(req, res) {
     cfg = previous;
     return res.status(500).json({ error: 'Could not persist panel settings' });
   }
+  if (hy2Candidate) return res.json({ ok: true, hysteriaRestarted: true });
   // No caller consumes a config echo here. Returning cfg used to expose stored
   // Basic Auth, federation and cascade secrets after an otherwise harmless
   // settings write. Keep mutation responses deliberately content-free.
-  res.json(hy2Candidate ? { ok: true, hysteriaRestarted: true } : { ok: true });
+  res.json({ ok: true });
 }
 
 app.post('/api/config/password', requireAuth, (req, res) => {

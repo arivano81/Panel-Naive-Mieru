@@ -26,7 +26,10 @@ ok(fresh.onboardingComplete === false, 'fresh install keeps onboarding pending')
 ok(/onboardingComplete:\s*false/.test(install), 'clean installer marks onboarding pending');
 ok(server.includes("req.body.onboardingComplete !== true"), 'API completion flag is one-way and boolean');
 ok(server.includes("'federationToken','federationNodes','onboardingComplete'"), 'API persists completion');
-ok(/mutation responses deliberately content-free[\s\S]*?res\.json\(\{ ok: true \}\)/.test(server),
+const settings = server.slice(server.indexOf("app.post('/api/config',"), server.indexOf("app.post('/api/config/password',"));
+ok(/if \(hy2Candidate\) return res\.json\(\{ ok: true, hysteriaRestarted: true \}\)/.test(settings) &&
+   /mutation responses deliberately content-free[\s\S]*?res\.json\(\{ ok: true \}\)/.test(settings) &&
+   !/res\.json\([^\r\n]*(?:\.\.\.cfg|\(cfg\))/.test(settings),
   'config mutation response never echoes stored secrets');
 ok(html.includes('id="onboarding-modal"') && /aria-modal="true"/.test(html), 'accessible wizard dialog exists');
 ok((html.match(/data-onboarding-step=/g) || []).length === 3, 'wizard has three focused steps');

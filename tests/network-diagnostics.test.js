@@ -46,7 +46,7 @@ const resolver = {
   const root = path.resolve(__dirname, '..');
   const server = fs.readFileSync(path.join(root, 'panel/server/index.js'), 'utf8');
   const ui = fs.readFileSync(path.join(root, 'panel/public/app.js'), 'utf8');
-  assert(server.includes('report.network = await checkDnsTls(cfg)') &&
+  assert(server.includes('report.network = network') && server.includes('checkDnsTls(config)') &&
     server.includes("app.get('/api/diagnostics', requireAuth, async"), 'shared diagnostics include the read-only network check');
   assert(ui.includes("el('diag-network')") && ui.includes('item.dnsOk && item.certificate?.ok'),
     'diagnostics UI displays combined DNS and certificate health');

@@ -3688,6 +3688,7 @@ function healthRowForConnection(name, ok, detail) {
 async function runDiagnostics() {
   el('diag-health').innerHTML = `<p class="text-muted">${t('diagnostics.checking') || '…'}</p>`;
   el('diag-network').innerHTML = `<p class="text-muted">${t('diagnostics.checking') || '…'}</p>`;
+  el('diag-acme').textContent = t('diagnostics.checking');
   el('diag-ports').innerHTML  = `<p class="text-muted">${t('diagnostics.checking') || '…'}</p>`;
   el('diag-config').innerHTML = `<p class="text-muted">${t('diagnostics.checking') || '…'}</p>`;
   el('diag-mita-status').textContent = t('logs.loading') || '…';
@@ -3737,6 +3738,19 @@ async function runDiagnostics() {
       ].filter(Boolean).join(' · ');
       return healthRow(`${roles}: ${item.host}:${item.port}`, ok ? 'ok' : 'warn', details);
     }).join('') || `<p class="text-muted">${t('diagnostics.noDomains')}</p>`;
+
+    const acme = data.acme;
+    el('diag-acme').innerHTML = (acme?.events || []).map(event => {
+      const state = ['issued', 'renewed'].includes(event.type) ? 'green' :
+        ['failed', 'retrying'].includes(event.type) ? 'yellow' : 'gray';
+      const detail = [new Date(event.at).toLocaleString(currentLang === 'ru' ? 'ru-RU' : 'en-GB'),
+        event.reason && t('diagnostics.acmeReason_' + event.reason)].filter(Boolean).join(' · ');
+      return `<div class="info-row"><span><strong>${esc(event.host)}</strong>
+        <small style="display:block;color:var(--text-muted)">${esc(detail)}</small></span>
+        <span class="badge badge-${state}">${esc(t('diagnostics.acme_' + event.type))}</span></div>`;
+    }).join('') + `<p class="text-muted">${esc(t(acme?.state === 'unavailable'
+      ? 'diagnostics.acmeUnavailable'
+      : 'diagnostics.acmeCoverage', { hours: acme?.windowHours || 48 }))}</p>`;
 
     el('diag-ports').innerHTML = `
       <div class="info-list">

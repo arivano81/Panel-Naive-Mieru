@@ -50,7 +50,8 @@ const { writeUserExport, XLSX_TYPE } = require('./userExport');
 const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, publicRow,
   writeImportTemplate, writeImportReport } = require('./userImport');
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
-const { checkDnsTls } = require('./networkDiagnostics');
+const { checkDnsTls, diagnosticTargets } = require('./networkDiagnostics');
+const { readAcmeDiagnostics } = require('./acmeDiagnostics');
 const { buildUserConnectionDiagnostics, selectedProtocols } = require('./connectionDiagnostics');
 const { applyFileTransaction } = require('./fileTransaction');
 const { applyMultiFileTransaction } = require('./multiFileTransaction');
@@ -6950,19 +6951,25 @@ function collectSafeDiagnostics() {
   };
 }
 
-async function collectCompleteDiagnostics() {
+async function collectCompleteDiagnostics({ includeAcme = false } = {}) {
   const report = collectSafeDiagnostics();
-  report.network = await checkDnsTls(cfg);
+  const config = cfg;
+  const [network, acme] = await Promise.all([
+    checkDnsTls(config),
+    includeAcme ? readAcmeDiagnostics(diagnosticTargets(config).map(target => target.host)) : null,
+  ]);
+  report.network = network;
+  if (acme) report.acme = acme;
   return report;
 }
 
 app.get('/api/diagnostics', requireAuth, async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(await collectCompleteDiagnostics());
+  res.json(await collectCompleteDiagnostics({ includeAcme: true }));
 });
 
 app.get('/api/diagnostics/export', requireAuth, async (_req, res) => {
-  const report = await collectCompleteDiagnostics();
+  const report = await collectCompleteDiagnostics({ includeAcme: true });
   const dateTag = report.generatedAt.slice(0, 10);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json');

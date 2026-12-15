@@ -6,7 +6,7 @@
 
 # ◈ VertaFlux
 
-**v1.23.2** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.3** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux — one control plane, multiple routes](docs/assets/vertaflux-banner.svg)
 

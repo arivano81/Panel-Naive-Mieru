@@ -27,6 +27,8 @@ function applyMultiFileTransaction({ items, io = fs }) {
       io.mkdirSync(path.dirname(state.target), { recursive: true });
       remove(state.tmp, io);
       io.writeFileSync(state.tmp, state.item.content, { mode: state.mode });
+      // Creation modes are filtered by umask. The services need the declared group access.
+      if (typeof io.chmodSync === 'function') io.chmodSync(state.tmp, state.mode);
       const checked = normalizeResult((state.item.validate || (() => true))(state.tmp), 'validation failed');
       if (!checked.ok) throw Object.assign(new Error(checked.error), { phase: 'validate' });
     }

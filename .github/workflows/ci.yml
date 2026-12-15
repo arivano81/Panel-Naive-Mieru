@@ -26,6 +26,7 @@ jobs:
           cache-dependency-path: panel/package-lock.json
       - run: npm ci
       - run: npm test
+      - run: node ../tests/multi-file-transaction.test.js
       - name: Verify monitoring status and recovery
         run: |
           node ../tests/monitoring-status.test.js

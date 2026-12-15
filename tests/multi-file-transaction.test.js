@@ -58,6 +58,17 @@ result = applyMultiFileTransaction({ items: [
 ok(!result.ok && result.phase === 'validate' && fs.readFileSync(a, 'utf8') === 'safe-xray',
   'all candidates validate before any live file changes');
 
+if (process.platform !== 'win32') {
+  const previousUmask = process.umask(0o077);
+  try {
+    result = applyMultiFileTransaction({ items: [a, b].map(targetPath => ({
+      targetPath, content: 'group-readable', mode: 0o640,
+      apply: file => (fs.statSync(file).mode & 0o777) === 0o640,
+    })) });
+    ok(result.ok, 'both services receive group-readable files under umask 077');
+  } finally { process.umask(previousUmask); }
+}
+
 fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 console.log(`\nResult: ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

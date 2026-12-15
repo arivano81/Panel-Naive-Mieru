@@ -71,8 +71,11 @@ use_fixture_tls() {
 }
 use_fixture_tls
 bash "$panel/scripts/install_xray.sh" > "$work/xray-install.log" 2>&1
-jq '.udpEnabled = true' "$config" > "$work/config-with-udp.json"
-cat "$work/config-with-udp.json" > "$config"
+xhttp_path=/xhttp_panel_only_fixture
+jq --arg host "$domain" --arg path "$xhttp_path" '
+  .udpEnabled = true | .stack.vlessXhttp = true | .vlessXhttpPort = 11443 | .vlessXhttp = {$host,$path}
+' "$config" > "$work/fixture-panel.json"
+cat "$work/fixture-panel.json" > "$config"
 pm2 restart panel-naive-mieru >/dev/null
 
 login() {
@@ -104,8 +107,7 @@ for _ in {1..100}; do
     jq -e '(.running == false) and .mitaOk and .xrayOk and .hy2Ok and .caddyOk' >/dev/null; then break; fi
   sleep 0.25
 done
-xhttp_path=/xhttp_panel_only_fixture
-write_api --data "$(jq -nc --arg path "$xhttp_path" '{enabled:true,port:11443,$path}')" "$api/api/settings/vless/xhttp" | jq -e .ok >/dev/null
+grep -qF "$xhttp_path" "$caddy"
 use_fixture_tls
 uuid=$(sqlite3 -readonly "$db" "SELECT vless_uuid FROM users WHERE username='$name'")
 [[ -n "$uuid" ]]
@@ -277,3 +279,12 @@ curl -fsS "$api/sub/$token?client=karing" | jq -e --arg uuid "$uuid" '
   any(.outbounds[]; .type == "vless" and .uuid == $uuid)
 ' >/dev/null
 echo "Panel-only $previous to $version: subscriptions, UUID, VPN process identities and configuration digests preserved"
+
+# The old panel cannot apply a dual-file XHTTP change under umask 077. Test the
+# actual settings endpoint after all continuity assertions have completed.
+write_api --data '{"enabled":true,"port":11443,"path":"/xhttp_updated_fixture"}' "$api/api/settings/vless/xhttp" |
+  jq -e '.ok and .xrayRestarted and .caddyReloaded' >/dev/null
+[[ $(stat -c '%a:%G' "$xray") == '640:xray' ]]
+systemctl is-active --quiet xray
+systemctl is-active --quiet caddy-naive
+echo 'Updated panel applied XHTTP through both services under umask 077'

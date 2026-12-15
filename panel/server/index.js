@@ -62,7 +62,7 @@ const { BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, validateBackup, resto
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts,
-  bindingIncludes, clientMieruBinding } = require('./mieruBindings');
+  bindingIncludes, clientMieruBinding, mitaSocketInventory } = require('./mieruBindings');
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
@@ -2826,7 +2826,7 @@ function buildPortableBackup() {
   }));
   return {
     format: BACKUP_FORMAT,
-    schema: BACKUP_SCHEMA,
+    schema: Object.hasOwn(cfg, 'mieruPortBindings') ? BACKUP_SCHEMA : 7,
     version: readPanelVersion(),
     exportedAt: new Date().toISOString(),
     config: cfg,
@@ -3813,21 +3813,6 @@ function changeNaivePort(req, res) {
     ? `NaiveProxy port changed to ${p}. Clients must download new configs.` : 'NaiveProxy port unchanged.' });
 }
 
-function mitaSocketInventory() {
-  const raw = execFileSync('ss', ['-H', '-ltnup'], { encoding: 'utf8', timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
-  const mita = new Set(), other = new Set();
-  for (const line of raw.split('\n')) {
-    const fields = line.trim().split(/\s+/);
-    const port = /:(\d+)$/.exec(fields[4] || '')?.[1];
-    if (port && ['tcp', 'udp'].includes(fields[0])) {
-      const key = `${fields[0].toUpperCase()}:${port}`;
-      if (/"mita",pid=/.test(line)) mita.add(key);
-      else other.add(key);
-    }
-  }
-  return { mita, other };
-}
-
 function validateMieruPortAvailability(config) {
   readNamedVlessProfiles(config);
   const tcp = new Set([80, 443, config.panelPort || 3000, config.naivePort || 443].map(Number));
@@ -3880,7 +3865,9 @@ function changeMieruPorts(req, res) {
     const bindingChange = JSON.stringify(old) !== JSON.stringify(compactMieruBindings(mieruBindings(next)));
     if (req.body.preview === true) {
       if (bindingChange) validateMieruPortAvailability(next);
-      return res.json({ ok: true, changed: bindingChange, bindings: normalizeMieruBindings(mieruBindings(next)) });
+      const bindings = compactMieruBindings(mieruBindings(next)).map(({ protocol, start, end }) =>
+        start === end ? { protocol, port: start } : { protocol, portRange: `${start}-${end}` });
+      return res.json({ ok: true, changed: bindingChange, bindings });
     }
     if (bindingChange) validateMieruPortAvailability(next);
     cfg = next;
@@ -5581,7 +5568,7 @@ function buildSingboxConfig(user, opts = {}) {
   // buildProxyOutbounds() helper (so the federation endpoint emits IDENTICAL
   // outbounds). No tagSuffix here ⇒ tags are byte-identical to old installs.
   const { proxyOutbounds, selectTags } = buildProxyOutbounds(user, {
-    password: opts.password, port: opts.port
+    password: opts.password, port: opts.port, protocol: opts.protocol
   });
 
   // Fallback: if the user somehow has no proxy protocols enabled, keep the
@@ -5686,7 +5673,7 @@ app.get('/api/users/:id/config/universal', requireAuth, (req, res) => {
   // hard-coding both. The urltest selector is built from the enabled tags.
   const universalCfg = buildSingboxConfig(user, {
     password: req.query.password,
-    port: req.query.port
+    port: req.query.port, protocol: req.query.protocol
   });
   const filename = `universal-${user.username}-${cfg.domain}.json`;
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -6439,7 +6426,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
 
   if (client === 'karing') {
     // sing-box JSON (Mieru works here as a JSON outbound).
-    const singbox = buildSingboxConfig(user, { port: req.query.port });
+    const singbox = buildSingboxConfig(user, { port: req.query.port, protocol: req.query.protocol });
     // v1.9.8 FIX (federation into sing-box clients): fold in configs from peer
     // nodes for the SAME user (by email) as READY sing-box outbounds. Previously
     // we pulled the peer's URI list and translated each URI back into an
@@ -6468,7 +6455,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
   }
 
   // Default: base64 of the newline-joined URI list (Shadowrocket / v2ray style).
-  const uris = buildUserUris(user, { port: req.query.port });
+  const uris = buildUserUris(user, { port: req.query.port, protocol: req.query.protocol });
   // v1.9.0: append THIS user's enabled personal bonus links AFTER the standard
   // Naive/Mieru/Hy2 URIs, joined with the same '\n' separator, then base64 the
   // whole thing — exactly the one-point change the feature spec calls for:

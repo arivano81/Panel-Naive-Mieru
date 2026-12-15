@@ -11,7 +11,12 @@ fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 umask 077
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+origin_pid= client_pid=
+cleanup() {
+  for pid in "$client_pid" "$origin_pid"; do if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'echo "Clean install check failed at line $LINENO" >&2' ERR
 
 cd "$root"
@@ -44,8 +49,9 @@ echo 'Clean install: exact checkout, healthy panel and Caddy, empty SQLite and c
 csrf=$(jq -nc --arg password "$admin_password" '{username:"admin",$password}' |
   curl -fsS -c "$work/cookies" -H 'Content-Type: application/json' --data @- "$api/api/login" |
   jq -er '.csrfToken')
-id=$(jq -nc --arg password "$(openssl rand -hex 16)" \
-  '{username:"clean-fixture",$password,protocols:["naive","mieru"]}' |
+fixture_password=$(openssl rand -hex 16)
+id=$(jq -nc --arg password "$fixture_password" \
+  '{username:"clean-fixture",$password,protocols:["naive","mieru"],mieruAllowLoopbackIP:true}' |
   curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
     --data @- "$api/api/users" | jq -er 'select(.ok).id')
 
@@ -112,6 +118,25 @@ EOF
 ( export VERTAFLUX_UPDATE_LIBRARY_ONLY=1; source "$root/update.sh"; rebuild_mita_state_direct )
 cmp <(jq -S '.bindings' <<< "$next") <(jq -S .mieruPortBindings /etc/vertaflux/config.json)
 [[ -n $(ss -H -ltn 'sport = :29124') && -n $(ss -H -lun 'sport = :29128') ]]
+client_asset=$(jq -ce '.components[] | select(.name == "mieru-client") | .artifacts[] | select(.arch == "linux-amd64")' "$root/supply-chain/components.json")
+curl -fsSL --retry 3 "$(jq -er .url <<< "$client_asset")" -o "$work/mieru-client.deb"
+printf '%s  %s\n' "$(jq -er .sha256 <<< "$client_asset")" "$work/mieru-client.deb" | sha256sum -c --status -
+dpkg-deb -x "$work/mieru-client.deb" "$work/client"
+node -e 'require("node:http").createServer((req,res)=>res.end("mieru-fixture-ok")).listen(29140,"127.0.0.1")' &
+origin_pid=$!
+for protocol in TCP UDP; do
+  port=29124
+  if [[ $protocol == UDP ]]; then port=29128; fi
+  jq -nc --arg password "$fixture_password" --arg protocol "$protocol" --argjson port "$port" '
+    {profiles:[{profileName:"fixture",user:{name:"clean-fixture",$password},servers:[{ipAddress:"127.0.0.1",
+    portBindings:[{$protocol,$port}]}]}],activeProfile:"fixture",rpcPort:29142,socks5Port:29141}' > "$work/client.json"
+  MIERU_CONFIG_JSON_FILE="$work/client.json" "$work/client/usr/bin/mieru" run > "$work/client.log" 2>&1 &
+  client_pid=$!
+  [[ $(curl -fsS --noproxy '' --retry 5 --retry-connrefused --retry-delay 1 --max-time 8 \
+    --socks5-hostname 127.0.0.1:29141 http://127.0.0.1:29140/) == 'mieru-fixture-ok' ]]
+  kill "$client_pid"; wait "$client_pid" || true; client_pid=
+done
+echo 'Official Mieru clients transferred data over both TCP and UDP after configuration rollback and repair'
 curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er .link | cmp - "$work/before-link"
 systemctl show caddy-naive xray hysteria-server -p MainPID -p InvocationID | cmp - "$work/other-services"
 echo 'Exact Mieru bindings: installed separate TCP/UDP ranges, switched listeners, rolled back a failure and preserved bindings on repair, the subscription and other services'

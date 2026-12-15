@@ -15,7 +15,8 @@
 'use strict';
 const fs   = require('fs');
 const path = require('path');
-const { validateBackup, normalizeBackupUser } = require('../panel/server/backupRestore');
+const { isDeepStrictEqual } = require('node:util');
+const { validateBackup, normalizeBackupUser, mergeBackupConfig } = require('../panel/server/backupRestore');
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  \u2713 ' + m); } else { fail++; console.log('  \u2717 ' + m); } };
@@ -51,7 +52,7 @@ ok(['backup-admin-password', 'backup-passphrase', 'backup-passphrase-confirm', '
    'every backup secret is collected in a masked password field');
 ok(/const BACKUP_FORMAT\s*=\s*'vertaflux-backup'/.test(backupRestoreSrc),
    'new backup format uses the VertaFlux identity');
-ok(/const BACKUP_SCHEMA\s*=\s*7/.test(backupRestoreSrc),
+ok(/const BACKUP_SCHEMA\s*=\s*8/.test(backupRestoreSrc),
    'backup schema identifies archives carrying exact VLESS selections');
 
 // Import must reject a wrong format tag / bad schema / missing sections BEFORE
@@ -128,6 +129,18 @@ ok(normalizeBackupUser(exact.users[0]).vlessProfiles === '{"profiles":["reality"
 let legacyExactRejected = false;
 try { validateBackup({ ...exact, schema: 6 }); } catch { legacyExactRejected = true; }
 ok(legacyExactRejected, 'older backup schemas cannot silently reinterpret exact selections');
+const bindings = [{ protocol: 'TCP', port: 29212 }, { protocol: 'UDP', portRange: '29214-29215' }];
+const exactMieru = { ...exact, schema: 8, config: { ...exact.config, mieruPortBindings: bindings } };
+validateBackup(exactMieru);
+try { validateBackup({ ...exactMieru, schema: 7 }); legacyExactRejected = false; }
+catch { legacyExactRejected = true; }
+ok(legacyExactRejected, 'exact Mieru bindings require backup schema 8');
+ok(isDeepStrictEqual(mergeBackupConfig(exact.config, exactMieru.config, 'backup').mieruPortBindings, bindings),
+   'restoring backup addresses includes separate TCP and UDP bindings');
+ok(!Object.hasOwn(mergeBackupConfig(exact.config, exactMieru.config, 'current'), 'mieruPortBindings'),
+   'keeping the current simple range does not acquire custom bindings from the archive');
+ok(isDeepStrictEqual(mergeBackupConfig(exactMieru.config, exact.config, 'current').mieruPortBindings, bindings),
+   'keeping current addresses preserves explicit bindings when the archive has a simple range');
 ok(!Object.hasOwn(normalizeBackupUser(backup.users[0]), 'vlessProfiles'),
    'a legacy backup omits VLESS profile permissions rather than clearing them');
 ok(normalizeBackupUser({ ...usersOld[0], vlessProfiles: null }).vlessProfiles === null,

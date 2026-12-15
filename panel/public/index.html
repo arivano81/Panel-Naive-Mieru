@@ -485,6 +485,11 @@
               <label data-i18n="config.mieruPortLabel">Mieru port (for JSON configs)</label>
               <input type="number" id="cfg-mieru-port" min="1025" max="65535"
                      placeholder="2012" />
+              <select id="cfg-mieru-transport" class="hidden" aria-label="Mieru TCP / UDP">
+                <option value="" data-i18n="config.mieruAutoTransport">Automatic transport</option>
+                <option value="TCP">TCP</option>
+                <option value="UDP">UDP</option>
+              </select>
               <p style="margin-top:4px;color:var(--text-secondary);font-size:12px">
                 <span data-i18n="config.mieruPortHint">Leave at the range start unless you want a specific port.</span>
                 <span id="cfg-mieru-port-range"></span>

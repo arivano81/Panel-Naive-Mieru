@@ -1464,10 +1464,15 @@ function openConfigDownload(id) {
   // P3 (selectable mieru port): prefill the port selector from server config.
   const start = parseInt(state.config?.mieruPortStart, 10) || 2012;
   const end   = parseInt(state.config?.mieruPortEnd,   10) || 2022;
+  const bindings = state.config?.mieruPortBindings;
+  const transport = el('cfg-mieru-transport');
+  transport.value = '';
+  transport.classList.toggle('hidden', !bindings);
+  for (const option of [...transport.options].slice(1)) option.disabled = !bindings?.some(item => item.protocol === option.value);
   const portEl = el('cfg-mieru-port');
   if (portEl) {
-    portEl.min = 1025; portEl.max = 65535;
-    portEl.placeholder = String(start);
+    portEl.min = bindings ? 1 : 1025; portEl.max = 65535;
+    portEl.placeholder = bindings ? String(bindings[0].port ?? bindings[0].portRange.split('-')[0]) : String(start);
     portEl.value = '';                       // empty → server falls back to range start
     portEl.dataset.start = String(start);
     portEl.dataset.end   = String(end);
@@ -1575,12 +1580,13 @@ function mieruPortQuery() {
   const portEl = el('cfg-mieru-port');
   if (!portEl) return '';
   const v = parseInt(portEl.value, 10);
-  if (!Number.isInteger(v)) return '';
   const bindings = state.config?.mieruPortBindings;
+  const protocol = el('cfg-mieru-transport').value;
+  if (!Number.isInteger(v)) return bindings && protocol ? `?protocol=${protocol}` : '';
   if (bindings) {
     const binding = bindings.find(item => {
       const [first, last] = String(item.portRange ?? item.port).split('-').map(Number);
-      return v >= first && v <= (last ?? first);
+      return (!protocol || protocol === item.protocol) && v >= first && v <= (last ?? first);
     });
     if (!binding) { toast(t('settings.mieruUnbound'), 'error'); return null; }
     return `?port=${v}&protocol=${binding.protocol}`;

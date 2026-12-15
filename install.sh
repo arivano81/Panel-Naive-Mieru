@@ -1025,13 +1025,25 @@ prepare_mieru_bindings() {
     die 'Use either --mieru-bindings or --mieru-start/--mieru-end'
   fi
   MIERU_BINDINGS_JSON=$(node -e '
-    const [modulePath, file, naivePort] = process.argv.slice(1);
-    const { normalizeMieruBindings, bindingIncludes } = require(modulePath);
+    const [modulePath, file, naivePort, preserve] = process.argv.slice(1);
+    const { normalizeMieruBindings, bindingIncludes, bindingPorts, mitaSocketInventory } = require(modulePath);
     const bindings = normalizeMieruBindings(JSON.parse(require("fs").readFileSync(file, "utf8")));
     if ([80, 443, 3000, Number(naivePort)].some(port => bindingIncludes(bindings, "TCP", port)))
       throw new Error("A Mieru TCP binding conflicts with a panel port");
+    const { mita, other } = mitaSocketInventory();
+    const expected = bindingPorts(bindings).map(({ protocol, port }) => `${protocol}:${port}`);
+    if (preserve === "true") {
+      const state = JSON.parse(require("node:child_process").execFileSync("mita", ["describe", "config"],
+        { encoding: "utf8", timeout: 5000 }));
+      const live = bindingPorts(state.portBindings).map(({ protocol, port }) => `${protocol}:${port}`);
+      if (JSON.stringify(expected) !== JSON.stringify(live) || !expected.every(key => mita.has(key) && !other.has(key)))
+        throw new Error("The requested bindings must match the listeners of the active Mita service");
+    } else {
+      const conflict = expected.find(key => mita.has(key) || other.has(key));
+      if (conflict) throw new Error(`Mieru binding ${conflict} is already in use`);
+    }
     process.stdout.write(JSON.stringify(bindings));
-  ' "$PANEL_DIR/server/mieruBindings.js" "$INPUT_MIERU_BINDINGS" "$NAIVE_PORT") || die 'Invalid Mieru bindings file'
+  ' "$PANEL_DIR/server/mieruBindings.js" "$INPUT_MIERU_BINDINGS" "$NAIVE_PORT" "$PRESERVE_MIERU") || die 'Could not use the requested Mieru bindings'
 }
 
 describe_mieru_ports() {

@@ -1,5 +1,6 @@
 'use strict';
 
+const { execFileSync } = require('node:child_process');
 const protocols = ['TCP', 'UDP'];
 
 function parseBindings(bindings) {
@@ -66,6 +67,21 @@ function bindingIncludes(bindings, protocol, port) {
   return parseBindings(bindings).some(item => item.protocol === protocol && item.start <= port && port <= item.end);
 }
 
+function mitaSocketInventory() {
+  const raw = execFileSync('ss', ['-H', '-ltnup'], { encoding: 'utf8', timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  const mita = new Set(), other = new Set();
+  for (const line of raw.split('\n')) {
+    const fields = line.trim().split(/\s+/);
+    const port = /:(\d+)$/.exec(fields[4] || '')?.[1];
+    if (port && ['tcp', 'udp'].includes(fields[0])) {
+      const key = `${fields[0].toUpperCase()}:${port}`;
+      if (/"mita",pid=/.test(line)) mita.add(key);
+      else other.add(key);
+    }
+  }
+  return { mita, other };
+}
+
 // Old clients received one TCP binding by default. Keep it when it exists and
 // let UDP-only installs publish a binding they can actually serve.
 function clientMieruBinding(config, requested, protocol) {
@@ -77,4 +93,5 @@ function clientMieruBinding(config, requested, protocol) {
   return { port: selected.start <= port && port <= selected.end ? port : selected.start, protocol: selected.protocol };
 }
 
-module.exports = { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts, bindingIncludes, clientMieruBinding };
+module.exports = { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts, bindingIncludes,
+  clientMieruBinding, mitaSocketInventory };

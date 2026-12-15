@@ -5828,10 +5828,11 @@ app.post('/api/federation/fetch', fedLimiter, (req, res) => {
   // handing over ready outbounds, all of the peer's protocols cross the link.
   // `uris` is always included too, so an OLDER hub keeps working unchanged.
   try {
-    const uris = buildUserUris(user, { port: req.body && req.body.port });
+    const options = { port: req.body?.port, protocol: req.body?.protocol };
+    const uris = buildUserUris(user, options);
     for (const url of enabledBonusUrls(user)) uris.push(url);
     if (wantSingbox) {
-      const { proxyOutbounds } = buildProxyOutbounds(user, { port: req.body && req.body.port });
+      const { proxyOutbounds } = buildProxyOutbounds(user, options);
       return res.json({ uris, outbounds: proxyOutbounds });
     }
     return res.json({ uris });
@@ -6151,7 +6152,7 @@ async function fetchFederatedUris(user, localUris = [], opts = {}) {
         method:  'POST',
         headers: { 'Content-Type': 'application/json',
                    'Authorization': `Bearer ${n.token}` },
-        body:    JSON.stringify({ email, port: opts.port }),
+        body:    JSON.stringify({ email, port: opts.port, protocol: opts.protocol }),
         signal:  ctrl.signal,
       });
       if (!r.ok) return [];
@@ -6211,7 +6212,7 @@ async function fetchFederatedOutbounds(user, existingTags = new Set(), opts = {}
         method:  'POST',
         headers: { 'Content-Type': 'application/json',
                    'Authorization': `Bearer ${n.token}` },
-        body:    JSON.stringify({ email, port: opts.port, format: 'singbox' }),
+        body:    JSON.stringify({ email, port: opts.port, protocol: opts.protocol, format: 'singbox' }),
         signal:  ctrl.signal,
       });
       if (!r.ok) return { idx, obs: [] };
@@ -6442,7 +6443,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
           o && (o.type === 'selector' || o.type === 'urltest') && Array.isArray(o.outbounds));
         // Seed the uniqueness set with every tag already in the config.
         const existingTags = new Set(singbox.outbounds.map(o => o && o.tag).filter(Boolean));
-        const fedObs = await fetchFederatedOutbounds(user, existingTags, { port: req.query.port });
+        const fedObs = await fetchFederatedOutbounds(user, existingTags, { port: req.query.port, protocol: req.query.protocol });
         for (const ob of fedObs) {
           singbox.outbounds.push(ob);
           for (const sel of selectors) sel.outbounds.push(ob.tag);
@@ -6468,7 +6469,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
   // same user (by email), de-duplicated against the local list. No email / no
   // enabled peers ⇒ fedUris is empty ⇒ output is identical to pre-federation.
   try {
-    const fedUris = await fetchFederatedUris(user, uris, { port: req.query.port });
+    const fedUris = await fetchFederatedUris(user, uris, { port: req.query.port, protocol: req.query.protocol });
     for (const url of fedUris) uris.push(url);
   } catch (e) {
     console.warn('[FED] base64 aggregation skipped:', e && e.message);

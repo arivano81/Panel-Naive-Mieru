@@ -124,6 +124,9 @@ printf '%s  %s\n' "$(jq -er .sha256 <<< "$client_asset")" "$work/mieru-client.de
 dpkg-deb -x "$work/mieru-client.deb" "$work/client"
 node -e 'require("node:http").createServer((req,res)=>res.end("mieru-fixture-ok")).listen(29140,"127.0.0.1")' &
 origin_pid=$!
+[[ $(curl -fsS --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 --max-time 3 \
+  http://127.0.0.1:29140/) == 'mieru-fixture-ok' ]]
+mita describe config | jq -e 'any(.users[]; .name == "clean-fixture" and .allowLoopbackIP)' >/dev/null
 for protocol in TCP UDP; do
   port=29124
   if [[ $protocol == UDP ]]; then port=29128; fi
@@ -132,9 +135,15 @@ for protocol in TCP UDP; do
     portBindings:[{$protocol,$port}]}]}],activeProfile:"fixture",rpcPort:29142,socks5Port:29141}' > "$work/client.json"
   MIERU_CONFIG_JSON_FILE="$work/client.json" "$work/client/usr/bin/mieru" run > "$work/client.log" 2>&1 &
   client_pid=$!
-  [[ $(curl -fsS --noproxy '' --retry 5 --retry-connrefused --retry-delay 1 --max-time 8 \
-    --socks5-hostname 127.0.0.1:29141 http://127.0.0.1:29140/) == 'mieru-fixture-ok' ]]
+  if ! result=$(curl -fsS --noproxy '' --retry 5 --retry-all-errors --retry-delay 1 --max-time 5 \
+    --socks5-hostname 127.0.0.1:29141 http://127.0.0.1:29140/) || [[ $result != 'mieru-fixture-ok' ]]; then
+    echo "Synthetic Mieru $protocol client could not reach the local HTTP fixture" >&2
+    tail -n 25 "$work/client.log" >&2
+    journalctl -u mita -n 25 --no-pager -o cat >&2
+    exit 1
+  fi
   kill "$client_pid"; wait "$client_pid" || true; client_pid=
+  echo "Official Mieru client transferred data over $protocol after repair"
 done
 echo 'Official Mieru clients transferred data over both TCP and UDP after configuration rollback and repair'
 curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er .link | cmp - "$work/before-link"

@@ -54,6 +54,7 @@ def validate(config):
                 raise ValueError("Mieru password and hash disagree")
         if any(type(user[key]) is not bool for key in ("allowPrivateIP", "allowLoopbackIP") if key in user):
             raise ValueError("Invalid Mieru network permission")
+    intervals = {"TCP": [], "UDP": []}
     for binding in bindings:
         if not isinstance(binding, dict) or binding.get("protocol") not in ("TCP", "UDP"):
             raise ValueError("Invalid Mieru binding protocol")
@@ -63,6 +64,7 @@ def validate(config):
             port = binding["port"]
             if type(port) is not int or not 1 <= port <= 65535:
                 raise ValueError("Mieru port is outside 1–65535")
+            start = end = port
         else:
             value = binding["portRange"]
             if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,5}-[0-9]{1,5}", value):
@@ -70,6 +72,13 @@ def validate(config):
             start, end = map(int, value.split("-"))
             if not 1 <= start <= end <= 65535:
                 raise ValueError("Invalid Mieru port range bounds")
+        intervals[binding["protocol"]].append((start, end))
+    for protocol, ranges in intervals.items():
+        last_end = 0
+        for start, end in sorted(ranges):
+            if start <= last_end:
+                raise ValueError(f"Overlapping Mieru {protocol} bindings at port {start}")
+            last_end = end
     return config
 
 

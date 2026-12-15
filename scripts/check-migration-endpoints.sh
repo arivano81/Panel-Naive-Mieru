@@ -29,7 +29,7 @@ sub_host=${BASH_REMATCH[1]}
 sub_port=${BASH_REMATCH[3]:-443}
 curl_args=(-q --silent --noproxy '*' --proto '=https' --connect-timeout 5 --max-time 25)
 
-vpn_status=$(curl "${curl_args[@]}" --resolve "$vpn_host:$vpn_port:$ip" --output /dev/null \
+vpn_status=$(curl "${curl_args[@]}" --show-error --resolve "$vpn_host:$vpn_port:$ip" --output /dev/null \
   --write-out '%{http_code}' "https://$vpn_host:$vpn_port/")
 if [[ ! $vpn_status =~ ^[234][0-9]{2}$ ]]; then
   echo "VPN HTTPS check failed (HTTP $vpn_status)" >&2

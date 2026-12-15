@@ -57,6 +57,7 @@ printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUs
 openssl x509 -req -in "$work/tls.csr" -CA "$ca" -CAkey "$work/ca.key" -CAserial "$work/ca.srl" \
   -CAcreateserial -days 3 -extfile "$work/tls.ext" -out "$cert" 2>/dev/null
 leaf_pin=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
+chmod 0644 "$ca" "$cert"
 chown caddy:caddy "$key"
 chmod 0600 "$key"
 update-ca-certificates >/dev/null

@@ -157,6 +157,9 @@ ok(/res\.json\(\{\s*link,\s*username/.test(src.slice(src.indexOf('config/mieru-l
 // Non-breaking guarantee: the JSON download endpoint must still exist untouched.
 ok(/app\.get\(\s*['"]\/api\/users\/:id\/config\/mieru['"]/.test(src),
    'existing Mieru JSON endpoint is still present (non-breaking)');
+const nativeExport = src.slice(src.indexOf("if (req.query.format === 'native')"), src.indexOf('const binding = clientMieruBinding'));
+ok(nativeExport.includes('readFileSync(resolvedMitaFile') && !nativeExport.includes('buildTrafficPattern('),
+   'native GET uses the applied traffic pattern without re-generating server settings');
 
 console.log(`\nResult: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -4958,8 +4958,14 @@ app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
 
   res.setHeader('Cache-Control', 'no-store');
   if (req.query.format === 'native') {
+    let trafficPattern;
+    try { trafficPattern = JSON.parse(fs.readFileSync(resolvedMitaFile, 'utf8')).trafficPattern; }
+    catch {
+      if (cfg.trafficPattern && cfg.trafficPattern !== 'NOOP')
+        return res.status(409).json({ error: 'Could not read the applied Mieru traffic pattern' });
+    }
     res.attachment(`mieru-native-${user.username}.json`);
-    return res.json(buildNativeMieruConfig(cfg, user.username, password, buildTrafficPattern(cfg.trafficPattern, cfg)));
+    return res.json(buildNativeMieruConfig(cfg, user.username, password, trafficPattern));
   }
 
   const binding = clientMieruBinding(cfg, req.query.port, req.query.protocol);

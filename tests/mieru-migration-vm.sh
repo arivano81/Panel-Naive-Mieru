@@ -65,6 +65,9 @@ elif [[ ${1:-} == --clean ]]; then
 elif [[ ${1:-} == --update ]]; then
   git -C "$root" archive "$2" | "${guest[@]}" 'mkdir -p ~/vertaflux-before && tar -x -C ~/vertaflux-before'
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/update-subscriptions-canary.sh ~/vertaflux-before'
+elif [[ ${1:-} == --panel-only ]]; then
+  git -C "$root" archive "$2" | "${guest[@]}" 'mkdir -p ~/vertaflux-before && tar -x -C ~/vertaflux-before'
+  "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/panel-only-traffic-canary.sh ~/vertaflux-before'
 else
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/mieru-migration-canary.sh --systemd'
 fi

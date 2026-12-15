@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 [[ ${VERTAFLUX_DISPOSABLE_GUEST:-} == 1 && $EUID == 0 && $(ps -p 1 -o comm=) == systemd ]]
 [[ ! -e /etc/vertaflux && ! -e /opt/panel-naive-mieru ]]
@@ -60,8 +60,14 @@ use_fixture_tls() {
   sed -i -e "s|^[[:space:]]*tls admin@$domain$|  tls $cert $key|" "$caddy"
   grep -qF "tls $cert $key" "$caddy"
   systemctl reload caddy-naive
-  curl -fsS --noproxy '*' --cacert "$ca" --retry 8 --retry-all-errors --retry-delay 1 --max-time 3 \
-    -o /dev/null "https://$domain/"
+  for _ in {1..30}; do
+    if timeout 3 openssl s_client -connect 127.0.0.1:443 -servername "$domain" \
+      -verify_hostname "$domain" -verify_return_error -CAfile "$ca" </dev/null 2>/dev/null |
+      openssl x509 -noout -checkend 3600 >/dev/null 2>&1; then return; fi
+    sleep 0.25
+  done
+  echo 'Caddy did not serve the trusted fixture certificate' >&2
+  return 1
 }
 use_fixture_tls
 bash "$panel/scripts/install_xray.sh" > "$work/xray-install.log" 2>&1
@@ -98,7 +104,7 @@ reality_name=www.example.com
 # Use the existing REALITY canary's reserved TLS target. All payloads go to the local origin.
 jq --arg name "$reality_name" --arg ip "$origin_ip/32" --arg port "$origin_port" '
   (.inbounds[] | select(.tag == "vless-reality-in").streamSettings.realitySettings) |=
-    (.target = ($name+":443") | .serverNames = [$name]) |
+    (.dest = ($name+":443") | .serverNames = [$name]) |
   (.outbounds[] | select(.tag == "direct").settings.finalRules) = [{action:"allow",network:"tcp",$port,ip:[$ip]}]
 ' "$xray" > "$work/fixture-xray.json"
 install -o root -g xray -m 0640 "$work/fixture-xray.json" "$xray"

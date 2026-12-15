@@ -92,6 +92,7 @@ sudo bash install.sh
 The wizard will prompt you for:
 - Language (Russian / English) — **first question**
 - Domain / hostname
+- Subscription domain (optional, defaults to the VPN domain)
 - TLS email (Caddy manages certificates automatically via TLS-ALPN-01)
 - NaiveProxy port (default: `443`)
 - Mieru port range (default: `2012-2022`)
@@ -100,6 +101,8 @@ The wizard will prompt you for:
 - Panel admin credentials
 - UFW firewall setup (optional)
 - Panel expose mode (SSH-only vs public)
+
+Use `sudo bash install.sh --domain vpn.example.com --sub-domain sub.example.com` to set both hostnames explicitly. The installer stores both settings, renders the Caddy subscription route and includes the subscription base URL in its report. After restoring a panel, verify the saved hostnames and an existing subscription URL. Editing only the Caddyfile does not change the hostname advertised in client profiles.
 
 ---
 

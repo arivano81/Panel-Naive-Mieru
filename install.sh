@@ -115,12 +115,14 @@ github_read_token() {
 NON_INTERACTIVE=false
 FORCE_INSTALL=false
 PRESERVE_MIERU=false
+SUBSCRIPTION_BASE_URL=
 
 parse_install_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --non-interactive|--force|-y) NON_INTERACTIVE=true; FORCE_INSTALL=true ;;
       --domain)         INPUT_DOMAIN="${2:-}";          shift ;;
+      --sub-domain)     INPUT_SUB_DOMAIN="${2:?--sub-domain requires a hostname}"; shift ;;
       --email)          INPUT_EMAIL="${2:-}";           shift ;;
       --admin-user)     INPUT_ADMIN_USER="${2:-}";      shift ;;
       --admin-pass)     INPUT_ADMIN_PASS="${2:-}";      shift ;;
@@ -141,7 +143,7 @@ parse_install_args() {
         case "${2:-ru}" in en) LANG_RU=false ;; *) LANG_RU=true ;; esac
         shift ;;
       --help|-h)
-        echo "Usage: bash install.sh [--non-interactive] [--domain DOMAIN] [--email EMAIL]"
+        echo "Usage: bash install.sh [--non-interactive] [--domain DOMAIN] [--sub-domain DOMAIN] [--email EMAIL]"
         echo "                       [--admin-user USER] [--admin-pass PASS]"
         echo "                       [--naive-port PORT] [--mieru-start PORT] [--mieru-end PORT]"
         echo "                       [--preserve-mieru]"
@@ -390,6 +392,24 @@ install_mieru() {
 }
 
 # ── Interactive / non-interactive config gathering ────────────────────────────
+set_subscription_domain() {
+  local host="${1,,}"
+  local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  [[ -n "$host" ]] || return 0
+  host="${host%.}"
+  if [[ ${#host} -gt 253 || ! "$host" =~ ^${label}(\.${label})+$ || ! "$host" =~ \.[a-z][a-z0-9-]*$ ]]; then
+    die "$(t 'Укажите DNS-имя для подписок без схемы, порта и пути' 'Specify a subscription DNS hostname without a scheme, port or path')"
+  fi
+  SUBSCRIPTION_BASE_URL="https://$host"
+}
+
+require_vpn_domain() {
+  case "${1,,}" in
+    localhost|localhost.|127.*|0.0.0.0|::|::1|'[::]'|'[::1]')
+      die "$(t 'Укажите публичный адрес VPN для клиентских профилей' 'Specify a public VPN address for client profiles')" ;;
+  esac
+}
+
 gather_config() {
   log_step "$(t 'Настройка' 'Configuration')"
 
@@ -429,6 +449,12 @@ gather_config() {
   read -rp "$(echo -e "${CYAN}$(t 'Домен' 'Domain')${NC} (e.g. vpn.example.com): ")" INPUT_DOMAIN
   [[ -z "${INPUT_DOMAIN:-}" ]] && die "$(t 'Домен не может быть пустым' 'Domain cannot be empty')"
   DOMAIN="$INPUT_DOMAIN"
+  require_vpn_domain "$DOMAIN"
+
+  if [[ ! -v INPUT_SUB_DOMAIN ]]; then
+    read -rp "$(t 'Домен подписок (Enter — использовать домен VPN)' 'Subscription domain (Enter to use the VPN domain)'): " INPUT_SUB_DOMAIN
+    set_subscription_domain "$INPUT_SUB_DOMAIN"
+  fi
 
   # Email for ACME
   read -rp "$(echo -e "${CYAN}Email $(t 'для ACME/TLS (Caddy)' 'for ACME/TLS (Caddy)')${NC}: ")" INPUT_EMAIL
@@ -759,6 +785,7 @@ write_caddyfile() {
       CADDY_USERS_JSON="$naive_users_json" \
       CADDY_ADMIN_EMAIL="$ADMIN_EMAIL" \
       CADDY_DOMAIN="$DOMAIN" \
+      CADDY_SUB_BASE_URL="$SUBSCRIPTION_BASE_URL" \
       CADDY_NAIVE_PORT="$NAIVE_PORT" \
       CADDY_FAKE_SITE_DIR="$FAKE_SITE_DIR" \
       CADDY_FAKE_SITE_URL="${FAKE_SITE_URL:-}" \
@@ -778,6 +805,7 @@ write_caddyfile() {
         const cfg = {
           adminEmail:  E.CADDY_ADMIN_EMAIL || "",
           domain:      E.CADDY_DOMAIN || "",
+          subBaseUrl:  E.CADDY_SUB_BASE_URL || "",
           naivePort:   parseInt(E.CADDY_NAIVE_PORT, 10) || 8443,
           fakeSiteDir: E.CADDY_FAKE_SITE_DIR || "",
           fakeSiteUrl: E.CADDY_FAKE_SITE_URL || "",
@@ -803,6 +831,9 @@ write_caddyfile() {
 
   # Fallback: render inline (identical rules — used before panel is installed)
   if [[ -z "${caddyfile_content:-}" ]]; then
+    if [[ -n "$SUBSCRIPTION_BASE_URL" && "${SUBSCRIPTION_BASE_URL#https://}" != "${DOMAIN,,}" ]]; then
+      die "$(t 'Не удалось сгенерировать отдельный маршрут подписок' 'Could not render the separate subscription route')"
+    fi
     # Bug 23: placeholder uses  basic_auth <user> <pass>  (no bare keyword)
     local placeholder_user="_placeholder_install"
     local placeholder_pass
@@ -1268,6 +1299,7 @@ write_config_json() {
   case "$(printf '%s' "$USE_UFW"      | tr '[:lower:]' '[:upper:]')" in Y|Д|ДА|YES) _use_ufw_bool=1 ;;      *) _use_ufw_bool=0 ;; esac
 
   CFG_DOMAIN="$DOMAIN" \
+  CFG_SUB_BASE_URL="$SUBSCRIPTION_BASE_URL" \
   CFG_SERVER_IP="$server_ip" \
   CFG_ADMIN_EMAIL="$ADMIN_EMAIL" \
   CFG_ADMIN_USER="$ADMIN_USER" \
@@ -1302,6 +1334,7 @@ write_config_json() {
     const num = (v, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : d; };
     const data = {
       domain:         E.CFG_DOMAIN || "",
+      subBaseUrl:     E.CFG_SUB_BASE_URL || "",
       serverIp:       E.CFG_SERVER_IP || "",
       adminEmail:     E.CFG_ADMIN_EMAIL || "",
       adminUser:      E.CFG_ADMIN_USER || "",
@@ -1712,6 +1745,7 @@ write_admin_report() {
     echo "Generated:           $(date --iso-8601=seconds)"
     echo "Panel version:       ${CURRENT_VERSION:-unknown}"
     echo "Server domain:       ${DOMAIN:-unknown}"
+    echo "Subscription URL:    ${SUBSCRIPTION_BASE_URL:-https://${DOMAIN:-unknown}}"
     echo "Panel URL:           $panel_url"
     echo "Panel username:      ${ADMIN_USER:-unknown}"
     echo "Panel password:      ${ADMIN_PASS:-unknown}"
@@ -1824,6 +1858,8 @@ smoke_test_outbound() {
 # ── Main ──────────────────────────────────────────────────────────────────────
 main() {
   parse_install_args "$@"
+  require_vpn_domain "${INPUT_DOMAIN:-}"
+  set_subscription_domain "${INPUT_SUB_DOMAIN:-}"
 
   select_language
   check_os
@@ -1844,6 +1880,9 @@ main() {
   install_caddy_naive
   if ! $PRESERVE_MIERU; then install_mieru; fi
   gather_config
+  if [[ "${EXPOSE_PANEL_BOOL:-0}" == "1" && "$SUBSCRIPTION_BASE_URL" == "https://${PANEL_DOMAIN,,}" ]]; then
+    die "$(t 'Домены панели и подписок должны различаться' 'Panel and subscription domains must differ')"
+  fi
   write_admin_report "installation in progress"
   setup_fake_site
   setup_panel_stub

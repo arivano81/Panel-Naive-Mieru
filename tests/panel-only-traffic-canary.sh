@@ -48,9 +48,15 @@ install -d -o caddy -g caddy -m 0755 "$cert_dir"
 ca=/usr/local/share/ca-certificates/vertaflux-traffic-canary.crt
 cert="$cert_dir/$domain.crt"
 key="$cert_dir/$domain.key"
-openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=$domain" \
-  -addext "subjectAltName=DNS:$domain" -keyout "$key" -out "$ca" 2>/dev/null
-install -o caddy -g caddy -m 0644 "$ca" "$cert"
+openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj '/CN=VertaFlux traffic canary CA' \
+  -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+  -keyout "$work/ca.key" -out "$ca" 2>/dev/null
+openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$domain" \
+  -keyout "$key" -out "$work/tls.csr" 2>/dev/null
+printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' "$domain" > "$work/tls.ext"
+openssl x509 -req -in "$work/tls.csr" -CA "$ca" -CAkey "$work/ca.key" -CAserial "$work/ca.srl" \
+  -CAcreateserial -days 3 -extfile "$work/tls.ext" -out "$cert" 2>/dev/null
+leaf_pin=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
 chown caddy:caddy "$key"
 chmod 0600 "$key"
 update-ca-certificates >/dev/null
@@ -155,20 +161,23 @@ jq -nc --arg auth "$name:$password" --arg sni "$domain" --arg ca "$ca" \
 /usr/local/bin/hysteria client --config "$work/hy2-client.json" > "$work/client-hy2.log" 2>&1 &
 pids+=("$!")
 
+# Pin the disposable leaf in the synthetic XHTTP client and traverse Caddy on 443.
 jq -nc --arg id "$uuid" --arg domain "$domain" --arg path "$xhttp_path" --arg real "$reality_name" \
+  --arg leafPin "$leaf_pin" \
   --slurpfile reality /etc/xray/reality-public.json '
   def client($socks; $address; $port; $extra; $stream):
     {inbounds:[{listen:"127.0.0.1",port:$socks,protocol:"socks"}],outbounds:[{protocol:"vless",
     settings:{vnext:[{address:$address,port:$port,users:[({$id,encryption:"none"} + $extra)]}]},streamSettings:$stream}]};
   client(19236;"127.0.0.1";$reality[0].port;{flow:"xtls-rprx-vision"};
     {network:"tcp",security:"reality",realitySettings:{serverName:$real,fingerprint:"chrome",password:$reality[0].publicKey,shortId:$reality[0].shortId}}),
-  client(19237;"127.0.0.1";11443;{};
-    {network:"xhttp",xhttpSettings:{host:$domain,$path,mode:"auto"}})
+  client(19237;"127.0.0.1";443;{};
+    {network:"xhttp",security:"tls",tlsSettings:{serverName:$domain,alpn:["h2"],pinnedPeerCertSha256:$leafPin},
+    xhttpSettings:{host:$domain,$path,mode:"auto"}})
 ' | while IFS= read -r line; do
   printf '%s\n' "$line" > "$work/client-xray-$(jq -r '.inbounds[0].port' <<< "$line").json"
 done
 for socks in 19236 19237; do
-  SSL_CERT_FILE="$ca" /usr/local/bin/xray run -config "$work/client-xray-$socks.json" > "$work/client-xray-$socks.log" 2>&1 &
+  /usr/local/bin/xray run -config "$work/client-xray-$socks.json" > "$work/client-xray-$socks.log" 2>&1 &
   pids+=("$!")
 done
 

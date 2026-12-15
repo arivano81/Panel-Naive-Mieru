@@ -71,6 +71,8 @@ use_fixture_tls() {
 }
 use_fixture_tls
 bash "$panel/scripts/install_xray.sh" > "$work/xray-install.log" 2>&1
+jq '.udpEnabled = true' "$config" > "$work/config-with-udp.json"
+cat "$work/config-with-udp.json" > "$config"
 pm2 restart panel-naive-mieru >/dev/null
 
 login() {
@@ -80,7 +82,15 @@ login() {
     jq -er '.csrfToken')
 }
 write_api() {
-  curl -fsS --max-time 180 -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' "$@"
+  local status
+  status=$(curl -sS --max-time 180 -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+    -o "$work/api-response" -w '%{http_code}' "$@") || return
+  if [[ $status != 2* ]]; then
+    echo "Fixture API ${*: -1} returned $status" >&2
+    jq -c '{error,code,rolledBack}' "$work/api-response" >&2 || true
+    return 1
+  fi
+  cat "$work/api-response"
 }
 login
 write_api --data '{"port":18448,"enrollAll":false}' "$api/api/settings/hy2/install" |
@@ -94,7 +104,6 @@ for _ in {1..100}; do
     jq -e '(.running == false) and .mitaOk and .xrayOk and .hy2Ok and .caddyOk' >/dev/null; then break; fi
   sleep 0.25
 done
-write_api --data '{"enabled":true}' "$api/api/settings/udp-toggle" | jq -e '.udpEnabled' >/dev/null
 xhttp_path=/xhttp_panel_only_fixture
 write_api --data "$(jq -nc --arg path "$xhttp_path" '{enabled:true,port:11443,$path}')" "$api/api/settings/vless/xhttp" | jq -e .ok >/dev/null
 use_fixture_tls
@@ -186,6 +195,7 @@ proxy_curl() {
 stream_pids=()
 for route in "${routes[@]}"; do
   proxy_curl "$route" --retry 8 --retry-all-errors --retry-delay 1 --max-time 3 "http://$origin_ip:$origin_port/ping" >/dev/null
+  echo "Fixture baseline transferred data via $route"
   proxy_curl "$route" --no-buffer --max-time 150 "http://$origin_ip:$origin_port/hold/$route" \
     > "$work/stream-$route" 2> "$work/transfer-$route.log" &
   stream_pids+=("$!"); pids+=("$!")

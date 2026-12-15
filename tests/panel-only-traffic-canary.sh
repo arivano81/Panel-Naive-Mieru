@@ -162,8 +162,8 @@ jq -nc --arg id "$uuid" --arg domain "$domain" --arg path "$xhttp_path" --arg re
     settings:{vnext:[{address:$address,port:$port,users:[({$id,encryption:"none"} + $extra)]}]},streamSettings:$stream}]};
   client(19236;"127.0.0.1";$reality[0].port;{flow:"xtls-rprx-vision"};
     {network:"tcp",security:"reality",realitySettings:{serverName:$real,fingerprint:"chrome",password:$reality[0].publicKey,shortId:$reality[0].shortId}}),
-  client(19237;"127.0.0.1";443;{};
-    {network:"xhttp",security:"tls",tlsSettings:{serverName:$domain,alpn:["h2"]},xhttpSettings:{host:$domain,$path,mode:"auto"}})
+  client(19237;"127.0.0.1";11443;{};
+    {network:"xhttp",xhttpSettings:{host:$domain,$path,mode:"auto"}})
 ' | while IFS= read -r line; do
   printf '%s\n' "$line" > "$work/client-xray-$(jq -r '.inbounds[0].port' <<< "$line").json"
 done
@@ -233,6 +233,8 @@ await_phase() {
 await_phase before
 
 services() { systemctl show caddy-naive mita hysteria-server xray -p MainPID -p InvocationID -p ActiveState -p ExecMainStartTimestampMonotonic; }
+vpn_journal_cursor=$(journalctl -u caddy-naive -n 1 --show-cursor --no-pager -o cat | sed -n 's/^-- cursor: //p')
+[[ -n "$vpn_journal_cursor" ]]
 services > "$work/services-before"
 sha256sum "$caddy" "$xray" "$hy2" /usr/local/bin/caddy-naive /usr/bin/mita /usr/local/bin/hysteria /usr/local/bin/xray > "$work/vpn.sha256"
 identities() { sqlite3 -readonly "$db" 'SELECT id, username, passHash, sub_token, vless_uuid, protocols FROM users ORDER BY id;'; }
@@ -286,6 +288,10 @@ grep -qF 'proxy processes, executables and configs unchanged' "$work/update.log"
 cmp "$root/panel/server/index.js" "$panel/server/index.js"
 services | cmp - "$work/services-before"
 sha256sum --quiet -c "$work/vpn.sha256"
+if journalctl -u caddy-naive --after-cursor "$vpn_journal_cursor" --no-pager -o cat | grep -iE '^Reload(ed|ing) '; then
+  echo 'Caddy reloaded during the panel-only update' >&2
+  exit 1
+fi
 identities | sha256sum | cmp - "$work/users-before.sha256"
 login
 link | cmp - "$work/link-before"

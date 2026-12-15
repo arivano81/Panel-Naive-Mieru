@@ -2122,16 +2122,24 @@ async function backupImportFile(file) {
   let passphrase;
   let nUsers;
   let bDomain;
-  if (['vertaflux-backup-encrypted', 'rixxx-panel-backup-encrypted'].includes(backup.format)) {
+  let move;
+  const mode = el('backup-restore-mode');
+  const domainMode = mode.value;
+  const modeName = mode.selectedOptions[0].textContent;
+  const encrypted = ['vertaflux-backup-encrypted', 'rixxx-panel-backup-encrypted'].includes(backup.format);
+  if (encrypted) {
     passphrase = el('backup-unlock-passphrase')?.value || '';
     if (!passphrase) {
       show(t('settings.backupUnlockRequired') || 'Enter the backup passphrase before selecting the file', false);
       return;
     }
+  }
+  if (encrypted || domainMode === 'move') {
     try {
-      const preview = await api('POST', '/api/backup/inspect', { backup, passphrase });
+      const preview = await api('POST', '/api/backup/inspect', { backup, passphrase, domainMode });
       nUsers = preview.users;
       bDomain = preview.domain || '—';
+      move = preview.move;
     } catch (err) {
       show(err.message, false);
       if (el('backup-file-input')) el('backup-file-input').value = '';
@@ -2143,12 +2151,12 @@ async function backupImportFile(file) {
     bDomain = (backup.config && backup.config.domain) || '—';
   }
 
-  const mode = el('backup-restore-mode');
-  const domainMode = mode.value;
   const summary = t('settings.backupRestoreSummary', {
-    count: nUsers, domain: bDomain, mode: mode.selectedOptions[0].textContent,
+    count: nUsers, domain: bDomain, mode: modeName,
   });
-  const warning = domainMode === 'move' ? '\n\n' + t('settings.backupMoveLocalOnly') : '';
+  const warning = move ? '\n\n' + t('settings.backupMovePreview', {
+    ip: move.serverIp, url: move.subscriptionUrl, added: move.accounts.new, existing: move.accounts.existing,
+  }) + '\n' + t('settings.backupMoveLocalOnly') : '';
 
   if (!confirm(summary + warning + '\n\n' + t('settings.backupImportConfirm'))) {
     if (el('backup-file-input')) el('backup-file-input').value = '';

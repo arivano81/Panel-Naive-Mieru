@@ -338,6 +338,7 @@
     "backupModeCurrent": "Current VPN domain and ports",
     "backupRestoreSummary": "Users in backup: {{count}}. Backup VPN domain: {{domain}}.\nMode: {{mode}}.",
     "backupMoveLocalOnly": "Public panel access will be disabled. Continue through an SSH tunnel.",
+    "backupMovePreview": "Destination: {{ip}}. Subscription base URL: {{url}}. New accounts: {{added}}. Matching accounts: {{existing}}.",
     "backupMoveComplete": "Backup domains restored and destination IP kept ({{ip}}). Check DNS and TLS in Diagnostics before switching clients.",
     "backupImportConfirm": "This will OVERWRITE the current users and settings with the backup. Continue?",
     "backupAdminPasswordLabel": "Current administrator password",

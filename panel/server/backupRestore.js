@@ -83,6 +83,48 @@ function normalizeBackupUser(user, now = new Date().toISOString()) {
   };
 }
 
+function reviewMoveAccounts(incoming, current) {
+  const identityFields = ['id', 'username', 'email', 'sub_token', 'vless_uuid'];
+  const existingById = new Map(current.map(user => [user.id, user]));
+  const fieldOwners = new Map(identityFields.map(field => [field, new Map()]));
+  for (const user of current) {
+    for (const [field, owners] of fieldOwners) {
+      const value = user[field];
+      if (value) owners.set(value, owners.has(value) ? null : user.id);
+    }
+  }
+  const importedIds = new Set();
+  const conflicts = new Set();
+  for (const user of incoming) {
+    if (importedIds.has(user.id)) conflicts.add('id');
+    importedIds.add(user.id);
+    const existing = existingById.get(user.id);
+    if (existing) {
+      for (const field of identityFields.slice(1)) {
+        if ((existing[field] || null) !== (user[field] || null)) conflicts.add(field);
+      }
+      const passwordField = existing.password && user.password ? 'password' : 'passHash';
+      if (existing[passwordField] !== user[passwordField]) conflicts.add('password');
+      if ((existing.mieruHashedPassword || null) !== (user.mieruHashedPassword || null))
+        conflicts.add('mieruCredential');
+    }
+    for (const [field, owners] of fieldOwners) {
+      const value = user[field];
+      if (!value) continue;
+      if (owners.has(value) && owners.get(value) !== user.id) conflicts.add(field);
+      else owners.set(value, user.id);
+    }
+  }
+  if (current.some(user => !importedIds.has(user.id))) conflicts.add('destinationOnly');
+  if (conflicts.size) {
+    throw Object.assign(new Error('Destination accounts conflict with the backup. Resolve the conflicts before moving.'), {
+      code: 'MOVE_ACCOUNT_CONFLICT', fields: [...conflicts].sort(),
+    });
+  }
+  const existing = incoming.filter(user => existingById.has(user.id)).length;
+  return { existing, new: incoming.length - existing };
+}
+
 function restoreBackupState({
   backup, domainMode, currentConfig, setConfig, saveConfig, upsertUser,
   applyAllConfigs, validateIncoming = () => {}, transaction = fn => fn(), now,
@@ -122,5 +164,5 @@ function restoreBackupState({
 
 module.exports = {
   BACKUP_FORMAT, LEGACY_BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, NETWORK_KEYS, PATH_KEYS,
-  validateBackup, mergeBackupConfig, normalizeBackupUser, restoreBackupState,
+  validateBackup, mergeBackupConfig, normalizeBackupUser, reviewMoveAccounts, restoreBackupState,
 };

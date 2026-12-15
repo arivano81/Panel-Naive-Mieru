@@ -6,7 +6,7 @@
 
 # ◈ VertaFlux
 
-**v1.23.3** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.4** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux — one control plane, multiple routes](docs/assets/vertaflux-banner.svg)
 
@@ -284,11 +284,17 @@ Before domain, port, or VPN identity changes, the panel writes a validated porta
 snapshot cannot be written, the mutation does not start. Manual exports use AES-256-GCM with scrypt
 and require both the administrator password and a separate backup passphrase. To move to a new IP,
 open the destination panel through an SSH tunnel and select **Backup domains, destination IP**.
-The restore keeps the destination IP and disables public panel access. Prepare the original
-REALITY key on the destination when VLESS is enabled. Hysteria2 requires a certificate for the
-original VPN domain and the same UDP port. Check DNS, TLS, and connections before moving clients.
-Subscription URLs stay the same when the subscription domain stays the same. Update Mieru profiles
-that contain the old IP directly.
+The panel checks the destination and compares accounts before restore. Conflicting identities,
+credentials, tokens, or destination-only accounts must be resolved first. The restore keeps the
+destination IP and limits panel access to loopback. Prepare the original key pair for REALITY and
+a trusted certificate for the original VPN domain and the same UDP port for Hysteria2.
+
+Before changing DNS, run `bash scripts/check-migration-endpoints.sh 203.0.113.17 vpn.example.com`
+and enter an existing subscription URL. The check connects to the destination with the original
+hostnames and verifies TLS and the subscription response. Test each required protocol, then update
+the VPN and subscription DNS records. Keep the source online while DNS caches expire and existing
+sessions finish. Restore the earlier DNS records if the cutover fails. Mieru profiles with the old
+IP require a refreshed profile before the original server can be retired.
 
 If panel credentials or TOTP are lost, run:
 

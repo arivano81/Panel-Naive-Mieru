@@ -311,6 +311,7 @@ curl -fsS "$api/sub/$token?client=karing" | jq -e --arg uuid "$uuid" '
   any(.outbounds[]; .type == "vless" and .uuid == $uuid)
 ' >/dev/null
 echo "Panel-only $previous to $version: subscriptions, UUID, VPN process identities and configuration digests preserved"
+link | CURL_CA_BUNDLE="$ca" bash "$root/scripts/check-migration-endpoints.sh" 127.0.0.1 "$domain"
 
 # The old panel cannot apply a dual-file XHTTP change under umask 077. Test the
 # actual settings endpoint after all continuity assertions have completed.

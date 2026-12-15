@@ -16,7 +16,7 @@
 const fs   = require('fs');
 const path = require('path');
 const { isDeepStrictEqual } = require('node:util');
-const { validateBackup, normalizeBackupUser, mergeBackupConfig } = require('../panel/server/backupRestore');
+const { validateBackup, normalizeBackupUser, mergeBackupConfig, reviewMoveAccounts } = require('../panel/server/backupRestore');
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  \u2713 ' + m); } else { fail++; console.log('  \u2717 ' + m); } };
@@ -117,6 +117,21 @@ const usersOld = [
     protocols: '["mieru"]', createdAt: 't0', updatedAt: 't0' }
 ];
 const backup = makeExport(cfgOld, usersOld);
+const [alice, bob] = usersOld;
+ok(isDeepStrictEqual(reviewMoveAccounts(usersOld, [alice]), { existing: 1, new: 1 }),
+  'move preflight recognizes matching accounts and new accounts');
+for (const [incoming, current, expected] of [
+  [[{ ...alice, sub_token: 'other-token' }], [alice], 'sub_token'],
+  [[{ ...alice, password: 'changed-password' }], [alice], 'password'],
+  [[{ ...bob, vless_uuid: alice.vless_uuid }, alice], [], 'vless_uuid'],
+  [[alice], [alice, bob], 'destinationOnly'],
+  [[alice, alice], [], 'id'],
+]) {
+  let conflict;
+  try { reviewMoveAccounts(incoming, current); } catch (error) { conflict = error; }
+  ok(conflict?.code === 'MOVE_ACCOUNT_CONFLICT' && conflict.fields.includes(expected),
+    `move preflight blocks ${expected} conflicts`);
+}
 const restricted = { ...backup, schema: 6, users: [{ ...usersOld[0], vlessProfiles: ['xhttp'] }] };
 validateBackup(restricted);
 ok(normalizeBackupUser(restricted.users[0]).vlessProfiles === '["xhttp"]',

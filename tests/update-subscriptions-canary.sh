@@ -470,16 +470,29 @@ NODE
   cp "$config" "$work/before-move-config"
   cp /etc/xray/config.json "$work/before-move-xray"
   curl -fsS -b "$work/cookies" "$move_link_endpoint" | jq -er .link > "$work/before-move-link"
-  jq -n --slurpfile config "$config" --slurpfile user "$work/restore-source.json" '
+  sqlite3 -json "$db" 'SELECT * FROM users ORDER BY id;' > "$work/move-users.json"
+  jq -n --slurpfile config "$config" --slurpfile user "$work/move-users.json" '
     {domainMode:"move", backup:{format:"vertaflux-backup",schema:7,
       config:($config[0] + {serverIp:"198.51.100.228",panelPort:3500,exposePanel:true,panelDomain:"admin.vertaflux.test"}),
       users:$user[0]}}
   ' > "$work/move-request.json"
+  jq '.backup.users[0].sub_token = "conflicting-test-token"' "$work/move-request.json" > "$work/move-conflict.json"
+  for action in inspect import; do
+    move_status=$(api_write --no-fail -o "$work/move-rejected.json" -w '%{http_code}' \
+      --data-binary "@$work/move-conflict.json" "$api/api/backup/$action")
+    [[ $move_status == 409 ]]
+    jq -e '.code == "MOVE_ACCOUNT_CONFLICT" and .fields == ["sub_token"]' "$work/move-rejected.json" >/dev/null
+  done
   jq '.backup.config.vlessReality.publicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' "$work/move-request.json" > "$work/move-wrong-key.json"
   move_status=$(api_write --no-fail -o "$work/move-rejected.json" -w '%{http_code}' \
     --data-binary "@$work/move-wrong-key.json" "$api/api/backup/import")
   [[ $move_status == 409 ]]
   jq -e '.code == "MOVE_NOT_READY" and (.error | contains("original REALITY private key"))' "$work/move-rejected.json" >/dev/null
+  cmp "$config" "$work/before-move-config"
+  cmp /etc/xray/config.json "$work/before-move-xray"
+  identities "$db" | cmp - "$work/before-move-identities"
+  api_write --data-binary "@$work/move-request.json" "$api/api/backup/inspect" |
+    jq -e --arg ip "$dest_ip" '.move.serverIp == $ip and .move.accounts.existing == .users and .move.accounts.new == 0' >/dev/null
   cmp "$config" "$work/before-move-config"
   identities "$db" | cmp - "$work/before-move-identities"
   api_write --data-binary "@$work/move-request.json" "$api/api/backup/import" |

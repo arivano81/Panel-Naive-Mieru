@@ -58,7 +58,8 @@ const { applyFileTransaction } = require('./fileTransaction');
 const { applyMultiFileTransaction } = require('./multiFileTransaction');
 const { runDatabaseMigrations } = require('./databaseMigrations');
 const { runConfigMigrations } = require('./configMigrations');
-const { BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, validateBackup, restoreBackupState } = require('./backupRestore');
+const { BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, validateBackup, mergeBackupConfig,
+  reviewMoveAccounts, restoreBackupState } = require('./backupRestore');
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts,
@@ -2868,6 +2869,12 @@ app.post('/api/backup/inspect', requireAuth, backupSecretLimiter, (req, res) => 
     if (backup && [ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT].includes(backup.format))
       backup = decryptBackup(backup, req.body && req.body.passphrase);
     validateBackup(backup);
+    let move;
+    if (req.body?.domainMode === 'move') {
+      const incoming = mergeBackupConfig(cfg, backup.config, 'move');
+      const accounts = checkMoveDestination(incoming, backup.users);
+      move = { serverIp: incoming.serverIp, subscriptionUrl: incoming.subBaseUrl || `https://${incoming.domain}`, accounts };
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       encrypted: !!(req.body && req.body.backup &&
@@ -2875,8 +2882,11 @@ app.post('/api/backup/inspect', requireAuth, backupSecretLimiter, (req, res) => 
       users: backup.users.length,
       domain: backup.config.domain || '',
       exportedAt: backup.exportedAt || null,
+      ...(move ? { move } : {}),
     });
   } catch (e) {
+    if (['MOVE_NOT_READY', 'MOVE_ACCOUNT_CONFLICT'].includes(e.code))
+      return res.status(409).json({ error: e.message, code: e.code, fields: e.fields });
     res.status(400).json({ error: 'Backup inspection failed: ' + (e && e.message) });
   }
 });
@@ -2887,11 +2897,12 @@ function requireMoveReady(incoming) {
   if (!['127.0.0.1', '::1', 'localhost'].includes(bind))
     reject('Open the destination panel through its loopback listener before restoring');
   if (!hasPublicVpnHost(incoming.domain)) reject('The backup does not have a public VPN domain');
-  if (incoming.stack?.vless) {
+  if (incoming.stack?.vless && !xrayInstalled()) reject('Install Xray on the destination server first');
+  if (incoming.stack?.vless && (incoming.stack.vlessReality !== false ||
+      readNamedVlessProfiles(incoming).some(profile => profile.enabled && profile.type === 'reality'))) {
     let matches = false;
     try {
-      matches = xrayInstalled() &&
-        realityKeyMatches(getVlessRealitySettings().privateKey, incoming.vlessReality?.publicKey);
+      matches = realityKeyMatches(getVlessRealitySettings().privateKey, incoming.vlessReality?.publicKey);
     } catch { /* Missing or invalid destination Xray configuration. */ }
     if (!matches) reject('The destination Xray does not have the original REALITY private key');
   }
@@ -2903,6 +2914,14 @@ function requireMoveReady(incoming) {
     if (!listen || Number(listen[1]) !== (Number(incoming.hy2Port) || 443))
       reject('The destination Hysteria2 UDP port must match the backup');
   }
+}
+
+function checkMoveDestination(incoming, users) {
+  if (cfg.mieruAdoptionPending)
+    throw Object.assign(new Error('Mieru migration preparation is in progress'), { code: 'MOVE_NOT_READY' });
+  const accounts = reviewMoveAccounts(users, getAllUsers());
+  requireMoveReady(incoming);
+  return accounts;
 }
 
 // 'move' keeps backup public domains and ports, with the destination IP and local admin access.
@@ -2940,7 +2959,7 @@ function restorePanelBackup(req, res) {
       setConfig: value => { cfg = value; },
       saveConfig: () => { if (!saveConfig()) throw new Error('could not persist restored config'); },
       upsertUser: user => upsertUser(user, true), applyAllConfigs, transaction,
-      validateIncoming: domainMode === 'move' ? requireMoveReady : undefined,
+      validateIncoming: domainMode === 'move' ? incoming => checkMoveDestination(incoming, backup.users) : undefined,
     });
     updateMieruFirewall(previous, cfg);
     const apply = restored.apply;
@@ -2966,7 +2985,8 @@ function restorePanelBackup(req, res) {
             : 'Kept this server\'s current domains/ports — clients must download fresh keys.')
     });
   } catch (e) {
-    if (e.code === 'MOVE_NOT_READY') return res.status(409).json({ error: e.message, code: e.code });
+    if (['MOVE_NOT_READY', 'MOVE_ACCOUNT_CONFLICT'].includes(e.code))
+      return res.status(409).json({ error: e.message, code: e.code, fields: e.fields });
     console.error('[BACKUP] import failed:', e && e.message);
     const validationError = /No backup|bad format|Unsupported backup schema|missing its|malformed user|Backup passphrase|Encrypted backup|supported encrypted/.test(e && e.message);
     res.status(validationError ? 400 : 500).json({

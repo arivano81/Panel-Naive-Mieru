@@ -127,6 +127,7 @@ parse_install_args() {
       --naive-port)     INPUT_NAIVE_PORT="${2:-}";      shift ;;
       --mieru-start)    INPUT_MIERU_START="${2:-}";     shift ;;
       --mieru-end)      INPUT_MIERU_END="${2:-}";       shift ;;
+      --mieru-bindings) INPUT_MIERU_BINDINGS="${2:?--mieru-bindings requires a JSON file}"; shift ;;
       --preserve-mieru) PRESERVE_MIERU=true ;;
       --fake-site-url)  INPUT_FAKE_SITE_URL="${2:-}";   shift ;;
       --probe-secret)   INPUT_PROBE_SECRET="${2:-}";    shift ;;
@@ -443,11 +444,13 @@ gather_config() {
 
   # Mieru port range
   echo ""
-  echo -e "${YELLOW}$(t 'Mieru использует диапазон портов TCP. По умолчанию: 2012-2022' \
+  if [[ -z "${INPUT_MIERU_BINDINGS:-}" ]]; then
+    echo -e "${YELLOW}$(t 'Mieru использует диапазон портов TCP. По умолчанию: 2012-2022' \
                        'Mieru uses a TCP port range. Default: 2012-2022')${NC}"
-  read -rp "$(echo -e "${CYAN}$(t 'Начальный порт Mieru' 'Mieru start port')${NC} [2012]: ")" INPUT_MIERU_START
+    read -rp "$(echo -e "${CYAN}$(t 'Начальный порт Mieru' 'Mieru start port')${NC} [2012]: ")" INPUT_MIERU_START
+    read -rp "$(echo -e "${CYAN}$(t 'Конечный порт Mieru' 'Mieru end port')${NC}  [2022]: ")" INPUT_MIERU_END
+  fi
   MIERU_PORT_START="${INPUT_MIERU_START:-2012}"
-  read -rp "$(echo -e "${CYAN}$(t 'Конечный порт Mieru' 'Mieru end port')${NC}  [2022]: ")" INPUT_MIERU_END
   MIERU_PORT_END="${INPUT_MIERU_END:-2022}"
   for p in "$MIERU_PORT_START" "$MIERU_PORT_END"; do
     if ! [[ "$p" =~ ^[0-9]+$ ]] || (( p < 1025 || p > 65535 )); then
@@ -1016,6 +1019,29 @@ SVCCADDY
 }
 
 # ── Mieru initial state file ──────────────────────────────────────────────────
+prepare_mieru_bindings() {
+  if [[ -z "${INPUT_MIERU_BINDINGS:-}" ]]; then return; fi
+  if [[ -n "${INPUT_MIERU_START:-}${INPUT_MIERU_END:-}" ]]; then
+    die 'Use either --mieru-bindings or --mieru-start/--mieru-end'
+  fi
+  MIERU_BINDINGS_JSON=$(node -e '
+    const [modulePath, file, naivePort] = process.argv.slice(1);
+    const { normalizeMieruBindings, bindingIncludes } = require(modulePath);
+    const bindings = normalizeMieruBindings(JSON.parse(require("fs").readFileSync(file, "utf8")));
+    if ([80, 443, 3000, Number(naivePort)].some(port => bindingIncludes(bindings, "TCP", port)))
+      throw new Error("A Mieru TCP binding conflicts with a panel port");
+    process.stdout.write(JSON.stringify(bindings));
+  ' "$PANEL_DIR/server/mieruBindings.js" "$INPUT_MIERU_BINDINGS" "$NAIVE_PORT") || die 'Invalid Mieru bindings file'
+}
+
+describe_mieru_ports() {
+  if [[ -n "${MIERU_BINDINGS_JSON:-}" ]]; then
+    jq -r 'map(.protocol + " " + ((.portRange // .port) | tostring)) | join(", ")' <<< "$MIERU_BINDINGS_JSON"
+  else
+    printf '%s-%s/TCP\n' "${MIERU_PORT_START:-2012}" "${MIERU_PORT_END:-2022}"
+  fi
+}
+
 write_mita_state() {
   log_step "$(t 'Запись начального конфига Mieru' 'Writing initial Mieru state')"
   mkdir -p "$(dirname "$MITA_STATE_FILE")"
@@ -1024,18 +1050,18 @@ write_mita_state() {
   # are passed as env-var data, never interpolated into the script source.
   MITA_PORT_START="$MIERU_PORT_START" \
   MITA_PORT_END="$MIERU_PORT_END" \
+  MITA_BINDINGS_JSON="${MIERU_BINDINGS_JSON:-}" \
   MITA_OUT="$MITA_STATE_FILE" \
   node -e '
     const fs = require("fs");
     const E = process.env;
-    const start = parseInt(E.MITA_PORT_START, 10);
-    const end   = parseInt(E.MITA_PORT_END, 10);
-    const portBindings = [];
-    for (let p = start; p <= end; p++) portBindings.push({ port: p, protocol: "TCP" });
+    const settings = { mieruPortStart: E.MITA_PORT_START, mieruPortEnd: E.MITA_PORT_END };
+    if (E.MITA_BINDINGS_JSON) settings.mieruPortBindings = JSON.parse(E.MITA_BINDINGS_JSON);
+    const portBindings = require(process.argv[1]).mieruBindings(settings);
     const cfg = { portBindings, users: [], loggingLevel: "INFO", mtu: 1400,
       dns: { dualStack: "PREFER_IPv4" } };
     fs.writeFileSync(E.MITA_OUT, JSON.stringify(cfg, null, 2), { encoding: "utf8" });
-  ' || die "$(t 'Не удалось записать mita state' 'Failed to write mita state')"
+  ' "$PANEL_DIR/server/mieruBindings.js" || die "$(t 'Не удалось записать mita state' 'Failed to write mita state')"
   chmod 600 "$MITA_STATE_FILE"
   log_info "$(t "Mita state file → $MITA_STATE_FILE ✓" "Mita state file → $MITA_STATE_FILE ✓")"
 }
@@ -1107,7 +1133,13 @@ setup_ufw() {
   ufw allow 80/tcp comment "ACME HTTP-01 + redir HTTPS"
   ufw allow "${NAIVE_PORT}/tcp" comment "CaddyNaive HTTPS"
   # Bug 7: single-port safe helper
-  if ! $PRESERVE_MIERU; then
+  if [[ -n "${MIERU_BINDINGS_JSON:-}" ]]; then
+    local start end protocol rules
+    rules=$(jq -r '.[] | if .port then [.port,.port,.protocol] else [(.portRange | split("-")[]) , .protocol] end | @tsv' <<< "$MIERU_BINDINGS_JSON")
+    while IFS=$'\t' read -r start end protocol; do
+      _ufw_mieru_rule "$start" "$end" "${protocol,,}" "Mieru $protocol"
+    done <<< "$rules"
+  elif ! $PRESERVE_MIERU; then
     _ufw_mieru_rule "$MIERU_PORT_START" "$MIERU_PORT_END" tcp "Mieru TCP"
     _ufw_mieru_rule "$MIERU_PORT_START" "$MIERU_PORT_END" udp "Mieru UDP"
   fi
@@ -1231,6 +1263,7 @@ write_config_json() {
   CFG_NAIVE_PORT="$NAIVE_PORT" \
   CFG_MIERU_PORT_START="$MIERU_PORT_START" \
   CFG_MIERU_PORT_END="$MIERU_PORT_END" \
+  CFG_MIERU_BINDINGS="${MIERU_BINDINGS_JSON:-}" \
   CFG_MIERU_ADOPTION_PENDING="$PRESERVE_MIERU" \
   CFG_EXPOSE_PANEL="$_expose_panel_bool" \
   CFG_USE_UFW="$_use_ufw_bool" \
@@ -1300,6 +1333,7 @@ write_config_json() {
       version:        E.CFG_VERSION || "",
       installedAt:    E.CFG_INSTALLED_AT || ""
     };
+    if (E.CFG_MIERU_BINDINGS) data.mieruPortBindings = JSON.parse(E.CFG_MIERU_BINDINGS);
     fs.writeFileSync(E.CFG_OUT, JSON.stringify(data, null, 2), { encoding: "utf8" });
     fs.chmodSync(E.CFG_OUT, 0o600);
   ' || die "$(t 'Не удалось записать config.json' 'Failed to write config.json')"
@@ -1675,7 +1709,7 @@ write_admin_report() {
     fi
     echo "Probe secret:        ${PROBE_SECRET:-unknown}"
     echo "NaiveProxy:          ${DOMAIN:-unknown}:${NAIVE_PORT:-443}/tcp"
-    echo "Mieru:               ${DOMAIN:-unknown}:${MIERU_PORT_START:-2012}-${MIERU_PORT_END:-2022}/tcp"
+    echo "Mieru:               ${DOMAIN:-unknown} — $(describe_mieru_ports)"
     echo "Install log:         $INSTALL_LOG"
     echo "Recovery command:    sudo bash ${PANEL_DIR}/scripts/recover_access.sh"
   } > "$ADMIN_REPORT"
@@ -1701,7 +1735,7 @@ print_banner() {
   echo -e "  ${BOLD}$(t 'Домен' 'Domain'):${NC}              $DOMAIN"
   echo -e "  ${BOLD}$(t 'IP сервера' 'Server IP'):${NC}          $server_ip"
   echo -e "  ${BOLD}$(t 'Порт NaiveProxy (Caddy)' 'NaiveProxy port (Caddy)'):${NC}  $NAIVE_PORT"
-  echo -e "  ${BOLD}$(t 'Порты Mieru' 'Mieru ports'):${NC}        $MIERU_PORT_START-$MIERU_PORT_END (TCP)"
+  echo -e "  ${BOLD}$(t 'Порты Mieru' 'Mieru ports'):${NC}        $(describe_mieru_ports)"
   echo -e "  ${BOLD}$(t 'Probe secret' 'Probe secret'):${NC}       ${PROBE_SECRET}"
   echo -e "  ${BOLD}$(t 'Fake site' 'Fake site'):${NC}          $FAKE_SITE_DIR"
   echo ""
@@ -1806,6 +1840,7 @@ main() {
   # --expose cannot silently fall back to the legacy inline template that has
   # no external panel block.
   install_panel
+  prepare_mieru_bindings
   # Canonical VertaFlux storage with compatibility links for older helpers and
   # rollback releases. Existing data is moved, never copied or merged.
   bash "$PANEL_DIR/scripts/migrate_storage.sh"

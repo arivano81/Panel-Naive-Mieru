@@ -90,12 +90,7 @@ const sandbox = {
     return { ...u, protocols: typeof u.protocols === 'string'
       ? JSON.parse(u.protocols) : (u.protocols || []) };
   },
-  // pickMieruPort: mirror the real clamp-to-range behaviour.
-  pickMieruPort(requested, start, end) {
-    const p = parseInt(requested, 10);
-    if (Number.isInteger(p) && p >= start && p <= end) return p;
-    return start;
-  },
+  ...require('../panel/server/mieruBindings'),
   cfg: {
     domain: 'sv.example.com',
     serverIp: '87.120.196.141',

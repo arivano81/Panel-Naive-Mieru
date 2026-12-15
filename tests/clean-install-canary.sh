@@ -21,7 +21,8 @@ report=/root/vertaflux-install-report.txt
 db=/var/lib/vertaflux/db.sqlite
 version=$(cat VERSION)
 # The terminal banner contains generated credentials. Never send it to CI logs.
-bash install.sh --non-interactive --lang en --domain "$domain" >"$work/install.out" 2>&1
+printf '%s\n' '[{"protocol":"TCP","port":29120},{"protocol":"TCP","portRange":"29124-29125"},{"protocol":"UDP","port":29120},{"protocol":"UDP","port":29127}]' > "$work/bindings.json"
+bash install.sh --non-interactive --lang en --domain "$domain" --mieru-bindings "$work/bindings.json" >"$work/install.out" 2>&1
 [[ $(stat -c '%u:%a' "$report") == 0:600 ]]
 grep -Eq '^Status: +installation completed$' "$report"
 grep -Fxq "Panel version:       $version" "$report"
@@ -33,6 +34,7 @@ if grep -Fq -- "$admin_password" /var/log/vertaflux-install.log; then
 fi
 jq -e --arg version "$version" --arg domain "$domain" \
   '.version == $version and .domain == $domain and .exposePanel == false' /etc/vertaflux/config.json >/dev/null
+cmp <(jq -S . "$work/bindings.json") <(jq -S .mieruPortBindings /etc/vertaflux/config.json)
 [[ $(sqlite3 "$db" 'PRAGMA integrity_check;') == ok ]]
 [[ $(sqlite3 "$db" 'SELECT count(*) FROM users;') == 0 ]]
 systemctl is-active --quiet caddy-naive
@@ -64,7 +66,54 @@ if ! systemctl is-active --quiet mita ||
 fi
 token=$(curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er '.token')
 curl -fsS "$api/sub/$token?client=karing" | jq -e '
-  any(.outbounds[]; .type == "naive") and any(.outbounds[]; .type == "mieru")
+  any(.outbounds[]; .type == "naive") and any(.outbounds[]; .type == "mieru" and .server_port == 29120 and .transport == "TCP")
 ' >/dev/null
+curl -fsS -b "$work/cookies" "$api/api/users/$id/config/mieru?port=29127&protocol=UDP" | jq -e '
+  any(.outbounds[]; .type == "mieru" and .server_port == 29127 and .transport == "UDP")
+' >/dev/null
+curl -fsS -b "$work/cookies" "$api/api/users/$id/config/mieru-link?range=1" | jq -er .link |
+  grep -qF 'port=29120&protocol=TCP&port=29124&protocol=TCP&port=29125&protocol=TCP&port=29120&protocol=UDP&port=29127&protocol=UDP'
+curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er .link > "$work/before-link"
+systemctl show caddy-naive xray hysteria-server -p MainPID -p InvocationID > "$work/other-services"
+change_ports() {
+  curl -sS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+    --data "$1" -o "$work/ports-response" -w '%{http_code}' "$api/api/settings/mieru-ports"
+}
+next='{"bindings":[{"protocol":"TCP","port":29124},{"protocol":"UDP","portRange":"29127-29128"}]}'
+[[ $(change_ports "$(jq -c '.preview=true' <<< "$next")") == 200 ]]
+jq -e '.changed and (has("safetyBackup") | not)' "$work/ports-response" >/dev/null
+[[ $(change_ports '{"bindings":[{"protocol":"TCP","port":3000}]}') == 400 ]]
+status=$(change_ports "$next")
+if [[ $status != 200 ]]; then jq '{error,rolledBack}' "$work/ports-response" >&2; exit 1; fi
+[[ $(ss -H -ltn 'sport = :29120') == '' && $(ss -H -lun 'sport = :29120') == '' ]]
+[[ -n $(ss -H -ltn 'sport = :29124') && -n $(ss -H -lun 'sport = :29128') ]]
+systemctl show mita -p MainPID -p InvocationID > "$work/mita-noop"
+[[ $(change_ports "$next") == 200 ]]
+jq -e '.changed == false' "$work/ports-response" >/dev/null
+systemctl show mita -p MainPID -p InvocationID | cmp - "$work/mita-noop"
+(
+  mita=$(command -v mita)
+  mv "$mita" "$mita.canary-original"
+  trap 'mv -f "$mita.canary-original" "$mita"' EXIT
+  cat > "$mita" <<EOF
+#!/bin/bash
+if [[ \${1:-} == replace && \${2:-} == config ]] && grep -q 29132 "\$3"; then
+  echo 'Fixture rejected candidate binding' >&2
+  exit 23
+fi
+exec "$mita.canary-original" "\$@"
+EOF
+  chmod 0755 "$mita"
+  [[ $(change_ports '{"bindings":[{"protocol":"TCP","port":29132}]}') == 409 ]]
+  jq -e '.rolledBack and (.error | contains("Fixture rejected candidate binding"))' "$work/ports-response" >/dev/null
+)
+[[ -n $(ss -H -ltn 'sport = :29124') && -n $(ss -H -lun 'sport = :29128') ]]
+[[ $(ss -H -ltn 'sport = :29132') == '' ]]
+( export VERTAFLUX_UPDATE_LIBRARY_ONLY=1; source "$root/update.sh"; rebuild_mita_state_direct )
+cmp <(jq -S '.bindings' <<< "$next") <(jq -S .mieruPortBindings /etc/vertaflux/config.json)
+[[ -n $(ss -H -ltn 'sport = :29124') && -n $(ss -H -lun 'sport = :29128') ]]
+curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er .link | cmp - "$work/before-link"
+systemctl show caddy-naive xray hysteria-server -p MainPID -p InvocationID | cmp - "$work/other-services"
+echo 'Exact Mieru bindings: installed separate TCP/UDP ranges, switched listeners, rolled back a failure and preserved bindings on repair, the subscription and other services'
 bash /opt/panel-naive-mieru/update.sh --doctor
 echo 'Clean install: signed in with generated credentials, applied a Mieru user and served both subscription profiles'

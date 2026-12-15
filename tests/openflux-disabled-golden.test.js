@@ -68,7 +68,7 @@ const sandbox = {
   cfg: { ...base, stack: { ...base.stack } }, getAllUsers: () => users,
   encodeURIComponent, parseInt, Number, String, Array, Date, JSON, Buffer, Set,
   crypto: require('crypto'), console,
-  pickMieruPort: (requested, start) => Number.isInteger(Number(requested)) ? Number(requested) : start,
+  ...require('../panel/server/mieruBindings'),
   xrayInstalled: () => false,
 };
 vm.createContext(sandbox);

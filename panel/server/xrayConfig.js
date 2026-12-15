@@ -7,6 +7,7 @@ const { createPrivateKey, createPublicKey } = require('node:crypto');
 const { normalizeXrayTuning } = require('./xrayTuning');
 const { redactLogText } = require('./logRedaction');
 const { allowsVlessProfile, PROFILE_ID_RE, MAX_NAMED_VLESS_PROFILES } = require('./vlessProfiles');
+const { mieruBindings, bindingIncludes } = require('./mieruBindings');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const KEY_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -96,9 +97,8 @@ function readNamedVlessProfiles(config) {
       !names.has(name.toLowerCase()), 'Enter a unique VLESS profile name of 1..64 characters');
     assert(typeof enabled === 'boolean', 'VLESS profile status must be a boolean');
     assert(Number.isInteger(port) && port >= 1024 && port <= 65535, 'VLESS profile port must be 1024..65535');
-    const first = Number(config.mieruPortStart || 2012);
-    const last = Number(config.mieruPortEnd || 2022);
-    assert(!ports.has(port) && !(port >= first && port <= last), 'VLESS profile port conflicts with a panel-managed TCP port');
+    assert(!ports.has(port) && !bindingIncludes(mieruBindings(config), 'TCP', port),
+      'VLESS profile port conflicts with a panel-managed TCP port');
     const normalized = { id, type, enabled, name, port };
     if (type === 'xhttp') {
       const { host, path, mode } = normalizeXhttpSettings({ port, host: config.domain, path: profile.path });

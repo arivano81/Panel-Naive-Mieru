@@ -42,7 +42,7 @@ function mkSandbox(flag) {
     ...require('../panel/server/publicEndpoints'),
     encodeURIComponent, decodeURIComponent, parseInt, parseFloat, Number, Math, Buffer, isNaN, Array, Date, String, URL, URLSearchParams, JSON,
     parseUserRow(u) { return { ...u, protocols: typeof u.protocols === 'string' ? JSON.parse(u.protocols) : (u.protocols || []) }; },
-    pickMieruPort(r, s) { return s; },
+    ...require('../panel/server/mieruBindings'),
     cfg: { domain: 'sv.example.com', serverIp: '1.2.3.4', naivePort: 443,
            mieruPortStart: 2000, mieruPortEnd: 2010, hy2Port: 443,
            serverFlag: flag, stack: { naive: true, mieru: true, hy2: true } }

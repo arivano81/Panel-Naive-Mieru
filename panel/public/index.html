@@ -765,8 +765,9 @@
         <div class="card">
           <div class="card-header" data-i18n="settings.mieruPortTitle">Mieru Port Range</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.mieruPortDesc">Change the TCP port range for Mieru. <strong>Requires full Mieru restart.</strong></p>
-            <div class="form-row">
+            <p class="card-desc" data-i18n="settings.mieruPortDesc">Choose a simple range or enter TCP and UDP bindings separately.</p>
+            <label><input type="checkbox" id="s-mieru-exact" /> <span data-i18n="settings.mieruExact">Separate TCP and UDP bindings</span></label>
+            <div class="form-row mt-2" id="s-mieru-simple">
               <div class="form-group">
                 <label data-i18n="settings.mieruStartLabel">Start Port (1025–65535)</label>
                 <input type="number" id="s-mieru-start" min="1025" max="65535" value="2012" />
@@ -776,8 +777,21 @@
                 <input type="number" id="s-mieru-end" min="1025" max="65535" value="2022" />
               </div>
             </div>
+            <div id="s-mieru-bindings" class="hidden">
+              <div class="form-row mt-2">
+                <div class="form-group">
+                  <label for="s-mieru-tcp">TCP</label>
+                  <textarea id="s-mieru-tcp" rows="4" placeholder="2012&#10;2019-2020"></textarea>
+                </div>
+                <div class="form-group">
+                  <label for="s-mieru-udp">UDP</label>
+                  <textarea id="s-mieru-udp" rows="4" placeholder="2024-2025"></textarea>
+                </div>
+              </div>
+              <p class="card-desc" data-i18n="settings.mieruBindingsHelp">Enter a single port or range per line. Leave a transport blank to disable it.</p>
+            </div>
             <div class="alert alert-warning">
-              <strong>⚠</strong> <span data-i18n="settings.mieruPortNote">UFW rules will be updated automatically. Clients must download new configs.</span>
+              <strong>⚠</strong> <span data-i18n="settings.mieruPortNote">Changing port bindings can interrupt Mieru connections. Clients using a removed port need a new profile.</span>
             </div>
             <button class="btn btn-primary mt-2" data-action="change-mieru-ports" data-i18n="settings.applyMieruPorts">Apply Mieru Ports</button>
             <div id="mieru-port-msg" class="msg-inline hidden"></div>

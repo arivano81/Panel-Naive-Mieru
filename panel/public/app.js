@@ -699,7 +699,7 @@ async function loadDashboard() {
       [t('dashboard.architecture'), status.system.arch],
       [t('dashboard.uptime'),       fmtUptime(status.system.uptime)],
       [t('dashboard.naivePort'),    state.config.naivePort],
-      [t('dashboard.mieruPorts'),   `${state.config.mieruPortStart}–${state.config.mieruPortEnd}`],
+      [t('dashboard.mieruPorts'),   describeMieruBindings(state.config)],
       [t('dashboard.naiveVersion'), status.services.naive.version || '—'],
       [t('dashboard.mieruVersion'), status.services.mieru.version || '—'],
     ]);
@@ -1473,7 +1473,7 @@ function openConfigDownload(id) {
     portEl.dataset.end   = String(end);
   }
   const rangeEl = el('cfg-mieru-port-range');
-  if (rangeEl) rangeEl.textContent = ` (${start}–${end})`;
+  if (rangeEl) rangeEl.textContent = ` (${describeMieruBindings(state.config)})`;
   // Show the Hy2 link button only when THIS user has hy2 enabled AND Hy2 is
   // installed on the server (state.hy2Installed refreshed elsewhere).
   const user = state.users.find(u => u.id === id);
@@ -1576,6 +1576,15 @@ function mieruPortQuery() {
   if (!portEl) return '';
   const v = parseInt(portEl.value, 10);
   if (!Number.isInteger(v)) return '';
+  const bindings = state.config?.mieruPortBindings;
+  if (bindings) {
+    const binding = bindings.find(item => {
+      const [first, last] = String(item.portRange ?? item.port).split('-').map(Number);
+      return v >= first && v <= (last ?? first);
+    });
+    if (!binding) { toast(t('settings.mieruUnbound'), 'error'); return null; }
+    return `?port=${v}&protocol=${binding.protocol}`;
+  }
   const start = parseInt(portEl.dataset.start, 10) || 1025;
   const end   = parseInt(portEl.dataset.end,   10) || 65535;
   if (v < start || v > end) {
@@ -1780,8 +1789,7 @@ async function loadSettings() {
     el('s-naive-port').value  = cfg.naivePort     || 443;
     renderCaddyTuning(cfg.caddyTuning || {});
     loadTuningHistory();
-    el('s-mieru-start').value = cfg.mieruPortStart || 2012;
-    el('s-mieru-end').value   = cfg.mieruPortEnd   || 2022;
+    renderMieruPortSettings(cfg);
     el('s-mtu').value         = cfg.mtu || 1400;
     renderMieruTuning({ ...(cfg.mieruTuning || {}), mtu: cfg.mtu || 1400,
       transport: cfg.udpEnabled ? 'TCP_UDP' : 'TCP', trafficPattern: cfg.trafficPattern || 'NOOP' });
@@ -2548,16 +2556,46 @@ async function removeFederationNode(id) {
   }
 }
 
+function describeMieruBindings(cfg) {
+  if (cfg?.mieruPortBindings) return cfg.mieruPortBindings.map(item => `${item.protocol} ${item.portRange ?? item.port}`).join(', ');
+  return `${cfg?.mieruPortStart || 2012}–${cfg?.mieruPortEnd || 2022}`;
+}
+
+function renderMieruPortSettings(cfg) {
+  const exact = el('s-mieru-exact');
+  const simple = el('s-mieru-simple');
+  const advanced = el('s-mieru-bindings');
+  exact.checked = Array.isArray(cfg.mieruPortBindings);
+  el('s-mieru-start').value = cfg.mieruPortStart || 2012;
+  el('s-mieru-end').value = cfg.mieruPortEnd || 2022;
+  const range = `${cfg.mieruPortStart || 2012}-${cfg.mieruPortEnd || 2022}`;
+  for (const protocol of ['TCP', 'UDP']) {
+    el(`s-mieru-${protocol.toLowerCase()}`).value = exact.checked
+      ? cfg.mieruPortBindings.filter(item => item.protocol === protocol).map(item => item.portRange ?? item.port).join('\n')
+      : (protocol === 'TCP' || cfg.udpEnabled) ? range : '';
+  }
+  exact.onchange = () => {
+    simple.classList.toggle('hidden', exact.checked);
+    advanced.classList.toggle('hidden', !exact.checked);
+  };
+  exact.onchange();
+  el('s-mieru-transport').disabled = exact.checked;
+}
+
 async function changeMieruPorts() {
-  const portStart = parseInt(el('s-mieru-start').value, 10);
-  const portEnd   = parseInt(el('s-mieru-end').value, 10);
-  if (!confirm(t('settings.mieruPortConfirm') || 'Применить изменение портов Mieru?')) return;
+  const data = el('s-mieru-exact').checked ? { bindings: ['TCP', 'UDP'].flatMap(protocol =>
+    el(`s-mieru-${protocol.toLowerCase()}`).value.split(/[\r\n,]+/).map(entry => entry.trim()).filter(Boolean)
+      .map(entry => /^\d+$/.test(entry) ? { protocol, port: Number(entry) } : { protocol, portRange: entry })) } :
+    { portStart: Number(el('s-mieru-start').value), portEnd: Number(el('s-mieru-end').value), useRange: true };
   const btn = document.querySelector('[data-action="change-mieru-ports"]');
   setBtnBusy(btn, true);
   try {
-    const res = await api('POST', '/api/settings/mieru-ports', { portStart, portEnd });
-    showMsg('mieru-port-msg', res.message || 'Порты обновлены', true);
-    toast(t('toast.mieruPortsUpdated') || `Порты Mieru → ${portStart}–${portEnd}`, 'info');
+    const preview = await api('POST', '/api/settings/mieru-ports', { ...data, preview: true }, { silent: true });
+    if (preview.changed && !confirm(`${t('settings.mieruPortConfirm')}\n\n${describeMieruBindings({ mieruPortBindings: preview.bindings })}`)) return;
+    await api('POST', '/api/settings/mieru-ports', data, { silent: true });
+    state.config = await api('GET', '/api/config');
+    renderMieruPortSettings(state.config);
+    showMsg('mieru-port-msg', t('toast.mieruPortsUpdated'), true);
   } catch (err) {
     showMsg('mieru-port-msg', err.message, false);
   } finally {

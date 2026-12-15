@@ -4,6 +4,7 @@ const { runConfigMigrations } = require('./configMigrations');
 const { readVlessProfiles } = require('./vlessProfiles');
 const { isIP } = require('node:net');
 const { hasPublicVpnHost } = require('./publicEndpoints');
+const { normalizeMieruBindings } = require('./mieruBindings');
 
 const BACKUP_FORMAT = 'vertaflux-backup';
 const LEGACY_BACKUP_FORMAT = 'rixxx-panel-backup';
@@ -20,6 +21,7 @@ function validateBackup(backup) {
     throw new Error(`Unsupported backup schema (${backup.schema}); supported up to ${BACKUP_SCHEMA}`);
   if (!backup.config || typeof backup.config !== 'object' || Array.isArray(backup.config))
     throw new Error('Backup is missing its config section');
+  if (Object.hasOwn(backup.config, 'mieruPortBindings')) normalizeMieruBindings(backup.config.mieruPortBindings);
   if (!Array.isArray(backup.users)) throw new Error('Backup is missing its users list');
   for (const user of backup.users) {
     if (!user || typeof user !== 'object' || !user.id || !user.username || !user.passHash)
@@ -39,6 +41,9 @@ function mergeBackupConfig(current, backupConfig, domainMode) {
   const incoming = JSON.parse(JSON.stringify(backupConfig));
   if (domainMode === 'current') {
     for (const key of NETWORK_KEYS) if (current[key] !== undefined) incoming[key] = current[key];
+    if (Object.hasOwn(current, 'mieruPortBindings')) incoming.mieruPortBindings = normalizeMieruBindings(current.mieruPortBindings);
+    else delete incoming.mieruPortBindings;
+    incoming.udpEnabled = !!current.udpEnabled;
   }
   if (domainMode === 'move') {
     const ip = String(current.serverIp || '').trim();

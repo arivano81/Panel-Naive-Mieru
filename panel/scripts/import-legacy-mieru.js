@@ -9,6 +9,7 @@ const Database = require('better-sqlite3');
 const bcrypt = require('bcryptjs');
 const { LATEST_DB_SCHEMA } = require('../server/databaseMigrations');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('../server/mieruAdoption');
+const { mieruBindings, compactMieruBindings } = require('../server/mieruBindings');
 
 function sorted(snapshot) {
   return { ...snapshot, users: [...snapshot.users].sort((a, b) => a.name.localeCompare(b.name, 'en') ||
@@ -20,15 +21,8 @@ function stage(db, source, cfg, domain) {
   if (!domain || domain.length > 253 || !new RegExp(`^${domainLabel}(?:\\.${domainLabel})+$`).test(domain))
     throw new Error('Invalid organization email domain');
   const { users, ...base } = source;
-  const bindings = base.portBindings;
-  const start = cfg.mieruPortStart;
-  const end = cfg.mieruPortEnd;
-  if (!Number.isInteger(start) || !Number.isInteger(end) ||
-      start < 1 || end > 65535 || end < start ||
-      bindings?.length !== 1 || bindings[0].protocol !== 'TCP' ||
-      (bindings[0].portRange !== `${start}-${end}` &&
-       !(start === end && bindings[0].port === start)))
-    throw new Error('The original TCP binding must match the VertaFlux port settings');
+  if (!isDeepStrictEqual(compactMieruBindings(base.portBindings), compactMieruBindings(mieruBindings(cfg))))
+    throw new Error('The original TCP/UDP bindings must match the VertaFlux port settings');
   if (!Array.isArray(users) || !users.length) throw new Error('No source users');
   const names = new Set();
   const emails = new Set();

@@ -61,6 +61,8 @@ const { runConfigMigrations } = require('./configMigrations');
 const { BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, validateBackup, restoreBackupState } = require('./backupRestore');
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
+const { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts,
+  bindingIncludes, clientMieruBinding } = require('./mieruBindings');
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
@@ -1030,19 +1032,8 @@ function buildTrafficPattern(pat, _cfg) {
 }
 
 function buildMitaStateContent() {
-  // Bug 51: parseInt guards against undefined/NaN causing infinite loops
-  const portStart = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const portEnd   = parseInt(cfg.mieruPortEnd,   10) || 2010;
-
-  // TCP-only by default; UDP is opt-in via cfg.udpEnabled
-  const portBindings = [];
-  for (let p = portStart; p <= portEnd; p++) {
-    portBindings.push({ port: p, protocol: 'TCP' });
-    if (cfg.udpEnabled) portBindings.push({ port: p, protocol: 'UDP' });
-  }
-
   const mieruCfg = {
-    portBindings,
+    portBindings: mieruBindings(cfg),
     users: buildMitaUsers(getAllUsers()),
     loggingLevel: 'INFO',
     dns: { dualStack: 'PREFER_IPv4' }, // Mita dials one selected address for each hostname.
@@ -1144,15 +1135,14 @@ function validateMitaState(file) {
       if ('nonce' in tp && (typeof tp.nonce !== 'object' || tp.nonce === null))
         return { ok: false, error: 'trafficPattern.nonce must be an object' };
     }
-    if (Array.isArray(obj.portBindings) && obj.portBindings.some(b => !Number.isInteger(b.port) && !b.portRange))
-      return { ok: false, error: 'portBindings entries need an int `port` or a `portRange` string' };
+    if (Object.hasOwn(obj, 'portBindings')) normalizeMieruBindings(obj.portBindings);
   } catch (e) {
     return { ok: false, error: 'mita-state.json is not valid JSON: ' + e.message };
   }
   return { ok: true, error: '' };
 }
 
-function activateMitaConfig(file, restartForLocalAccess = false) {
+function activateMitaConfig(file, restartForLocalAccess = false, changeBindings = false) {
   try {
     let verb = 'apply';
     try { verb = mitaWriteVerb(execFileSync('mita', ['version'], { encoding: 'utf8', timeout: 5000 })); }
@@ -1221,12 +1211,21 @@ function activateMitaConfig(file, restartForLocalAccess = false) {
 
     if (proxyRunning && restartForLocalAccess) {
       execFileSync('systemctl', ['restart', 'mita'], serviceOptions);
+    } else if (proxyRunning && changeBindings) {
+      runMita('stop');
+      runMita('start');
     } else if (proxyRunning) {
       runMita('reload');
     } else {
       runMita('start');
     }
     waitForMita(true);
+    if (Object.hasOwn(cfg, 'mieruPortBindings')) {
+      const expected = bindingPorts(state.portBindings);
+      const bound = mitaSocketInventory().mita;
+      const missing = expected.find(({ protocol, port }) => !bound.has(`${protocol}:${port}`));
+      if (missing) throw new Error(`Mita did not bind ${missing.protocol} port ${missing.port}`);
+    }
     lastMitaError = '';
     return true;
   } catch (e) {
@@ -1274,7 +1273,13 @@ function applyMitaConfig() {
   // Mita 3.38 reloads the transport users, while the SOCKS server keeps its
   // original local-address permission map until it is restarted.
   let localAccessBefore = [];
-  try { localAccessBefore = JSON.parse(fs.readFileSync(resolvedMitaFile, 'utf8')).users; } catch {}
+  let changeBindings = false;
+  try {
+    const stored = JSON.parse(fs.readFileSync(resolvedMitaFile, 'utf8'));
+    localAccessBefore = stored.users;
+    changeBindings = JSON.stringify(compactMieruBindings(stored.portBindings)) !==
+      JSON.stringify(compactMieruBindings(desired.portBindings));
+  } catch { /* No previous generated state. */ }
   const restartForLocalAccess = mitaLocalAccessChanged(localAccessBefore, desired.users);
   const result = applyFileTransaction({
     targetPath: resolvedMitaFile,
@@ -1282,11 +1287,11 @@ function applyMitaConfig() {
     mode: 0o600,
     validate: validateMitaState,
     apply: file => {
-      const ok = activateMitaConfig(file, restartForLocalAccess);
+      const ok = activateMitaConfig(file, restartForLocalAccess, changeBindings);
       return { ok, error: lastMitaError || 'mita apply failed' };
     },
     rollbackApply: file => {
-      const ok = activateMitaConfig(file, restartForLocalAccess);
+      const ok = activateMitaConfig(file, restartForLocalAccess, changeBindings);
       return { ok, error: lastMitaError || 'mita rollback apply failed' };
     },
   });
@@ -2644,8 +2649,8 @@ function changePanelConfig(req, res) {
   }
 
   Object.assign(cfg, endpoints);
-  ['naivePort','mieruPortStart','mieruPortEnd',
-   'trafficPattern','mtu','udpEnabled','language',
+  ['naivePort', ...(!Object.hasOwn(cfg, 'mieruPortBindings') ? ['mieruPortStart', 'mieruPortEnd', 'udpEnabled'] : []),
+   'trafficPattern','mtu','language',
    'probeSecret','fakeSiteUrl','serverFlag',
    'federationToken','federationNodes','onboardingComplete'].forEach(k => {
     if (req.body[k] !== undefined) cfg[k] = req.body[k];
@@ -2929,13 +2934,15 @@ function restorePanelBackup(req, res) {
         }
       };
     }
+    const previous = cfg;
     const restored = restoreBackupState({
-      backup, domainMode, currentConfig: cfg,
+      backup, domainMode, currentConfig: previous,
       setConfig: value => { cfg = value; },
       saveConfig: () => { if (!saveConfig()) throw new Error('could not persist restored config'); },
       upsertUser: user => upsertUser(user, true), applyAllConfigs, transaction,
       validateIncoming: domainMode === 'move' ? requireMoveReady : undefined,
     });
+    updateMieruFirewall(previous, cfg);
     const apply = restored.apply;
 
     res.json({
@@ -3794,6 +3801,8 @@ function changeNaivePort(req, res) {
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
   const previous = cfg;
   const next = { ...cfg, naivePort: p };
+  if (bindingIncludes(mieruBindings(cfg), 'TCP', p))
+    return res.status(400).json({ error: `NaiveProxy port ${p} conflicts with Mieru TCP` });
   try { readNamedVlessProfiles(next); }
   catch (error) { return res.status(400).json({ error: error.message }); }
   cfg = next;
@@ -3804,41 +3813,91 @@ function changeNaivePort(req, res) {
     ? `NaiveProxy port changed to ${p}. Clients must download new configs.` : 'NaiveProxy port unchanged.' });
 }
 
-// Mieru ports: UFW update + full restart
+function mitaSocketInventory() {
+  const raw = execFileSync('ss', ['-H', '-ltnup'], { encoding: 'utf8', timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  const mita = new Set(), other = new Set();
+  for (const line of raw.split('\n')) {
+    const fields = line.trim().split(/\s+/);
+    const port = /:(\d+)$/.exec(fields[4] || '')?.[1];
+    if (port && ['tcp', 'udp'].includes(fields[0])) {
+      const key = `${fields[0].toUpperCase()}:${port}`;
+      if (/"mita",pid=/.test(line)) mita.add(key);
+      else other.add(key);
+    }
+  }
+  return { mita, other };
+}
+
+function validateMieruPortAvailability(config) {
+  readNamedVlessProfiles(config);
+  const tcp = new Set([80, 443, config.panelPort || 3000, config.naivePort || 443].map(Number));
+  if (config.stack?.vless) {
+    tcp.add(10085);
+    if (config.stack.vlessReality !== false) tcp.add(Number(config.vlessPort || 8443));
+    if (config.stack.vlessXhttp) tcp.add(Number(config.vlessXhttpPort || 10443));
+  }
+  if (config.stack?.hy2) tcp.add(9999);
+  const { other } = mitaSocketInventory();
+  for (const { protocol, port } of bindingPorts(mieruBindings(config))) {
+    if ((protocol === 'TCP' && tcp.has(port)) ||
+        (protocol === 'UDP' && config.stack?.hy2 && port === Number(config.hy2Port || 443)) ||
+        other.has(`${protocol}:${port}`)) throw new Error(`Mieru ${protocol} port ${port} is already in use`);
+  }
+}
+
+function updateMieruFirewall(previous, current) {
+  if (current.useUfw === false) return;
+  const rules = config => compactMieruBindings(mieruBindings(config));
+  const oldRules = rules(previous), newRules = rules(current);
+  const differs = (rule, others) => !others.some(item => item.protocol === rule.protocol &&
+    item.start === rule.start && item.end === rule.end);
+  for (const rule of newRules.filter(item => differs(item, oldRules)))
+    ufwMieruRule('', rule.start, rule.end, rule.protocol.toLowerCase(), `Mieru ${rule.protocol}`);
+  for (const rule of oldRules.filter(item => differs(item, newRules)))
+    ufwMieruRule('delete', rule.start, rule.end, rule.protocol.toLowerCase(), '');
+}
+
+// Settings are serialized by the existing configuration worker.
 app.post('/api/settings/mieru-ports', requireAuth, offloadConfigOperation(changeMieruPorts));
 function changeMieruPorts(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
-  const s = parseInt(req.body.portStart, 10);
-  const e = parseInt(req.body.portEnd,   10);
-  if (!s || !e || s < 1025 || e > 65535 || e < s)
-    return res.status(400).json({ error: 'Invalid port range (1025–65535, end ≥ start)' });
-
   const previous = cfg;
-  const oldS = cfg.mieruPortStart, oldE = cfg.mieruPortEnd;
-  if (s === Number(oldS) && e === Number(oldE)) return res.json({ ok: true, changed: false });
-  const next = { ...cfg, mieruPortStart: s, mieruPortEnd: e };
-  try { readNamedVlessProfiles(next); }
-  catch (error) { return res.status(400).json({ error: error.message }); }
-  cfg = next;
-  if (!saveConfig()) {
-    cfg = previous;
-    return res.status(500).json({ error: 'Could not persist Mieru ports' });
-  }
-  if (!restartMieru()) {
-    cfg = previous;
-    return res.status(409).json({ error: 'Mieru failed to start on the new ports', rolledBack: saveConfig() && restartMieru() });
-  }
-
+  const next = { ...cfg };
   try {
-    // Bug 7: use single-port helper to avoid UFW crash when start===end
-    ufwMieruRule('delete', oldS, oldE, 'tcp', '');
-    ufwMieruRule('delete', oldS, oldE, 'udp', '');
-    ufwMieruRule('',       s,    e,    'tcp', 'Mieru TCP');
-    if (cfg.udpEnabled) ufwMieruRule('', s, e, 'udp', 'Mieru UDP');
-  } catch {}
-
-  res.json({ ok: true, message: `Mieru ports changed to ${s}–${e}. Service restarted. Clients must download new configs.` });
+    if (req.body.bindings !== undefined) {
+      next.mieruPortBindings = normalizeMieruBindings(req.body.bindings);
+    } else {
+      if (Object.hasOwn(cfg, 'mieruPortBindings') && req.body.useRange !== true)
+        return res.status(409).json({ error: 'Mieru uses explicit TCP/UDP bindings' });
+      const start = Number(req.body.portStart), end = Number(req.body.portEnd);
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1025 || end > 65535 || end < start)
+        throw new Error('Invalid port range (1025–65535, end ≥ start)');
+      Object.assign(next, { mieruPortStart: start, mieruPortEnd: end });
+      delete next.mieruPortBindings;
+    }
+    const old = compactMieruBindings(mieruBindings(previous));
+    const bindingChange = JSON.stringify(old) !== JSON.stringify(compactMieruBindings(mieruBindings(next)));
+    if (req.body.preview === true) {
+      if (bindingChange) validateMieruPortAvailability(next);
+      return res.json({ ok: true, changed: bindingChange, bindings: normalizeMieruBindings(mieruBindings(next)) });
+    }
+    if (bindingChange) validateMieruPortAvailability(next);
+    cfg = next;
+    if (!saveConfig()) { cfg = previous; return res.status(500).json({ error: 'Could not persist Mieru ports' }); }
+    if (!bindingChange) return res.json({ ok: true, changed: false });
+  }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  let error;
+  try { if (!applyMitaConfig()) error = getLastMitaError() || 'Mita could not apply the new port bindings'; }
+  catch (failure) { error = failure.message; }
+  if (error) {
+    cfg = previous;
+    const restored = saveConfig();
+    return res.status(409).json({ error, rolledBack: restored && !!lastMitaTransaction?.rolledBack });
+  }
+  updateMieruFirewall(previous, next);
+  res.json({ ok: true, changed: true });
 }
 
 // ── Hy2 (Hysteria2) settings ─────────────────────────────────────────────────
@@ -3969,7 +4028,7 @@ function changeXhttp(req, res) {
       settings = { host: candidate.host, path: candidate.path };
     } catch (error) { return res.status(400).json({ error: error.message }); }
     const conflict = [cfg.vlessPort || 8443, cfg.panelPort || 3000, cfg.naivePort || 443].some(value => Number(value) === port) ||
-      (port >= Number(cfg.mieruPortStart || 2012) && port <= Number(cfg.mieruPortEnd || 2022));
+      bindingIncludes(mieruBindings(cfg), 'TCP', port);
     if (conflict) return res.status(400).json({ error: 'XHTTP loopback port conflicts with a panel-managed TCP port' });
   }
   const next = { ...cfg, stack: { ...cfg.stack, vlessXhttp: enabled }, vlessXhttpPort: port, vlessXhttp: settings };
@@ -4324,6 +4383,8 @@ function changeHysteriaPort(req, res) {
   const p = parseInt(req.body.port, 10);
   if (!p || p < 1 || p > 65535)
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
+  if (bindingIncludes(mieruBindings(cfg), 'UDP', p))
+    return res.status(400).json({ error: `Hysteria2 port ${p} conflicts with Mieru UDP` });
 
   const previous = cfg;
   const oldPort = parseInt(cfg.hy2Port, 10) || 443;
@@ -4387,12 +4448,14 @@ function tuneMieru(req, res) {
   let tuning;
   try { tuning = normalizeMieruTuning({ ...(req.body || {}), enabled: true }); }
   catch (error) { return res.status(400).json({ error: error.message }); }
+  const explicitBindings = Object.hasOwn(cfg, 'mieruPortBindings');
+  if (explicitBindings) tuning.transport = mieruBindings(cfg).some(binding => binding.protocol === 'UDP') ? 'TCP_UDP' : 'TCP';
   const diff = settingsDiff(currentTuning('mieru'), tuning);
   const previous = { tuning: cfg.mieruTuning, mtu: cfg.mtu,
     udpEnabled: cfg.udpEnabled, trafficPattern: cfg.trafficPattern };
   cfg.mieruTuning = tuning;
   cfg.mtu = tuning.mtu;
-  cfg.udpEnabled = tuning.transport === 'TCP_UDP';
+  if (!explicitBindings) cfg.udpEnabled = tuning.transport === 'TCP_UDP';
   cfg.trafficPattern = tuning.trafficPattern;
   try { if (!saveConfig()) throw new Error('Could not persist Mieru tuning'); }
   catch (error) {
@@ -4411,7 +4474,7 @@ function tuneMieru(req, res) {
   }
   try {
     const action = cfg.udpEnabled ? '' : 'delete';
-    ufwMieruRule(action, cfg.mieruPortStart, cfg.mieruPortEnd, 'udp', cfg.udpEnabled ? 'Mieru UDP' : '');
+    if (!explicitBindings) ufwMieruRule(action, cfg.mieruPortStart, cfg.mieruPortEnd, 'udp', cfg.udpEnabled ? 'Mieru UDP' : '');
   } catch {}
   recordTuning('mieru', 'applied', tuning, diff);
   return res.json({ ok: true, tuning, mieruRestarted: !unchanged, otherServicesRestarted: false });
@@ -4451,6 +4514,8 @@ app.post('/api/settings/udp-toggle', requireAuth, offloadConfigOperation(toggleM
 function toggleMieruUdp(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
+  if (Object.hasOwn(cfg, 'mieruPortBindings'))
+    return res.status(409).json({ error: 'Change UDP using the explicit Mieru port bindings' });
   const enable = req.body.enabled === true || req.body.enabled === 'true';
   const previous = cfg;
   if (enable === !!cfg.udpEnabled) return res.json({ ok: true, udpEnabled: enable, changed: false });
@@ -4897,17 +4962,6 @@ app.get('/api/users/:id/config/naive', requireAuth, (req, res) => {
   res.json({ link, username: user.username });
 });
 
-// Bug 5: transport field (not protocol); Bug 12: server_ports array
-// P3 (selectable mieru port): validate a requested port against the configured
-//   range. mita listens on the WHOLE range (portRange "start-end"), so any port
-//   inside [start,end] is valid for the client to dial. Returns `start` when the
-//   request is absent, non-numeric, or outside the range.
-function pickMieruPort(requested, start, end) {
-  const p = parseInt(requested, 10);
-  if (Number.isInteger(p) && p >= start && p <= end) return p;
-  return start;
-}
-
 app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
@@ -4915,19 +4969,7 @@ app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
     return res.status(409).json({ error: 'Use the existing Mieru client profile' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
 
-  // Build server_ports array (Bug 12)
-  // Bug 70: mieruPortStart/End may be strings or undefined; parseInt prevents
-  // an infinite for-loop when NaN comparisons silently return false
-  const _portStart70a = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const _portEnd70a   = parseInt(cfg.mieruPortEnd,   10) || 2010;
-  const serverPorts = [];
-  for (let p = _portStart70a; p <= _portEnd70a; p++) {
-    serverPorts.push(p);
-  }
-  // P3 (selectable port): allow the client to pick which port from the
-  //   configured mieru range is written into server_port. Falls back to the
-  //   range start when ?port= is absent or out of range.
-  const mieruPort = pickMieruPort(req.query.port, _portStart70a, _portEnd70a);
+  const binding = clientMieruBinding(cfg, req.query.port, req.query.protocol);
 
   // Bug 74: align mieru outbound with the field-tested working client format
   // (Karing / sing-box mieru):
@@ -4949,9 +4991,9 @@ app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
       {
         type: 'mieru', tag: 'mieru-out',
         server: cfg.serverIp || cfg.domain,
-        server_port: mieruPort,
+        server_port: binding.port,
         // Bug 5: transport field (TCP/UDP) — not protocol
-        transport: 'TCP',
+        transport: binding.protocol,
         username: user.username, password,
         // Bug 74: string enum, not an object
         multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH'
@@ -4960,8 +5002,6 @@ app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
     ],
     route: { final: 'mieru-out' }
   };
-  // Keep the full port range available for clients/tooling that want it.
-  void serverPorts;
   const filename = `mieru-${user.username}-${cfg.domain}.json`;
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Type', 'application/json');
@@ -5001,8 +5041,8 @@ function buildMierusLink({ username, password, host, ports, transport, multiplex
   const userinfo = `${enc(username)}:${enc(password)}`;
   const parts = [`profile=default`];
   for (const p of ports) {
-    parts.push(`port=${enc(String(p))}`);
-    parts.push(`protocol=${enc(transport || 'TCP')}`);
+    parts.push(`port=${enc(String(p.port ?? p))}`);
+    parts.push(`protocol=${enc(p.protocol || transport || 'TCP')}`);
   }
   if (multiplexing) parts.push(`multiplexing=${enc(multiplexing)}`);
   // v1.9.4: optional #fragment display label (carries the server flag). Clients
@@ -5019,22 +5059,16 @@ app.get('/api/users/:id/config/mieru-link', requireAuth, (req, res) => {
     return res.status(409).json({ error: 'Use the existing Mieru client profile' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
 
-  const _ps = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const _pe = parseInt(cfg.mieruPortEnd,   10) || 2010;
-  // Default: a single port (matches the JSON's server_port and the simple router
-  // form). ?range=1 emits every port in the configured range (mita listens on
-  // the whole range), each paired with its protocol — still canonical.
   const wantRange = String(req.query.range || '') === '1';
   const ports = wantRange
-    ? Array.from({ length: Math.max(0, _pe - _ps + 1) }, (_, i) => _ps + i)
-    : [pickMieruPort(req.query.port, _ps, _pe)];
+    ? bindingPorts(mieruBindings(cfg)).filter(binding => Object.hasOwn(cfg, 'mieruPortBindings') || binding.protocol === 'TCP')
+    : [clientMieruBinding(cfg, req.query.port, req.query.protocol)];
 
   const link = buildMierusLink({
     username: user.username,
     password,
     host: cfg.serverIp || cfg.domain,
     ports,
-    transport: 'TCP',
     multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH'
   });
   res.json({ link, username: user.username });
@@ -5121,9 +5155,6 @@ function buildUserUris(user, opts = {}) {
   const password = opts.password || user.password || 'YOUR_PASSWORD';
   const uris = [];
 
-  const _ps = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const _pe = parseInt(cfg.mieruPortEnd,   10) || 2010;
-  const mieruPort = pickMieruPort(opts.port, _ps, _pe);
 
   if (protos.includes('naive') && hasPublicVpnHost(cfg.domain)) {
     // v1.8.8: this URI list feeds the base64 subscription consumed by
@@ -5141,7 +5172,7 @@ function buildUserUris(user, opts = {}) {
     uris.push(buildMierusLink({
       username: user.username, password,
       host: cfg.serverIp || cfg.domain,
-      ports: [mieruPort], transport: 'TCP',
+      ports: [clientMieruBinding(cfg, opts.port, opts.protocol)],
       multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH',
       name: applyServerFlag(user.username)   // v1.9.4: server flag in the label
     }));
@@ -5453,9 +5484,6 @@ function buildProxyOutbounds(user, opts = {}) {
   const password = opts.password || user.password || 'YOUR_PASSWORD';
   const suffix   = opts.tagSuffix || '';
 
-  const _ps = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const _pe = parseInt(cfg.mieruPortEnd,   10) || 2010;
-  const mieruPort = pickMieruPort(opts.port, _ps, _pe);
 
   const proxyOutbounds = [];
   const selectTags     = [];
@@ -5480,12 +5508,13 @@ function buildProxyOutbounds(user, opts = {}) {
   }
   if (protos.includes('mieru') && !user.mieruHashedPassword) {
     const tag = tagFor('mieru-out');
+    const binding = clientMieruBinding(cfg, opts.port, opts.protocol);
     selectTags.push(tag);
     proxyOutbounds.push({
       type: 'mieru', tag,
       server: cfg.serverIp || cfg.domain,
-      server_port: mieruPort,
-      transport: 'TCP',
+      server_port: binding.port,
+      transport: binding.protocol,
       username: user.username, password,
       multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH'
     });
@@ -7006,10 +7035,12 @@ function collectSafeDiagnostics() {
     caddyVersionOk  = caddyVersionStr.length > 0;
   } catch { caddyVersionStr = 'unavailable'; }
 
-  const mieruPortsListening = [];
-  for (const p of [cfg.mieruPortStart, cfg.mieruPortEnd]) {
-    if (p && chkPort(p)) mieruPortsListening.push(p);
-  }
+  let mieruPortsListening = [], mieruBindingsListening = [];
+  try {
+    const bound = mitaSocketInventory().mita;
+    mieruBindingsListening = bindingPorts(mieruBindings(cfg)).filter(({ protocol, port }) => bound.has(`${protocol}:${port}`));
+    mieruPortsListening = [...new Set(mieruBindingsListening.map(binding => binding.port))];
+  } catch { /* Mita listener state is unavailable. */ }
 
   const mitaConfigSummary = fileSummary(resolvedMitaFile, state => ({
     users: Array.isArray(state.users) ? state.users.length : 0,
@@ -7033,8 +7064,9 @@ function collectSafeDiagnostics() {
     runtime: { platform: process.platform, arch: process.arch, node: process.version },
     ports: {
       naive:       chkPort(cfg.naivePort),
-      mieru:       chkPort(cfg.mieruPortStart),
+      mieru:       mieruBindingsListening.length > 0,
       mieruPorts:  mieruPortsListening,
+      mieruBindings: mieruBindingsListening,
       // Hy2 listens on UDP; chkPort uses `ss -tlnup` which covers UDP too.
       hy2:         hy2Installed() ? chkPort(cfg.hy2Port) : false,
       hy2Port:     parseInt(cfg.hy2Port, 10) || 443,

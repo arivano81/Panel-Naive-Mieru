@@ -24,6 +24,8 @@
 'use strict';
 const fs   = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
+const { normalizeMieruBindings, mieruBindings, bindingPorts, clientMieruBinding } = require('../panel/server/mieruBindings');
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  \u2713 ' + m); } else { fail++; console.log('  \u2717 ' + m); } };
@@ -75,6 +77,19 @@ const link2 = buildMierusLink({
 console.log('  → ' + link2);
 
 const u2 = new URL(link2);
+const config = { mieruPortBindings: [
+  { protocol: 'UDP', portRange: '2012-2013' }, { protocol: 'TCP', port: 2012 }, { protocol: 'TCP', port: 2019 },
+] };
+assert.deepEqual(bindingPorts(mieruBindings(config)), [
+  { protocol: 'TCP', port: 2012 }, { protocol: 'TCP', port: 2019 },
+  { protocol: 'UDP', port: 2012 }, { protocol: 'UDP', port: 2013 },
+]);
+assert.deepEqual(clientMieruBinding(config, 2012, 'UDP'), { protocol: 'UDP', port: 2012 });
+assert.deepEqual(clientMieruBinding(config, 2018), { protocol: 'TCP', port: 2012 });
+assert.deepEqual(clientMieruBinding({ mieruPortBindings: [{ protocol: 'UDP', port: 2013 }] }),
+  { protocol: 'UDP', port: 2013 });
+assert.throws(() => normalizeMieruBindings([...config.mieruPortBindings, { protocol: 'UDP', port: 2013 }]), /Overlapping/);
+assert.throws(() => normalizeMieruBindings([{ protocol: 'TCP', portRange: '0-65536' }]), /bounds/);
 const ports2 = u2.searchParams.getAll('port');
 const protos2 = u2.searchParams.getAll('protocol');
 ok(ports2.length === 3, 'range link has 3 port params');

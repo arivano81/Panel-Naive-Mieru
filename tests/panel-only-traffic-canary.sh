@@ -72,9 +72,7 @@ use_fixture_tls() {
 use_fixture_tls
 bash "$panel/scripts/install_xray.sh" > "$work/xray-install.log" 2>&1
 xhttp_path=/xhttp_panel_only_fixture
-jq --arg host "$domain" --arg path "$xhttp_path" '
-  .udpEnabled = true | .stack.vlessXhttp = true | .vlessXhttpPort = 11443 | .vlessXhttp = {$host,$path}
-' "$config" > "$work/fixture-panel.json"
+jq '.udpEnabled = true' "$config" > "$work/fixture-panel.json"
 cat "$work/fixture-panel.json" > "$config"
 pm2 restart panel-naive-mieru >/dev/null
 
@@ -107,8 +105,6 @@ for _ in {1..100}; do
     jq -e '(.running == false) and .mitaOk and .xrayOk and .hy2Ok and .caddyOk' >/dev/null; then break; fi
   sleep 0.25
 done
-grep -qF "$xhttp_path" "$caddy"
-use_fixture_tls
 uuid=$(sqlite3 -readonly "$db" "SELECT vless_uuid FROM users WHERE username='$name'")
 [[ -n "$uuid" ]]
 reality_name=www.example.com
@@ -118,8 +114,28 @@ jq --arg name "$reality_name" --arg ip "$origin_ip/32" --arg port "$origin_port"
     (.dest = ($name+":443") | .serverNames = [$name]) |
   (.outbounds[] | select(.tag == "direct").settings.finalRules) = [{action:"allow",network:"tcp",$port,ip:[$ip]}]
 ' "$xray" > "$work/fixture-xray.json"
+node - "$panel/server/xrayConfig.js" "$work/fixture-xray.json" "$caddy" "$domain" "$xhttp_path" "$uuid" "$name" <<'NODE'
+const fs = require('node:fs');
+const [adapter, xrayFile, caddyFile, host, path, id, email] = process.argv.slice(2);
+const { buildXhttpInbound, buildCaddyXhttpRoute } = require(adapter);
+const settings = { host, path, port: 11443 };
+const config = JSON.parse(fs.readFileSync(xrayFile, 'utf8'));
+config.inbounds.push(buildXhttpInbound(settings, [{ id, email }]));
+fs.writeFileSync(xrayFile, JSON.stringify(config));
+const caddy = fs.readFileSync(caddyFile, 'utf8');
+const marker = '  @subscriptionHost ';
+if (!caddy.includes(marker)) throw new Error('Expected the generated Caddy route marker');
+fs.writeFileSync(caddyFile, caddy.replace(marker, buildCaddyXhttpRoute(settings) + marker));
+NODE
 install -o root -g xray -m 0640 "$work/fixture-xray.json" "$xray"
 systemctl restart xray
+use_fixture_tls
+jq --arg host "$domain" --arg path "$xhttp_path" '
+  .stack.vlessXhttp = true | .vlessXhttpPort = 11443 | .vlessXhttp = {$host,$path}
+' "$config" > "$work/fixture-panel.json"
+cat "$work/fixture-panel.json" > "$config"
+pm2 restart panel-naive-mieru >/dev/null
+login
 
 client_asset=$(jq -ce '.components[] | select(.name == "mieru-client") | .artifacts[] | select(.arch == "linux-amd64")' "$root/supply-chain/components.json")
 curl -fsSL --retry 3 "$(jq -er .url <<< "$client_asset")" -o "$work/mieru-client.deb"

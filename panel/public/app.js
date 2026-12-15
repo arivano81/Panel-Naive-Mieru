@@ -297,6 +297,7 @@ function handleDelegatedClick(e) {
     case 'dl-vless-link':    downloadVlessLink(); break;
     case 'dl-vless-xhttp-link': downloadVlessXhttpLink(); break;
     case 'dl-mieru-config':  downloadMieruConfig(); break;
+    case 'dl-mieru-native':  downloadMieruConfig(true); break;
     case 'dl-universal-config': downloadUniversalConfig(); break;
     case 'dl-sub-link':      downloadSubLink(); break;
     case 'show-sub-qr':      downloadSubLink('qr'); break;
@@ -1483,6 +1484,7 @@ function openConfigDownload(id) {
   // installed on the server (state.hy2Installed refreshed elsewhere).
   const user = state.users.find(u => u.id === id);
   const uProtos = user ? (Array.isArray(user.protocols) ? user.protocols : safeParseJSON(user.protocols, [])) : [];
+  el('btn-dl-mieru-native').classList.toggle('hidden', !uProtos.includes('mieru'));
   const hy2Btn = el('btn-dl-hy2-link');
   if (hy2Btn) hy2Btn.classList.toggle('hidden', !(state.hy2Installed && uProtos.includes('hy2')));
   const vlessBtn = el('btn-dl-vless-link');
@@ -1704,9 +1706,9 @@ function generateQR(text) {
   } catch { /* The protocol link remains available as text. */ }
 }
 
-async function downloadMieruConfig() {
+async function downloadMieruConfig(native = false) {
   try {
-    const q = mieruPortQuery();
+    const q = native ? '?format=native' : mieruPortQuery();
     if (q === null) return;              // invalid port — abort (toast already shown)
     const res = await fetch(
       apiUrl(`/api/users/${state.selectedUserId}/config/mieru${q}`),
@@ -3809,12 +3811,14 @@ async function runDiagnostics() {
       return `<div class="info-row"><span><strong>${esc(name)}</strong>${detail ? `<small style="display:block;color:var(--text-muted)">${esc(detail)}</small>` : ''}</span><span class="badge ${badgeClass}">${esc(label)}</span></div>`;
     };
     const serviceOk = name => data.services?.[name] === 'active';
+    const mieruPorts = data.ports?.mieruPortStatus;
+    const mieruPortsOpen = mieruPorts ? mieruPorts.state === 'open' : data.ports?.mieru;
     const openflux = data.openflux || {};
     const openfluxOk = openflux.installed && openflux.activeProfiles === openflux.healthyProfiles;
     el('diag-health').innerHTML = [
       healthRow(t('diagnostics.panel'), serviceOk('panel') ? 'ok' : 'warn'),
       healthRow('NaiveProxy / Caddy', serviceOk('caddy') && data.ports?.naive && data.naiveVersionOk && data.naiveConfigExists ? 'ok' : 'warn'),
-      healthRow('Mieru', serviceOk('mieru') && data.ports?.mieru && data.mitaConfig?.validJson ? 'ok' : 'warn'),
+      healthRow('Mieru', serviceOk('mieru') && mieruPortsOpen && data.mitaConfig?.validJson ? 'ok' : 'warn'),
       healthRow('Hysteria2', data.services?.hysteria2 === 'not-installed' ? 'optional' : (serviceOk('hysteria2') && data.ports?.hy2 ? 'ok' : 'warn')),
       healthRow('VLESS / Xray', data.services?.xray === 'not-installed' ? 'optional' : (serviceOk('xray') && data.xrayConfig?.validJson ? 'ok' : 'warn')),
       healthRow('OpenFlux', !openflux.installed ? 'optional' : (openfluxOk ? 'ok' : 'warn'), openflux.installed ? t('diagnostics.openfluxProfiles', { healthy: openflux.healthyProfiles || 0, active: openflux.activeProfiles || 0, total: openflux.profiles || 0 }) : ''),
@@ -3868,12 +3872,13 @@ async function runDiagnostics() {
             ? `<span class="badge badge-green">${t('diagnostics.open')}</span>`
             : `<span class="badge badge-red">${t('diagnostics.closed')}</span>`}</span>
         </div>
-        <div class="info-row">
-          <span>${t('diagnostics.mieruPort', { port: state.config.mieruPortStart || 2012 })}</span>
-          <span>${data.ports?.mieru
-            ? `<span class="badge badge-green">${t('diagnostics.open')}</span>`
-            : `<span class="badge badge-red">${t('diagnostics.closed')}</span>`}</span>
-        </div>
+        ${healthRow(t('diagnostics.mieruPortsTitle'), mieruPortsOpen ? 'ok' : 'warn', [
+          mieruPorts ? t(`diagnostics.mieruPorts_${mieruPorts.state}`) : '',
+          mieruPorts?.configured.length ? describeMieruBindings({ mieruPortBindings: mieruPorts.configured }) : '',
+          mieruPorts?.missing?.length ? t('diagnostics.mieruPortsMissing', {
+            ports: describeMieruBindings({ mieruPortBindings: mieruPorts.missing }),
+          }) : '',
+        ].filter(Boolean).join(' · '))}
       </div>`;
 
     // v1.2.5: caddy-forwardproxy-naive — show Caddyfile + probe_secret status

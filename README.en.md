@@ -6,7 +6,7 @@
 
 # ◈ VertaFlux
 
-**v1.23.3** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.5** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux — one control plane, multiple routes](docs/assets/vertaflux-banner.svg)
 
@@ -398,6 +398,7 @@ other `install.sh` arguments. For example, use
 `[{"protocol":"TCP","port":2012},{"protocol":"UDP","portRange":"2024-2025"}]`.
 Removing a port can interrupt Mieru connections. Update profiles that used it.
 Download the **Mieru JSON** or **Universal Config** from the Users page.
+Choose **Mieru JSON (all ports)** for the official Mieru client and load it with `mieru apply config <file>`. The download includes every configured TCP and UDP binding. In **Diagnostics**, check the configured bindings and see which ports have no Mita listener.
 
 | Client | Platform |
 |--------|----------|

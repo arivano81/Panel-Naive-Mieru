@@ -27,7 +27,9 @@ db=/var/lib/vertaflux/db.sqlite
 version=$(cat VERSION)
 # The terminal banner contains generated credentials. Never send it to CI logs.
 printf '%s\n' '[{"protocol":"TCP","port":29120},{"protocol":"TCP","portRange":"29124-29125"},{"protocol":"UDP","port":29120},{"protocol":"UDP","port":29127}]' > "$work/bindings.json"
-bash install.sh --non-interactive --lang en --domain "$domain" --mieru-bindings "$work/bindings.json" >"$work/install.out" 2>&1
+sub_domain=sub.clean.vertaflux.test
+bash install.sh --non-interactive --lang en --domain "$domain" --sub-domain "$sub_domain" \
+  --mieru-bindings "$work/bindings.json" >"$work/install.out" 2>&1
 [[ $(stat -c '%u:%a' "$report") == 0:600 ]]
 grep -Eq '^Status: +installation completed$' "$report"
 grep -Fxq "Panel version:       $version" "$report"
@@ -37,8 +39,10 @@ if grep -Fq -- "$admin_password" /var/log/vertaflux-install.log; then
   echo 'Generated administrator password was written to the persistent installer log' >&2
   exit 1
 fi
-jq -e --arg version "$version" --arg domain "$domain" \
-  '.version == $version and .domain == $domain and .exposePanel == false' /etc/vertaflux/config.json >/dev/null
+jq -e --arg version "$version" --arg domain "$domain" --arg sub "https://$sub_domain" \
+  '.version == $version and .domain == $domain and .subBaseUrl == $sub and .exposePanel == false' /etc/vertaflux/config.json >/dev/null
+grep -qF "$sub_domain {" /etc/caddy-naive/Caddyfile
+grep -qF "https://$sub_domain" "$report"
 cmp <(jq -S . "$work/bindings.json") <(jq -S .mieruPortBindings /etc/vertaflux/config.json)
 [[ $(sqlite3 "$db" 'PRAGMA integrity_check;') == ok ]]
 [[ $(sqlite3 "$db" 'SELECT count(*) FROM users;') == 0 ]]
@@ -122,30 +126,41 @@ client_asset=$(jq -ce '.components[] | select(.name == "mieru-client") | .artifa
 curl -fsSL --retry 3 "$(jq -er .url <<< "$client_asset")" -o "$work/mieru-client.deb"
 printf '%s  %s\n' "$(jq -er .sha256 <<< "$client_asset")" "$work/mieru-client.deb" | sha256sum -c --status -
 dpkg-deb -x "$work/mieru-client.deb" "$work/client"
+curl -fsS -b "$work/cookies" "$api/api/diagnostics" | jq -e --argjson next "$next" '
+  .ports.mieruPortStatus | .state == "open" and .configured == $next.bindings and .missing == []
+' >/dev/null
+curl -fsS -b "$work/cookies" "$api/api/users/$id/config/mieru?format=native" > "$work/native.json"
+jq -e --argjson next "$next" '.profiles[0].servers[0].portBindings == $next.bindings' "$work/native.json" >/dev/null
 node -e 'require("node:http").createServer((req,res)=>res.end("mieru-fixture-ok")).listen(29140,"127.0.0.1")' &
 origin_pid=$!
 [[ $(curl -fsS --noproxy '*' --retry 5 --retry-connrefused --retry-delay 1 --max-time 3 \
   http://127.0.0.1:29140/) == 'mieru-fixture-ok' ]]
 mita describe config | jq -e 'any(.users[]; .name == "clean-fixture" and .allowLoopbackIP)' >/dev/null
+verify_mieru_profile() {
+  local label=$1 result
+  MIERU_CONFIG_JSON_FILE="$work/client.json" "$work/client/usr/bin/mieru" run > "$work/client.log" 2>&1 &
+  client_pid=$!
+  if ! result=$(curl -fsS --noproxy '' --retry 5 --retry-all-errors --retry-delay 1 --max-time 5 \
+    --socks5-hostname 127.0.0.1:29141 http://127.0.0.1:29140/) || [[ $result != 'mieru-fixture-ok' ]]; then
+    echo "Synthetic Mieru $label client could not reach the local HTTP fixture" >&2
+    tail -n 25 "$work/client.log" >&2
+    journalctl -u mita -n 25 --no-pager -o cat >&2
+    exit 1
+  fi
+  kill "$client_pid"; wait "$client_pid" || true; client_pid=
+  echo "Official Mieru client transferred data with the $label profile"
+}
 for protocol in TCP UDP; do
   port=29124
   if [[ $protocol == UDP ]]; then port=29128; fi
   jq -nc --arg password "$fixture_password" --arg protocol "$protocol" --argjson port "$port" '
     {profiles:[{profileName:"fixture",user:{name:"clean-fixture",$password},servers:[{ipAddress:"127.0.0.1",
     portBindings:[{$protocol,$port}]}]}],activeProfile:"fixture",rpcPort:29142,socks5Port:29141}' > "$work/client.json"
-  MIERU_CONFIG_JSON_FILE="$work/client.json" "$work/client/usr/bin/mieru" run > "$work/client.log" 2>&1 &
-  client_pid=$!
-  if ! result=$(curl -fsS --noproxy '' --retry 5 --retry-all-errors --retry-delay 1 --max-time 5 \
-    --socks5-hostname 127.0.0.1:29141 http://127.0.0.1:29140/) || [[ $result != 'mieru-fixture-ok' ]]; then
-    echo "Synthetic Mieru $protocol client could not reach the local HTTP fixture" >&2
-    tail -n 25 "$work/client.log" >&2
-    journalctl -u mita -n 25 --no-pager -o cat >&2
-    exit 1
-  fi
-  kill "$client_pid"; wait "$client_pid" || true; client_pid=
-  echo "Official Mieru client transferred data over $protocol after repair"
+  verify_mieru_profile "$protocol"
 done
-echo 'Official Mieru clients transferred data over both TCP and UDP after configuration rollback and repair'
+jq '.profiles[0].servers[0] |= (del(.domainName) | .ipAddress = "127.0.0.1") | .rpcPort = 29142 | .socks5Port = 29141' \
+  "$work/native.json" > "$work/client.json"
+verify_mieru_profile 'downloaded full-list'
 curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er .link | cmp - "$work/before-link"
 systemctl show caddy-naive xray hysteria-server -p MainPID -p InvocationID | cmp - "$work/other-services"
 echo 'Exact Mieru bindings: installed separate TCP/UDP ranges, switched listeners, rolled back a failure and preserved bindings on repair, the subscription and other services'

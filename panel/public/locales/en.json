@@ -163,6 +163,7 @@
     "naiveCopied": "Naive link copied to clipboard",
     "mieruLinkCopied": "Mieru link copied to clipboard",
     "mieruDownloaded": "Mieru config downloaded",
+    "mieruNativeJson": "Mieru JSON (all ports)",
     "universalDownloaded": "Universal config downloaded",
     "qrCode": "QR Code",
     "qrNote": "Scan QR code with client app (iOS: ShadowRocket, Karing)",
@@ -630,7 +631,13 @@
     "naiveInvalid": "naive WARN",
     "noOutput": "(no output)",
     "naivePort": "NaiveProxy port {{port}}",
-    "mieruPort": "Mieru port {{port}}"
+    "mieruPort": "Mieru port {{port}}",
+    "mieruPortsTitle": "Mieru ports",
+    "mieruPorts_open": "All configured ports are listening",
+    "mieruPorts_partial": "Some configured ports are listening",
+    "mieruPorts_closed": "No configured ports are listening",
+    "mieruPorts_unavailable": "Listener check unavailable",
+    "mieruPortsMissing": "Missing listeners: {{ports}}"
   },
   "service": {
     "actionOk": "{{service}}: {{action}} OK",

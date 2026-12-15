@@ -1,6 +1,7 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const { isIP } = require('node:net');
 const protocols = ['TCP', 'UDP'];
 
 function parseBindings(bindings) {
@@ -28,9 +29,12 @@ function parseBindings(bindings) {
   return parsed;
 }
 
+function formatMieruBinding({ protocol, start, end }) {
+  return start === end ? { port: start, protocol } : { portRange: `${start}-${end}`, protocol };
+}
+
 function normalizeMieruBindings(bindings) {
-  return parseBindings(bindings).map(({ protocol, start, end }) => start === end
-    ? { port: start, protocol } : { portRange: `${start}-${end}`, protocol });
+  return parseBindings(bindings).map(formatMieruBinding);
 }
 
 function compactMieruBindings(bindings) {
@@ -67,6 +71,38 @@ function bindingIncludes(bindings, protocol, port) {
   return parseBindings(bindings).some(item => item.protocol === protocol && item.start <= port && port <= item.end);
 }
 
+function configuredMieruBindings(config) {
+  const bindings = mieruBindings(config);
+  return Object.hasOwn(config, 'mieruPortBindings') ? bindings : compactMieruBindings(bindings).map(formatMieruBinding);
+}
+
+function buildNativeMieruConfig(config, username, password, trafficPattern) {
+  const host = config.serverIp || config.domain;
+  const address = isIP(host) ? { ipAddress: host } : { domainName: host };
+  return {
+    profiles: [{
+      profileName: 'vertaflux', user: { name: username, password },
+      servers: [{ ...address, portBindings: configuredMieruBindings(config) }],
+      mtu: Number(config.mtu) || 1400,
+      multiplexing: { level: config.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH' },
+      ...(trafficPattern ? { trafficPattern } : {}),
+    }],
+    activeProfile: 'vertaflux', rpcPort: 8964, socks5Port: 1080, socks5ListenLAN: false,
+  };
+}
+
+function summarizeMieruPorts(config, bound) {
+  const configured = configuredMieruBindings(config);
+  if (!bound) return { configured, listening: [], missing: null, state: 'unavailable' };
+  const listening = [], absent = [];
+  for (const binding of bindingPorts(configured)) {
+    const list = bound.has(`${binding.protocol}:${binding.port}`) ? listening : absent;
+    list.push(binding);
+  }
+  const missing = absent.length ? compactMieruBindings(absent).map(formatMieruBinding) : [];
+  return { configured, listening, missing, state: !listening.length ? 'closed' : missing.length ? 'partial' : 'open' };
+}
+
 function mitaSocketInventory() {
   const raw = execFileSync('ss', ['-H', '-ltnup'], { encoding: 'utf8', timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
   const mita = new Set(), other = new Set();
@@ -94,4 +130,4 @@ function clientMieruBinding(config, requested, protocol) {
 }
 
 module.exports = { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts, bindingIncludes,
-  clientMieruBinding, mitaSocketInventory };
+  clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory };

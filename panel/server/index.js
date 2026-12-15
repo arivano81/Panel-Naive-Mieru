@@ -62,7 +62,7 @@ const { BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, validateBackup, resto
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts,
-  bindingIncludes, clientMieruBinding, mitaSocketInventory } = require('./mieruBindings');
+  bindingIncludes, clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory } = require('./mieruBindings');
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
@@ -4956,6 +4956,12 @@ app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
     return res.status(409).json({ error: 'Use the existing Mieru client profile' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
 
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.query.format === 'native') {
+    res.attachment(`mieru-native-${user.username}.json`);
+    return res.json(buildNativeMieruConfig(cfg, user.username, password, buildTrafficPattern(cfg.trafficPattern, cfg)));
+  }
+
   const binding = clientMieruBinding(cfg, req.query.port, req.query.protocol);
 
   // Bug 74: align mieru outbound with the field-tested working client format
@@ -7023,12 +7029,10 @@ function collectSafeDiagnostics() {
     caddyVersionOk  = caddyVersionStr.length > 0;
   } catch { caddyVersionStr = 'unavailable'; }
 
-  let mieruPortsListening = [], mieruBindingsListening = [];
-  try {
-    const bound = mitaSocketInventory().mita;
-    mieruBindingsListening = bindingPorts(mieruBindings(cfg)).filter(({ protocol, port }) => bound.has(`${protocol}:${port}`));
-    mieruPortsListening = [...new Set(mieruBindingsListening.map(binding => binding.port))];
-  } catch { /* Mita listener state is unavailable. */ }
+  let boundMieruPorts;
+  try { boundMieruPorts = mitaSocketInventory().mita; } catch { /* Mita listener state is unavailable. */ }
+  let mieruPortStatus = { configured: [], listening: [], missing: null, state: 'unavailable' };
+  try { mieruPortStatus = summarizeMieruPorts(cfg, boundMieruPorts); } catch { /* Invalid saved bindings. */ }
 
   const mitaConfigSummary = fileSummary(resolvedMitaFile, state => ({
     users: Array.isArray(state.users) ? state.users.length : 0,
@@ -7052,9 +7056,11 @@ function collectSafeDiagnostics() {
     runtime: { platform: process.platform, arch: process.arch, node: process.version },
     ports: {
       naive:       chkPort(cfg.naivePort),
-      mieru:       mieruBindingsListening.length > 0,
-      mieruPorts:  mieruPortsListening,
-      mieruBindings: mieruBindingsListening,
+      mieru:       mieruPortStatus.listening.length > 0,
+      mieruPorts:  [...new Set(mieruPortStatus.listening.map(binding => binding.port))],
+      mieruBindings: mieruPortStatus.listening,
+      mieruPortStatus: { state: mieruPortStatus.state, configured: mieruPortStatus.configured,
+        missing: mieruPortStatus.missing },
       // Hy2 listens on UDP; chkPort uses `ss -tlnup` which covers UDP too.
       hy2:         hy2Installed() ? chkPort(cfg.hy2Port) : false,
       hy2Port:     parseInt(cfg.hy2Port, 10) || 443,

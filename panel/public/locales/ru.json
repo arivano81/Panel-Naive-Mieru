@@ -163,6 +163,7 @@
     "naiveCopied": "Naive-ссылка скопирована в буфер",
     "mieruLinkCopied": "Mieru-ссылка скопирована в буфер",
     "mieruDownloaded": "Mieru конфиг скачан",
+    "mieruNativeJson": "Mieru JSON (все порты)",
     "universalDownloaded": "Универсальный конфиг скачан",
     "qrCode": "QR-код",
     "qrNote": "Отсканируйте QR-код клиентом (iOS: ShadowRocket, Karing)",
@@ -630,7 +631,13 @@
     "naiveInvalid": "naive — предупреждение",
     "noOutput": "(нет вывода)",
     "naivePort": "Порт NaiveProxy {{port}}",
-    "mieruPort": "Порт Mieru {{port}}"
+    "mieruPort": "Порт Mieru {{port}}",
+    "mieruPortsTitle": "Порты Mieru",
+    "mieruPorts_open": "Все настроенные порты прослушиваются",
+    "mieruPorts_partial": "Прослушивается часть настроенных портов",
+    "mieruPorts_closed": "Настроенные порты не прослушиваются",
+    "mieruPorts_unavailable": "Проверка слушателей недоступна",
+    "mieruPortsMissing": "Нет слушателей: {{ports}}"
   },
   "service": {
     "actionOk": "{{service}}: {{action}} — OK",

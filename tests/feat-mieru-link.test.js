@@ -25,7 +25,8 @@
 const fs   = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { normalizeMieruBindings, mieruBindings, bindingPorts, clientMieruBinding } = require('../panel/server/mieruBindings');
+const { normalizeMieruBindings, mieruBindings, bindingPorts, clientMieruBinding,
+  buildNativeMieruConfig, summarizeMieruPorts } = require('../panel/server/mieruBindings');
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log('  \u2713 ' + m); } else { fail++; console.log('  \u2717 ' + m); } };
@@ -90,6 +91,27 @@ assert.deepEqual(clientMieruBinding({ mieruPortBindings: [{ protocol: 'UDP', por
   { protocol: 'UDP', port: 2013 });
 assert.throws(() => normalizeMieruBindings([...config.mieruPortBindings, { protocol: 'UDP', port: 2013 }]), /Overlapping/);
 assert.throws(() => normalizeMieruBindings([{ protocol: 'TCP', portRange: '0-65536' }]), /bounds/);
+const nativeConfig = buildNativeMieruConfig({ ...config, serverIp: '2001:db8::7', mtu: 1350 }, 'fixture', 'fixture-secret');
+assert.deepEqual(nativeConfig.profiles[0].servers[0], {
+  ipAddress: '2001:db8::7', portBindings: normalizeMieruBindings(config.mieruPortBindings),
+});
+assert.equal(nativeConfig.profiles[0].mtu, 1350);
+assert.equal(nativeConfig.socks5ListenLAN, false);
+const legacy = buildNativeMieruConfig({ domain: 'vpn.example.test', mieruPortStart: 2012, mieruPortEnd: 2014, udpEnabled: true }, 'fixture', 'fixture-secret');
+assert.deepEqual(legacy.profiles[0].servers[0], { domainName: 'vpn.example.test', portBindings: [
+  { protocol: 'TCP', portRange: '2012-2014' }, { protocol: 'UDP', portRange: '2012-2014' },
+] });
+ok(true, 'native JSON exports the entire TCP/UDP list and preserves the existing endpoint address');
+assert.deepEqual(summarizeMieruPorts(config, new Set(['TCP:2012', 'UDP:2013', 'TCP:2018'])), {
+  state: 'partial', configured: normalizeMieruBindings(config.mieruPortBindings),
+  listening: [{ protocol: 'TCP', port: 2012 }, { protocol: 'UDP', port: 2013 }],
+  missing: [{ protocol: 'TCP', port: 2019 }, { protocol: 'UDP', port: 2012 }],
+});
+assert.equal(summarizeMieruPorts(config, new Set(['TCP:2012', 'TCP:2019', 'UDP:2012', 'UDP:2013'])).state, 'open');
+assert.equal(summarizeMieruPorts(config, new Set()).state, 'closed');
+assert.equal(summarizeMieruPorts(config).state, 'unavailable');
+assert.equal(summarizeMieruPorts(config).missing, null);
+ok(true, 'listener status distinguishes partial failures, unavailable measurements and TCP/UDP on the same port');
 const ports2 = u2.searchParams.getAll('port');
 const protos2 = u2.searchParams.getAll('protocol');
 ok(ports2.length === 3, 'range link has 3 port params');

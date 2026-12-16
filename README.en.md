@@ -4,11 +4,11 @@
 
 <div align="center">
 
-# ◈ VertaFlux
+# VertaFlux
 
 **v1.23.0** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
-![VertaFlux — one control plane, multiple routes](docs/assets/vertaflux-banner.svg)
+![VertaFlux server with green and blue network lines](docs/assets/vertaflux-cover.jpg)
 
 [![GitHub](https://img.shields.io/badge/GitHub-arivano81-181717?logo=github)](https://github.com/arivano81/Panel-Naive-Mieru)
 [![CI](https://github.com/arivano81/Panel-Naive-Mieru/actions/workflows/ci.yml/badge.svg)](https://github.com/arivano81/Panel-Naive-Mieru/actions/workflows/ci.yml)
@@ -28,9 +28,8 @@ VertaFlux is maintained independently. Changes are released and tested in this r
 Use [`arivano81/Panel-Naive-Mieru`](https://github.com/arivano81/Panel-Naive-Mieru) for installation
 and updates.
 
-Because this repository is private, unattended updates require a fine-grained
-GitHub token with **Contents: Read** permission only. Pass it as
-`PANEL_GITHUB_TOKEN`; the installer/updater never prints or stores the token.
+See the [Russian guide](README.md) for the architecture diagrams, DNS setup, and step-by-step
+administration instructions. This guide describes version 1.23.0 in `main`.
 
 Project additions include:
 
@@ -82,7 +81,7 @@ Read the changelog and make a backup before updating a production server.
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/arivano81/Panel-Naive-Mieru.git
+git clone --branch main https://github.com/arivano81/Panel-Naive-Mieru.git
 cd Panel-Naive-Mieru
 
 # 2. Run the installer as root
@@ -447,7 +446,7 @@ The browser encodes the existing URL locally. Choose **Copy subscription link** 
 - Treat the URL like a password. Use HTTPS and share it privately with link previews disabled. Hide everything after `/sub/` in reports. Telegram and Bitrix previews receive no profile. Anyone who obtains the URL can use it to fetch the profile.
 - If a URL leaks, click **Replace subscription link** and share the new URL with the user. The previous URL stops working immediately. If someone already fetched the profile, rotate any exposed connection credentials as well. Restoring an older backup can restore the old URL.
 - A dedicated `sub.<domain>` subdomain is set in Settings — Caddy provisions the TLS certificate automatically.
-- ✅ **Verified on real devices in Karing and Shadowrocket** — all three protocols connect.
+- Test the required protocols on the user's device after importing the subscription. Transport support depends on the client version.
 
 ### Universal Config (urltest auto-fallback)
 Contains all enabled protocols (NaiveProxy + Mieru + Hysteria2) with `urltest` selector — automatically uses the faster connection.
@@ -541,11 +540,10 @@ bash update.sh --ssh-only        # Revert to SSH-only mode
 bash update.sh --help            # Show help
 ```
 
-For this private repository, provide a fine-grained `PANEL_GITHUB_TOKEN` with **Contents: Read**
-only. The token is not printed or persisted. `--panel-only` verifies that every proxy PID remains
-unchanged before reporting success. Binary upgrades are performed one component at a time and only
-after confirming that the selected VPN service may be interrupted; unrelated services are never an
-implicit part of that permission.
+Public repository updates require no GitHub token. For a private mirror, pass a fine-grained
+read-only `PANEL_GITHUB_TOKEN` with **Contents: Read**. `--panel-only` verifies that VPN service
+processes, executables, and configuration files remain unchanged. Schedule an appropriate
+maintenance window before upgrading a VPN component.
 
 The panel's **Settings → About** update indicator is read-only: it compares `VERSION` with `main`,
 caches the result for six hours, and never installs anything automatically. Release archives,

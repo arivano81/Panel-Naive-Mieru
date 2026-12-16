@@ -808,6 +808,34 @@ select option { background: var(--bg-card); color: var(--text); }
 .data-table tr:hover td { background: var(--bg-hover); }
 .table-empty { text-align: center; color: var(--text-muted); padding: 32px !important; }
 
+.update-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+}
+.update-card { min-width: 0; }
+.update-card .card-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.update-card h4 { margin: 0; font-size: 13px; }
+.update-card .card-desc { margin: 12px 0; }
+.update-versions { margin: 0; }
+.update-versions div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.update-versions dt { color: var(--text-secondary); }
+.update-versions dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.update-links { font-size: 12px; }
+
 .users-toolbar { max-width: 100%; }
 .users-toolbar .btn { max-width: 100%; min-height: 36px; white-space: normal; }
 .users-toolbar .btn svg { flex: none; }

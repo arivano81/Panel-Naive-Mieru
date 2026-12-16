@@ -161,6 +161,7 @@ function buildTitles() {
     dashboard:   t('nav.dashboard'),
     users:       t('nav.users'),
     settings:    t('nav.settings'),
+    updates:     t('nav.updates'),
     openflux:    'OpenFlux',
     federation:  t('nav.federation'),
     monitoring:  t('nav.monitoring'),
@@ -390,6 +391,9 @@ function handleDelegatedClick(e) {
     // ── Monitoring
     case 'refresh-stats':    refreshStats(); break;
 
+    case 'show-updates':     navigateTo('updates'); break;
+    case 'load-updates':     loadUpdates(); break;
+
     // ── Logs
     case 'load-logs':        loadLogs(btn.dataset.logSvc); break;
     case 'refresh-logs':     loadLogs(currentLogService); break;
@@ -494,10 +498,61 @@ async function checkPanelUpdate() {
   try {
     const result = await api('GET', '/api/update-check');
     if (result.updateAvailable) {
-      target.innerHTML = `<a href="https://github.com/arivano81/Panel-Naive-Mieru" target="_blank" rel="noopener">${esc(t('settings.updateAvailable', { version: result.latestVersion }))}</a>`;
+      target.textContent = t('settings.updateAvailable', { version: result.latestVersion });
     } else if (result.checked) target.textContent = t('settings.upToDate');
     else target.textContent = t(`settings.updateCheck_${result.reason === 'token-required' ? 'token' : 'failed'}`);
   } catch { target.textContent = t('settings.updateCheck_failed'); }
+}
+
+function updateCard(component) {
+  const { id, installed, available, compatibility, status } = component;
+  const colors = { updateAvailable: 'blue', current: 'green', ahead: 'yellow', unknown: 'gray', notInstalled: 'gray' };
+  const compatibilityColors = { supported: 'green', unsupported: 'yellow', unknown: 'gray' };
+  const installedVersion = installed.version ?
+    (installed.coreVersion ? t('updates.coreVersion', { version: installed.version }) : installed.version) :
+    t(installed.state === 'absent' ? 'updates.notInstalled' : 'updates.versionUnknown');
+  const links = [[available?.sourceUrl, 'source'], [available?.changesUrl, 'changes']]
+    .filter(([url]) => url?.startsWith('https://github.com/'))
+    .map(([url, label]) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(t(`updates.${label}`))}</a>`);
+  const restart = installed.state === 'absent' ? 'notInstalled' : id;
+  return `<article class="card update-card">
+    <header class="card-header">
+      <h4>${esc(t(`updates.component.${id}`))}</h4>
+      <span class="badge badge-${colors[status] || 'gray'}">${esc(t(`updates.status.${status}`))}</span>
+    </header>
+    <div class="card-body">
+      <dl class="update-versions">
+        <div><dt>${esc(t('updates.installed'))}</dt><dd>${esc(installedVersion)}</dd></div>
+        <div><dt>${esc(t('updates.available'))}</dt><dd>${esc(available?.version || t('updates.versionUnknown'))}</dd></div>
+        <div><dt>${esc(t('updates.compatibility'))}</dt><dd><span class="badge badge-${compatibilityColors[compatibility] || 'gray'}">${esc(t(`updates.support.${compatibility}`))}</span></dd></div>
+      </dl>
+      <p class="card-desc"><strong>${esc(t('updates.restartLabel'))}</strong> ${esc(t(`updates.restart.${restart}`))}</p>
+      ${links.length ? `<div class="btn-row update-links">${links.join('')}</div>` : ''}
+    </div>
+  </article>`;
+}
+
+async function loadUpdates() {
+  const list = el('updates-list'), summary = el('updates-summary'), button = el('updates-refresh');
+  if (button.disabled) return;
+  button.disabled = true;
+  list.setAttribute('aria-busy', 'true');
+  summary.textContent = t('updates.loading');
+  try {
+    const inventory = await api('GET', '/api/updates');
+    const { environment, checkedAt, catalogAvailable, components } = inventory;
+    const system = [environment.distribution, environment.release].filter(Boolean).join(' ') || environment.platform;
+    const time = new Intl.DateTimeFormat(currentLang, { dateStyle: 'medium', timeStyle: 'short' }).format(checkedAt);
+    summary.textContent = t(catalogAvailable ? 'updates.checked' : 'updates.catalogUnavailable',
+      { system, arch: environment.arch, time });
+    list.innerHTML = components.map(updateCard).join('');
+  } catch {
+    summary.textContent = t('updates.loadFailed');
+    list.replaceChildren();
+  } finally {
+    list.setAttribute('aria-busy', 'false');
+    button.disabled = false;
+  }
 }
 
 async function logout() {
@@ -542,6 +597,7 @@ function navigateTo(page) {
       break;
     case 'users':       loadUsers();       break;
     case 'settings':    loadSettings();    break;
+    case 'updates':     loadUpdates();     break;
     case 'openflux':    loadOpenFlux();    break;
     case 'federation':  loadFederation();  break;
     case 'monitoring':  loadMonitoring();  break;

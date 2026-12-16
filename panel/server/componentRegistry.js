@@ -6,13 +6,17 @@ const { execFileSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const VERSION = /^(?:(?:Xray|Mita|Hysteria)(?: version)?:?[ \t]+|Version:[ \t]*)?(v?\d+\.\d+\.\d+(?:-[a-z\d._-]+)?)(?=[ \t\r\n]|$)/im;
 
+function parseBinaryVersion(output) {
+  return output.match(VERSION)?.[1] || '';
+}
+
 function probeVersion(binary) {
   for (const arg of ['version', '--version']) {
     try {
       const output = execFileSync(binary, [arg], {
         encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
       });
-      const version = output.match(VERSION)?.[1];
+      const version = parseBinaryVersion(output);
       if (version) return version;
     } catch {}
   }
@@ -70,4 +74,4 @@ if (require.main === module) {
   else writeRegistry(...process.argv.slice(2));
 }
 
-module.exports = { probeVersion };
+module.exports = { parseBinaryVersion, probeVersion };

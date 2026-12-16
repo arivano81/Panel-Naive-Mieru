@@ -45,6 +45,7 @@ const crypto         = require('crypto');   // Bug 100: module-level require so 
 const os             = require('os');
 const { readPanelVersion: resolvePanelVersion } = require('./version');
 const { createUpdateChecker } = require('./updateCheck');
+const { createUpdateInventory } = require('./updateInventory');
 const { maintenanceProtection } = require('./maintenance');
 const { writeUserExport, XLSX_TYPE } = require('./userExport');
 const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, publicRow,
@@ -226,6 +227,7 @@ const resolvedCaddyCfgDir = cfg.caddyConfigDir || CADDY_CONFIG_DIR;
 const resolvedFakeSiteDir = cfg.fakeSiteDir  || FAKE_SITE_DIR;
 const openFluxService = createOpenFluxService();
 const checkForPanelUpdate = createUpdateChecker();
+const readUpdateInventory = createUpdateInventory();
 const ADMIN_AUDIT_LIMIT = 10000;
 
 // ── SQLite (better-sqlite3) ───────────────────────────────────────────────────
@@ -2432,6 +2434,12 @@ registerOpenFluxRoutes(app, requireAuth, openFluxService,
 
 app.get('/api/update-check', requireAuth, async (_req, res) => {
   res.json(await checkForPanelUpdate(readPanelVersion()));
+});
+
+app.get('/api/updates', requireAuth, async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json(await readUpdateInventory(readPanelVersion())); }
+  catch { res.status(503).json({ error: 'Update inventory unavailable' }); }
 });
 
 app.post('/api/settings/tuning/preview', requireAuth, (req, res) => {

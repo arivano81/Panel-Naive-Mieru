@@ -1,0 +1,173 @@
+'use strict';
+
+const { execFile } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { createReadStream, constants } = require('node:fs');
+const fs = require('node:fs/promises');
+const { promisify } = require('node:util');
+const { parseBinaryVersion } = require('./componentRegistry');
+const { REPOSITORY, REPOSITORY_API, compareVersions, requestGitHubJson, decodeGitHubFile } = require('./updateCheck');
+
+const exec = promisify(execFile);
+const PROJECT_URL = `https://github.com/${REPOSITORY}`;
+const REGISTRY = '/etc/vertaflux/components.json';
+const SUPPORTED_SYSTEMS = { debian: ['11', '12', '13'], ubuntu: ['20.04', '22.04', '24.04'] };
+const COMPONENTS = [
+  { id: 'panel' },
+  { id: 'caddyNaive', pin: 'caddy-forwardproxy-naive', binary: '/usr/local/bin/caddy-naive', versionCommand: 'version' },
+  { id: 'mieru', pin: 'mita', binary: '/usr/bin/mita', versionCommand: 'version' },
+  { id: 'mieruClient', pin: 'mieru-client', binary: '/usr/bin/mieru', versionCommand: 'version' },
+  { id: 'hysteria2', pin: 'hysteria2', binary: '/usr/local/bin/hysteria', versionCommand: 'version', rawBinary: true },
+  { id: 'vless', pin: 'xray-core', binary: '/usr/local/bin/xray', versionCommand: 'version' },
+  { id: 'openflux', pin: 'openflux', binary: '/usr/local/bin/openflux', rawBinary: true },
+  { id: 'wgcf', pin: 'wgcf', binary: '/usr/local/bin/wgcf', rawBinary: true },
+];
+
+const COMPONENT_VERSION = /^(?:app\/)?v?\d{1,8}\.\d{1,8}\.\d{1,8}(?:-[a-z0-9][a-z0-9.-]{0,31})?$/i;
+const STABLE_VERSION = /^(?:app\/)?v?(\d+\.\d+\.\d+)(?:-naive(\d{1,8}))?$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+const GITHUB_PROJECT = /^https:\/\/github\.com\/[a-z\d_.-]+\/[a-z\d_.-]+$/i;
+
+function versionOrNull(value) {
+  const version = typeof value === 'string' ? value.trim() : '';
+  return COMPONENT_VERSION.test(version) ? version : null;
+}
+
+async function fetchCatalog(token, request = requestGitHubJson) {
+  const ref = await request(`${REPOSITORY_API}/git/ref/heads/main`, token);
+  const commit = ref?.object?.sha;
+  if (typeof commit !== 'string' || !/^[a-f0-9]{40}$/.test(commit)) throw new Error('invalid main ref');
+  const files = await Promise.all(['VERSION', 'supply-chain/components.json']
+    .map(file => request(`${REPOSITORY_API}/contents/${file}?ref=${commit}`, token)));
+  const panelVersion = decodeGitHubFile(files[0]);
+  const manifest = JSON.parse(decodeGitHubFile(files[1]));
+  if (!/^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(panelVersion) || manifest?.schema !== 1 || !Array.isArray(manifest.components))
+    throw new Error('invalid update catalog');
+  return { commit, panelVersion, components: manifest.components };
+}
+
+function readServerPlatform(raw, platform = process.platform, arch = process.arch) {
+  const fields = Object.fromEntries([...raw.matchAll(/^(ID|VERSION_ID)=(?:"([^"\r\n]+)"|([^\s"']+))\s*$/gm)]
+    .map(([, key, quoted, value]) => [key, quoted || value]));
+  return {
+    platform,
+    arch: ({ x64: 'amd64', arm64: 'arm64', arm: 'arm' })[arch] ?? arch,
+    distribution: /^[a-z0-9_-]{1,32}$/.test(fields.ID || '') ? fields.ID : null,
+    release: /^[a-z0-9.-]{1,24}$/i.test(fields.VERSION_ID || '') ? fields.VERSION_ID : null,
+  };
+}
+
+function supportStatus(environment, available, needsArtifact) {
+  if (environment.platform !== 'linux' || environment.arch !== 'amd64') return 'unsupported';
+  if (!environment.distribution || !environment.release) return 'unknown';
+  if (!Object.hasOwn(SUPPORTED_SYSTEMS, environment.distribution) ||
+      !SUPPORTED_SYSTEMS[environment.distribution].includes(environment.release)) return 'unsupported';
+  if (!available) return 'unknown';
+  return needsArtifact && !available.sha256 ? 'unsupported' : 'supported';
+}
+
+function componentPin(catalog, definition, environment) {
+  if (!catalog) return null;
+  if (!definition.pin) {
+    return { version: catalog.panelVersion, sourceUrl: PROJECT_URL,
+      changesUrl: `${PROJECT_URL}/blob/${catalog.commit}/CHANGELOG.md` };
+  }
+  const pin = catalog.components.find(item => item?.name === definition.pin);
+  const version = versionOrNull(pin?.version);
+  if (!version || typeof pin.source !== 'string' || !GITHUB_PROJECT.test(pin.source) ||
+      pin.source.trim() !== pin.source) return null;
+  const artifact = Array.isArray(pin.artifacts) && pin.artifacts.find(item =>
+    item?.arch === `${environment.platform}-${environment.arch}` &&
+    typeof item.sha256 === 'string' && item.sha256.length === 64 && SHA256.test(item.sha256));
+  const tag = versionOrNull(pin.sourceRef);
+  return { version, sourceUrl: pin.source, sha256: artifact?.sha256 || null,
+    changesUrl: tag ? `${pin.source}/releases/tag/${tag.split('/').map(encodeURIComponent).join('/')}` : null };
+}
+
+function updateStatus(installed, available, compatibility) {
+  if (installed.state === 'absent') return 'notInstalled';
+  if (!installed.version || !available) return 'unknown';
+  if (installed.version.replace(/^(?:app\/)?v?/, '') === available.version.replace(/^(?:app\/)?v?/, '') &&
+      !installed.coreVersion) return 'current';
+  const left = installed.version.match(STABLE_VERSION), right = available.version.match(STABLE_VERSION);
+  if (!left || !right || installed.coreVersion || Boolean(left[2]) !== Boolean(right[2])) return 'unknown';
+  const relation = compareVersions(left[1], right[1]) || Number(left[2] || 0) - Number(right[2] || 0);
+  if (relation > 0) return 'ahead';
+  if (relation < 0 && compatibility === 'supported') return 'updateAvailable';
+  return relation === 0 ? 'current' : 'unknown';
+}
+
+async function readRegistry(file = REGISTRY) {
+  try {
+    const registry = JSON.parse(await fs.readFile(file, 'utf8'));
+    return registry?.schema === 1 ? registry.components || {} : {};
+  } catch { return {}; }
+}
+
+async function digest(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function inspectInstalled(definition, recorded, available) {
+  try {
+    const stat = await fs.stat(definition.binary);
+    if (!stat.isFile()) return { state: 'absent', version: null };
+    await fs.access(definition.binary, constants.X_OK);
+  } catch (error) {
+    return { state: error.code === 'ENOENT' ? 'absent' : 'unknown', version: null };
+  }
+
+  let version = recorded?.installed === true ? versionOrNull(recorded.version) : null;
+  if (!version) {
+    try {
+      if (definition.rawBinary && available?.sha256 && await digest(definition.binary) === available.sha256)
+        version = available.version;
+      else if (definition.versionCommand) {
+        const { stdout, stderr } = await exec(definition.binary, [definition.versionCommand],
+          { timeout: 1500, maxBuffer: 8 * 1024 });
+        version = versionOrNull(parseBinaryVersion(stdout + '\n' + stderr));
+      }
+    } catch { /* An installed binary can have an unknown version. */ }
+  }
+  const coreVersion = definition.id === 'caddyNaive' && !!version && !/-naive\d+$/.test(version);
+  return { state: 'installed', version, coreVersion };
+}
+
+function createUpdateInventory({
+  token = process.env.PANEL_GITHUB_TOKEN || '',
+  loadCatalog = fetchCatalog,
+  loadRegistry = readRegistry,
+  loadEnvironment = async () => readServerPlatform(await fs.readFile('/etc/os-release', 'utf8').catch(() => '')),
+  inspect = inspectInstalled,
+  now = Date.now,
+} = {}) {
+  let cached;
+  let pending;
+  function refreshCatalog() {
+    if (cached && now() - cached.checkedAt < (cached.catalog ? 6 * 60 * 60_000 : 60_000))
+      return cached;
+    if (!pending) pending = Promise.resolve().then(() => loadCatalog(token))
+      .catch(() => null)
+      .then(catalog => (cached = { catalog, checkedAt: now() }))
+      .finally(() => { pending = null; });
+    return pending;
+  }
+
+  return async panelVersion => {
+    const [{ catalog, checkedAt }, registry, environment] =
+      await Promise.all([refreshCatalog(), loadRegistry(), loadEnvironment()]);
+    const components = await Promise.all(COMPONENTS.map(async definition => {
+      const available = componentPin(catalog, definition, environment);
+      const installed = definition.id === 'panel' ? { state: 'installed', version: versionOrNull(panelVersion) } :
+        await inspect(definition, registry[definition.id], available);
+      const compatibility = supportStatus(environment, available, Boolean(definition.pin));
+      return { id: definition.id, installed, available, compatibility,
+        status: updateStatus(installed, available, compatibility) };
+    }));
+    return { environment, checkedAt, catalogAvailable: Boolean(catalog), components };
+  };
+}
+
+module.exports = { createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled };

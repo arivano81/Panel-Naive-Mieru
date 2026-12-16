@@ -20,12 +20,64 @@
     "dashboard": "Дашборд",
     "users": "Пользователи",
     "settings": "Настройки",
+    "updates": "Обновления",
     "federation": "Федерация",
     "monitoring": "Мониторинг",
     "logs": "Логи",
     "clients": "Клиенты",
     "diagnostics": "Диагностика",
     "administrator": "Администратор"
+  },
+  "updates": {
+    "open": "Открыть обновления",
+    "refresh": "Обновить список",
+    "intro": "В каталоге показаны сборки, закреплённые в основной ветке VertaFlux.",
+    "loading": "Проверяем версии панели и компонентов…",
+    "checked": "{{system}} · {{arch}}. Каталог проверен {{time}}",
+    "catalogUnavailable": "{{system}} · {{arch}}. Каталог GitHub недоступен. Ниже показаны установленные версии.",
+    "loadFailed": "Не удалось загрузить список обновлений. Попробуйте ещё раз.",
+    "installed": "Установлено",
+    "available": "Доступно в main",
+    "compatibility": "Совместимость",
+    "source": "Источник",
+    "changes": "Изменения",
+    "coreVersion": "{{version}} (ядро Caddy)",
+    "versionUnknown": "Не определено",
+    "notInstalled": "Не установлено",
+    "restartLabel": "При обновлении.",
+    "status": {
+      "updateAvailable": "Доступно обновление",
+      "current": "Актуально",
+      "ahead": "Версия новее main",
+      "unknown": "Нет сравнения",
+      "notInstalled": "Не установлено"
+    },
+    "support": {
+      "supported": "Поддерживается",
+      "unsupported": "Не поддерживается",
+      "unknown": "Не определено"
+    },
+    "component": {
+      "panel": "VertaFlux",
+      "caddyNaive": "Caddy / NaiveProxy",
+      "mieru": "Mita / Mieru",
+      "mieruClient": "Mieru Client для каскада",
+      "hysteria2": "Hysteria2",
+      "vless": "Xray / VLESS",
+      "openflux": "OpenFlux",
+      "wgcf": "wgcf / WARP"
+    },
+    "restart": {
+      "panel": "Веб-панель кратко перезапускается. При обновлении только панели действующие VPN-подключения сохраняются.",
+      "caddyNaive": "Перезапуск Caddy. Возможен разрыв NaiveProxy, VLESS XHTTP и внешнего доступа к панели.",
+      "mieru": "Перезапуск Mita. Подключения Mieru могут прерваться.",
+      "mieruClient": "Перезапуск клиента и реле каскада. Трафик через этот каскад может прерваться.",
+      "hysteria2": "Перезапуск Hysteria2. Активным клиентам потребуется переподключение.",
+      "vless": "Перезапуск Xray. Активным клиентам REALITY и XHTTP потребуется переподключение.",
+      "openflux": "Запущенным профилям OpenFlux потребуется перезапуск, чтобы перейти на новую сборку.",
+      "wgcf": "Перезапуск WireGuard для замены wgcf не требуется. Применение нового профиля WARP может прервать маршрут.",
+      "notInstalled": "Для отсутствующего компонента перезапуск не требуется."
+    }
   },
   "topbar": {
     "realtime": "Соединение реального времени",

@@ -20,12 +20,64 @@
     "dashboard": "Dashboard",
     "users": "Users",
     "settings": "Server Settings",
+    "updates": "Updates",
     "federation": "Federation",
     "monitoring": "Monitoring",
     "logs": "Logs",
     "clients": "Clients",
     "diagnostics": "Diagnostics",
     "administrator": "Administrator"
+  },
+  "updates": {
+    "open": "Open updates",
+    "refresh": "Refresh list",
+    "intro": "The catalog shows the builds pinned in VertaFlux main.",
+    "loading": "Checking panel and component versions…",
+    "checked": "{{system}} · {{arch}}. Catalog checked {{time}}",
+    "catalogUnavailable": "{{system}} · {{arch}}. The GitHub catalog is unavailable. Installed versions are shown below.",
+    "loadFailed": "Could not load the update inventory. Try again.",
+    "installed": "Installed",
+    "available": "Available in main",
+    "compatibility": "Compatibility",
+    "source": "Source",
+    "changes": "Changes",
+    "coreVersion": "{{version}} (Caddy core)",
+    "versionUnknown": "Unknown",
+    "notInstalled": "Not installed",
+    "restartLabel": "When updating.",
+    "status": {
+      "updateAvailable": "Update available",
+      "current": "Up to date",
+      "ahead": "Newer than main",
+      "unknown": "Comparison unavailable",
+      "notInstalled": "Not installed"
+    },
+    "support": {
+      "supported": "Supported",
+      "unsupported": "Unsupported",
+      "unknown": "Unknown"
+    },
+    "component": {
+      "panel": "VertaFlux",
+      "caddyNaive": "Caddy / NaiveProxy",
+      "mieru": "Mita / Mieru",
+      "mieruClient": "Mieru Client for relay",
+      "hysteria2": "Hysteria2",
+      "vless": "Xray / VLESS",
+      "openflux": "OpenFlux",
+      "wgcf": "wgcf / WARP"
+    },
+    "restart": {
+      "panel": "The web panel restarts and may briefly be unavailable. Panel-only updates keep VPN connections active.",
+      "caddyNaive": "Caddy restarts. NaiveProxy, VLESS XHTTP and public panel access may be interrupted.",
+      "mieru": "Mita restarts. Mieru connections may be interrupted.",
+      "mieruClient": "The client and relay restart. Traffic through this relay may be interrupted.",
+      "hysteria2": "Hysteria2 restarts. Active clients need to reconnect.",
+      "vless": "Xray restarts. Active REALITY and XHTTP clients need to reconnect.",
+      "openflux": "Running OpenFlux profiles need a restart to use the new build.",
+      "wgcf": "Replacing wgcf requires no WireGuard restart. Applying a new WARP profile may interrupt routing.",
+      "notInstalled": "A component that is absent has no process to restart."
+    }
   },
   "topbar": {
     "realtime": "Real-time connection",

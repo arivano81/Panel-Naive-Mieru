@@ -2,7 +2,9 @@
 
 const https = require('https');
 
-const VERSION_URL = 'https://api.github.com/repos/arivano81/Panel-Naive-Mieru/contents/VERSION?ref=main';
+const REPOSITORY = 'arivano81/Panel-Naive-Mieru';
+const REPOSITORY_API = `https://api.github.com/repos/${REPOSITORY}`;
+const VERSION_URL = `${REPOSITORY_API}/contents/VERSION?ref=main`;
 
 function compareVersions(a, b) {
   const parse = value => String(value || '').replace(/^v/, '').split('.').map(Number);
@@ -12,25 +14,38 @@ function compareVersions(a, b) {
   return 0;
 }
 
-function requestVersion(token, timeoutMs = 5000) {
+function requestGitHubJson(url, token, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'VertaFlux-update-check' };
     if (token) headers.Authorization = `Bearer ${token}`;
-    const req = https.get(VERSION_URL, { headers, timeout: timeoutMs }, response => {
+    const req = https.get(url, { headers, signal: AbortSignal.timeout(timeoutMs) }, response => {
+      if (response.statusCode !== 200) {
+        response.resume();
+        return reject(new Error(`GitHub HTTP ${response.statusCode}`));
+      }
       let body = '';
       response.setEncoding('utf8');
-      response.on('data', chunk => { if (body.length < 64 * 1024) body += chunk; });
+      response.on('error', reject);
+      response.on('data', chunk => {
+        if (body.length + chunk.length > 64 * 1024) response.destroy(new Error('GitHub response too large'));
+        else body += chunk;
+      });
       response.on('end', () => {
-        if (response.statusCode !== 200) return reject(new Error(`GitHub HTTP ${response.statusCode}`));
-        try {
-          const data = JSON.parse(body);
-          resolve(Buffer.from(data.content || '', 'base64').toString('utf8').trim());
-        } catch { reject(new Error('invalid GitHub response')); }
+        try { resolve(JSON.parse(body)); } catch { reject(new Error('invalid GitHub response')); }
       });
     });
-    req.on('timeout', () => req.destroy(new Error('GitHub request timed out')));
     req.on('error', reject);
   });
+}
+
+function decodeGitHubFile(data) {
+  if (data?.encoding !== 'base64' || typeof data.content !== 'string')
+    throw new Error('invalid GitHub file');
+  return Buffer.from(data.content, 'base64').toString('utf8').trim();
+}
+
+async function requestVersion(token, timeoutMs) {
+  return decodeGitHubFile(await requestGitHubJson(VERSION_URL, token, timeoutMs));
 }
 
 function createUpdateChecker({ fetchVersion = requestVersion, token = process.env.PANEL_GITHUB_TOKEN || '',
@@ -53,4 +68,7 @@ function createUpdateChecker({ fetchVersion = requestVersion, token = process.en
   };
 }
 
-module.exports = { VERSION_URL, compareVersions, requestVersion, createUpdateChecker };
+module.exports = {
+  REPOSITORY, REPOSITORY_API, VERSION_URL, compareVersions, requestGitHubJson, decodeGitHubFile,
+  requestVersion, createUpdateChecker,
+};

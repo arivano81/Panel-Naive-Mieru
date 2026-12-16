@@ -65,4 +65,4 @@ async function readAcmeDiagnostics(hosts, run = execFileAsync) {
   return result;
 }
 
-module.exports = { readAcmeDiagnostics, parseAcmeEvents };
+module.exports = { readAcmeDiagnostics, parseAcmeEvents, failureKind };

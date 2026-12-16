@@ -52,6 +52,7 @@ const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, 
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
 const { checkDnsTls, diagnosticTargets } = require('./networkDiagnostics');
 const { readAcmeDiagnostics } = require('./acmeDiagnostics');
+const { renewManagedTls } = require('./tlsRenewal');
 const { inspectHy2Tls, planHy2DomainChange } = require('./hy2Tls');
 const { buildUserConnectionDiagnostics, selectedProtocols } = require('./connectionDiagnostics');
 const { applyFileTransaction } = require('./fileTransaction');
@@ -2248,7 +2249,8 @@ if (applySnapshot) {
     const operations = { restorePanelBackup, changePanelConfig, changeNaivePort, changeMieruPorts,
       changeXhttp, changeRealityProfile, changeNamedVlessProfile, rebuildXray, changeXrayLogLevel, tuneXray, tuneNaive, changeRealityTarget, installXray,
       tuneHysteria, installHysteria, enrollHysteriaUsers, changeHysteriaPort, enableHy2LiveAuth, tuneMieru,
-      changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService };
+      changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService,
+      reloadCaddyForTls };
     if (!Object.hasOwn(operations, applySnapshot.operation)) throw new Error('Unsupported configuration operation');
     const response = { status: 200 };
     const reply = {
@@ -7125,6 +7127,79 @@ async function collectCompleteDiagnostics({ includeAcme = false } = {}) {
 }
 
 let certificateSnapshot;
+let certificateRenewal;
+const tlsRenewalCooldown = 15 * 60_000;
+
+function reloadCaddyForTls({ body }, res) {
+  res.json({ ok: applyCaddyTransaction(body.content, { reloadOnly: true }).ok });
+}
+
+app.get('/api/certificates/renew', requireAuth, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ operation: certificateRenewal || null });
+});
+
+app.post('/api/certificates/renew', requireAuth, (req, res) => {
+  const { host, port } = req.body || {};
+  const isConfigured = () => hasPublicVpnHost(host) &&
+    diagnosticTargets(cfg).some(target => target.host === host && target.port === port);
+  if (!isConfigured()) return res.status(400).json({ error: 'invalid_domain' });
+  if (certificateRenewal && !certificateRenewal.finishedAt) {
+    return res.status(409).json({ error: 'renewal_in_progress' });
+  }
+  const now = Date.now();
+  const clockFile = path.join(path.dirname(cfg.dbPath), '.tls-renew-' +
+    crypto.createHash('sha256').update(host).digest('hex'));
+  const readDeadline = () => {
+    try { return Number(fs.readFileSync(clockFile, 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
+  };
+  const writeDeadline = deadline => fs.writeFileSync(clockFile, String(deadline), { mode: 0o600 });
+  try {
+    const deadline = readDeadline();
+    if (deadline > now) {
+      res.setHeader('Retry-After', String(Math.ceil((deadline - now) / 1000)));
+      return res.status(429).json({ error: 'renewal_cooldown' });
+    }
+    writeDeadline(now + tlsRenewalCooldown);
+  } catch { return res.status(503).json({ error: 'renewal_unavailable' }); }
+  const operation = { host, port, phase: 'preparing', startedAt: new Date(now).toISOString() };
+  certificateRenewal = operation;
+  const uidOrGid = async option => {
+    const { stdout } = await execFileAsync('id', [option, 'caddy'], { timeout: 3000 });
+    const value = Number(stdout.trim());
+    if (!Number.isInteger(value) || value <= 0) throw new Error('Invalid Caddy account');
+    return value;
+  };
+  Promise.resolve().then(async () => {
+    const [uid, gid] = await Promise.all([uidOrGid('-u'), uidOrGid('-g')]);
+    operation.result = await renewManagedTls({
+      caddy: resolvedCaddyBin, caddyFile: resolvedCaddyFile,
+      dataHome: '/var/lib/caddy', workerIdentity: { uid, gid }, host, port,
+      stillConfigured: isConfigured, withConfigLock: enqueueConfigOperation,
+      applyConfig: async content => (await runApplyWorker('reloadCaddyForTls', { body: { content } })).response.body,
+      progress: phase => { operation.phase = phase; },
+    });
+    operation.phase = 'verified';
+  }).catch(error => {
+    operation.phase = 'failed';
+    const safeCodes = ['unsupported_config', 'no_working_pair', 'worker_failed', 'timeout',
+      'acme_refused', 'untrusted_replacement', 'replacement_not_newer', 'config_changed',
+      'awaiting_cache', 'reload_failed', 'restore_failed'];
+    operation.error = safeCodes.includes(error.code) ? error.code : 'renewal_unavailable';
+    operation.reason = error.reason || null;
+    operation.previousStillServed = error.previousStillServed === true;
+    if (error.reason === 'rate_limit') {
+      try { writeDeadline(Date.now() + 60 * 60_000); } catch { /* The initial cooldown still applies. */ }
+    }
+  }).finally(() => {
+    certificateSnapshot = undefined;
+    operation.finishedAt = new Date().toISOString();
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(202).json({ operation });
+});
+
 app.get('/api/certificates/status', requireAuth, async (_req, res, next) => {
   const config = cfg;
   const targets = diagnosticTargets(config);

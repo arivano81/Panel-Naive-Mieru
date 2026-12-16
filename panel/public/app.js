@@ -320,6 +320,7 @@ function handleDelegatedClick(e) {
     case 'change-mieru-ports':   changeMieruPorts(); break;
     case 'save-sub-base-url':    saveSubBaseUrl(); break;
     case 'check-certificates':  refreshCertificates('s-certificates', btn); break;
+    case 'renew-certificate':   renewCertificate(btn); break;
     case 'save-fake-site-url':   saveFakeSiteUrl(); break;
     case 'save-server-flag':     saveServerFlag(); break;
 
@@ -749,9 +750,13 @@ async function refreshCertificates(id, button) {
       if (button && cert?.subjectAltName) details.push(cert.subjectAltName);
       if (button && cert?.validTo) details.push(fmtDate(cert.validTo));
       const color = !ok ? 'red' : expiring || acmeFailed ? 'yellow' : 'green';
+      const renew = id === 's-certificates' && item.localCertificate?.ok
+        ? `<button type="button" class="btn btn-secondary" data-action="renew-certificate" data-host="${esc(item.host)}"
+            data-port="${item.port}">${esc(t('diagnostics.tlsRenewAction'))}</button>`
+        : '';
       return `<div class="info-row"><span><strong>${esc(title)}</strong>
         <small style="display:block;color:var(--text-muted)">${esc(details.filter(Boolean).join(' · '))}</small></span>
-        <span class="badge badge-${color}">${esc(t(color === 'green' ? 'diagnostics.healthy' : 'diagnostics.attention'))}</span></div>`;
+        <span class="badge badge-${color}">${esc(t(color === 'green' ? 'diagnostics.healthy' : 'diagnostics.attention'))}</span>${renew}</div>`;
     }).join('') || `<p class="text-muted">${esc(t('diagnostics.noDomains'))}</p>`;
     const at = new Date(snapshot.checkedAt).toLocaleString(currentLang === 'ru' ? 'ru-RU' : 'en-GB');
     box.insertAdjacentHTML('beforeend', `<small class="text-muted">${esc(t('diagnostics.certStatusChecked', { at }))}</small>`);
@@ -760,6 +765,49 @@ async function refreshCertificates(id, button) {
   } finally {
     box.ariaBusy = 'false';
     if (button) button.disabled = false;
+  }
+}
+
+let watchingTlsRenewal = false;
+async function renewCertificate(button) {
+  const { host, port } = button.dataset;
+  if (watchingTlsRenewal || !confirm(t('diagnostics.tlsRenewConfirm', { host }))) return;
+  const output = el('s-tls-renewal');
+  watchingTlsRenewal = true;
+  button.disabled = true;
+  const options = { silent: true, signal: AbortSignal.timeout(10_000) };
+  try {
+    let { operation } = await api('POST', '/api/certificates/renew', { host, port: Number(port) }, options);
+    for (let attempt = 0; !operation?.finishedAt && attempt < 75; attempt++) {
+      output.textContent = t('diagnostics.tlsRenewPending', { host });
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      try {
+        ({ operation } = await api('GET', '/api/certificates/renew', undefined, {
+          ...options, signal: AbortSignal.timeout(4000),
+        }));
+      } catch {
+        if (!state.authenticated) return;
+      }
+      if (operation?.host !== host) break;
+    }
+    if (operation?.phase === 'verified') {
+      output.textContent = t('diagnostics.tlsRenewVerified', { host, date: fmtDate(operation.result.validTo) });
+    } else if (operation?.phase === 'failed') {
+      const reason = operation.reason ? t(`diagnostics.acmeReason_${operation.reason}`) : '';
+      const message = t(`diagnostics.tlsRenewErrors.${operation.error}`);
+      output.textContent = [host, message, reason,
+        operation.previousStillServed && t('diagnostics.tlsRenewPreserved')].filter(Boolean).join(' · ');
+    } else {
+      output.textContent = t('diagnostics.tlsRenewUnknown', { host });
+    }
+    await refreshCertificates('s-certificates', document.querySelector('[data-action="check-certificates"]'));
+  } catch (error) {
+    const key = `diagnostics.tlsRenewErrors.${error.message}`;
+    const message = t(key);
+    output.textContent = message === key ? t('diagnostics.tlsRenewUnknown', { host }) : message;
+  } finally {
+    watchingTlsRenewal = false;
+    button.disabled = false;
   }
 }
 

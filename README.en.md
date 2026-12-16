@@ -165,6 +165,8 @@ label in **Settings**. Prepare DNS and TLS before changing the domains. After a 
 subscriptions return the updated profiles, including XHTTP profiles that used the shared VPN domain.
 When changing the subscription domain, give clients the new URL. Their tokens, credentials and UUIDs
 are preserved.
+Caddy reloads its configuration when the domains change. NaiveProxy and VLESS XHTTP clients
+may need to reconnect.
 
 Select **Check certificates** in the domain settings to see whether the saved certificate and key
 match and whether Caddy is serving that certificate. For a saved domain without a pair, choose

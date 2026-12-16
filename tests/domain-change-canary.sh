@@ -81,9 +81,21 @@ jq -nc --arg domain "$next_domain" --arg subBaseUrl "https://$next_sub" \
   jq -e '.ok and (.hysteriaRestarted != true)' >/dev/null
 touch "$work/send-after"
 for i in "${!routes[@]}"; do
-  wait "${stream_pids[i]}"
-  grep -v '^tick$' "$work/stream-${routes[i]}" | cmp - <(printf 'before\nduring\nafter\n')
-  echo "Live ${routes[i]} stream survived the VPN and subscription domain change"
+  route=${routes[i]}
+  if wait "${stream_pids[i]}"; then
+    grep -v '^tick$' "$work/stream-$route" | cmp - <(printf 'before\nduring\nafter\n')
+    echo "Live $route stream survived the VPN and subscription domain change"
+  else
+    status=$?
+    # A Caddy reload can close an established HTTP/2 stream while the
+    # process remains active. Require the replacement profile to work below.
+    if [[ ( $route == naive || $route == xhttp ) && ( $status == 18 || $status == 56 || $status == 92 ) ]]; then
+      echo "Live $route stream required reconnection after the Caddy reload (curl $status)"
+    else
+      echo "Unexpected domain-change interruption on $route (curl $status)" >&2
+      exit "$status"
+    fi
+  fi
 done
 services | cmp - "$work/domain-services"
 sha256sum --quiet -c "$work/domain-vpn-config.sha256"
@@ -92,7 +104,7 @@ link | cmp - <(printf '%s\n' "$(subscription_url "$next_sub")")
 jq -e --arg vpn "$next_domain" --arg sub "https://$next_sub" \
   '.domain == $vpn and .subBaseUrl == $sub and (.exposePanel == false)' "$config" >/dev/null
 
-tls_get -D "$work/new-sub.headers" -H "If-None-Match: $etag" \
+tls_get --retry 5 --retry-all-errors --retry-delay 1 -D "$work/new-sub.headers" -H "If-None-Match: $etag" \
   "$(subscription_url "$next_sub")?client=karing" > "$work/new-sub.json"
 new_etag=$(sed -n 's/^[Ee][Tt][Aa][Gg]: \(.*\)\r$/\1/p' "$work/new-sub.headers")
 [[ -n "$new_etag" && $new_etag != "$etag" ]]

@@ -218,7 +218,7 @@ proxy_curl() {
     mieru-udp) options=(--socks5-hostname 127.0.0.1:19233) ;;
     hy2) options=(--socks5-hostname 127.0.0.1:19235) ;;
     reality) options=(--socks5-hostname 127.0.0.1:19236) ;;
-    xhttp) options=(--socks5-hostname 127.0.0.1:19237) ;;
+    xhttp) options=(--socks5-hostname "127.0.0.1:${xhttp_socks:-19237}") ;;
   esac
   curl -fsS --noproxy '' "${options[@]}" "$@"
 }
@@ -249,7 +249,7 @@ vpn_journal_cursor=$(journalctl -u caddy-naive -n 1 --show-cursor --no-pager -o 
 [[ -n "$vpn_journal_cursor" ]]
 services > "$work/services-before"
 sha256sum "$caddy" "$xray" "$hy2" /usr/local/bin/caddy-naive /usr/bin/mita /usr/local/bin/hysteria /usr/local/bin/xray > "$work/vpn.sha256"
-identities() { sqlite3 -readonly "$db" 'SELECT id, username, passHash, sub_token, vless_uuid, protocols FROM users ORDER BY id;'; }
+identities() { sqlite3 -readonly "$db" 'SELECT id, username, password, passHash, sub_token, vless_uuid, protocols FROM users ORDER BY id;'; }
 identities | sha256sum > "$work/users-before.sha256"
 link() { curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er .link; }
 link > "$work/link-before"
@@ -324,3 +324,10 @@ write_api --data '{"enabled":true,"port":11443,"path":"/xhttp_updated_fixture"}'
 systemctl is-active --quiet xray
 systemctl is-active --quiet caddy-naive
 echo 'Updated panel applied XHTTP through both services under umask 077'
+
+checkpoint=/var/tmp/vertaflux-domain-canary
+mkdir -m 0700 "$checkpoint"
+link > "$checkpoint/subscription"
+printf '%s\n' "$next_domain" > "$checkpoint/vpn-host"
+identities | sha256sum > "$checkpoint/users.sha256"
+sha256sum "$caddy" > "$checkpoint/caddy.sha256"

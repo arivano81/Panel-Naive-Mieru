@@ -294,17 +294,16 @@ console.log('\n[VF-FIX-018] Recover public VPN settings without reissuing subscr
 {
   const domain = 'vpn.example.test';
   const next = 'next-vpn.example.test';
-  const independent = { id: 'vf-separate', type: 'xhttp', host: 'separate.example.test', path: '/separate' };
   const current = {
     domain,
     vlessXhttp: { host: domain, path: '/existing' },
-    vlessNamedProfiles: [{ id: 'vf-shared', type: 'xhttp', host: domain, path: '/shared' }, independent],
   };
   const changes = sandbox.endpointChanges({ domain: next, subBaseUrl: 'sub.example.test' }, current);
   ok(changes.vlessXhttp?.host === next && changes.vlessXhttp.path === '/existing',
     'XHTTP on the VPN domain follows the public address without changing its path');
-  ok(changes.vlessNamedProfiles?.[0].host === next && changes.vlessNamedProfiles?.[1] === independent &&
-    current.vlessNamedProfiles[0].host === domain, 'named XHTTP follows its shared domain and keeps independent profiles');
+  const independent = { ...current, vlessXhttp: { ...current.vlessXhttp, host: 'separate.example.test' } };
+  ok(!Object.hasOwn(sandbox.endpointChanges({ domain: next }, independent), 'vlessXhttp') &&
+    current.vlessXhttp.host === domain, 'an independently configured XHTTP hostname and original settings are preserved');
 }
 
 console.log('\nResult: ' + pass + ' passed, ' + fail + ' failed');

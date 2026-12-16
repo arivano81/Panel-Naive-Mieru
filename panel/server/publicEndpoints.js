@@ -27,14 +27,10 @@ function endpointChanges(input, current) {
     if (!domain) throw new Error('Enter a public DNS name for the VPN');
     changes.domain = domain;
     const oldHost = dnsHost(current.domain);
-    if (oldHost && oldHost !== domain) {
-      const followsVpn = profile => dnsHost(profile?.host) === oldHost;
-      if (followsVpn(current.vlessXhttp)) changes.vlessXhttp = { ...current.vlessXhttp, host: domain };
-      const followsVpnXhttp = profile => profile?.type === 'xhttp' && followsVpn(profile);
-      if (Array.isArray(current.vlessNamedProfiles) && current.vlessNamedProfiles.some(followsVpnXhttp)) {
-        changes.vlessNamedProfiles = current.vlessNamedProfiles.map(profile =>
-          followsVpnXhttp(profile) ? { ...profile, host: domain } : profile);
-      }
+    // Named profiles resolve their host from config.domain when rendered.
+    // The original XHTTP profile stores its public hostname explicitly.
+    if (oldHost && oldHost !== domain && dnsHost(current.vlessXhttp?.host) === oldHost) {
+      changes.vlessXhttp = { ...current.vlessXhttp, host: domain };
     }
   }
   if (input.adminEmail !== undefined && input.adminEmail !== current.adminEmail) {

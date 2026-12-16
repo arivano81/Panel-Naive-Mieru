@@ -9,23 +9,22 @@ printf '127.0.0.1 %s %s %s\n' "$next_domain" "$old_sub" "$next_sub" >> /etc/host
 # Give Caddy the fixture CA's certificates in the normal managed storage
 # layout. No domain-change step edits the generated Caddyfile or orders TLS.
 seed_caddy_pair() {
-  local host=$1 pem=$2 private=$3
+  local host=$1 pem="$work/$1-managed.crt" private="$work/$1-managed.key"
   local dir="/var/lib/caddy/caddy/certificates/acme-v02.api.letsencrypt.org-directory/$host"
+  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$host" \
+    -keyout "$private" -out "$work/managed.csr" 2>/dev/null
+  printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$host" > "$work/managed.ext"
+  openssl x509 -req -in "$work/managed.csr" -CA "$ca" -CAkey "$work/ca.key" -CAserial "$work/ca.srl" \
+    -days 3 -extfile "$work/managed.ext" -out "$pem" 2>/dev/null
   install -d -o caddy -g caddy -m 0700 "$dir"
   install -o caddy -g caddy -m 0600 "$pem" "$dir/$host.crt"
   install -o caddy -g caddy -m 0600 "$private" "$dir/$host.key"
   jq -nc --arg host "$host" '{sans:[$host],issuer_data:{}}' > "$work/managed-tls.json"
   install -o caddy -g caddy -m 0600 "$work/managed-tls.json" "$dir/$host.json"
 }
-seed_caddy_pair "$domain" "$cert" "$key"
-seed_caddy_pair "$next_domain" "$cert" "$key"
-openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$old_sub" \
-  -keyout "$work/sub.key" -out "$work/sub.csr" 2>/dev/null
-printf 'subjectAltName=DNS:%s,DNS:%s\nextendedKeyUsage=serverAuth\n' "$old_sub" "$next_sub" > "$work/sub.ext"
-openssl x509 -req -in "$work/sub.csr" -CA "$ca" -CAkey "$work/ca.key" -CAserial "$work/ca.srl" \
-  -days 3 -extfile "$work/sub.ext" -out "$work/sub.crt" 2>/dev/null
-seed_caddy_pair "$old_sub" "$work/sub.crt" "$work/sub.key"
-seed_caddy_pair "$next_sub" "$work/sub.crt" "$work/sub.key"
+for host in "$domain" "$next_domain" "$old_sub" "$next_sub"; do seed_caddy_pair "$host"; done
+
+fingerprint() { openssl x509 -in "$work/$1-managed.crt" -noout -fingerprint -sha256 | cut -d= -f2; }
 
 federation_token=$(openssl rand -hex 24)
 jq -nc --arg subBaseUrl "https://$old_sub" --arg federationToken "$federation_token" \
@@ -36,9 +35,16 @@ tls_get() {
   curl -fsS --noproxy '*' --cacert "$ca" --max-time 10 "$@"
 }
 for _ in {1..20}; do
-  if tls_get "$(subscription_url "$old_sub")?client=karing" >/dev/null 2>&1; then break; fi
+  if tls_get "$(subscription_url "$old_sub")?client=karing" >/dev/null 2>&1 &&
+     proxy_curl naive --max-time 2 "http://$origin_ip:$origin_port/ping" >/dev/null 2>&1; then break; fi
   sleep 0.25
 done
+xhttp_socks=19241
+jq --argjson port "$xhttp_socks" --arg pin "$(fingerprint "$domain")" '
+  .inbounds[0].port = $port | .outbounds[0].streamSettings.tlsSettings.pinnedPeerCertSha256 = $pin
+' "$work/client-xray-19237.json" > "$work/managed-xhttp-client.json"
+/usr/local/bin/xray run -config "$work/managed-xhttp-client.json" > "$work/client-managed-xhttp.log" 2>&1 &
+pids+=("$!")
 tls_get -D "$work/old-sub.headers" "$(subscription_url "$old_sub")?client=karing" > "$work/old-sub.json"
 etag=$(sed -n 's/^[Ee][Tt][Aa][Gg]: \(.*\)\r$/\1/p' "$work/old-sub.headers")
 [[ -n "$etag" ]]
@@ -60,6 +66,8 @@ services | cmp - "$work/domain-services"
 rm -f -- "$work/send-during" "$work/send-after"
 stream_pids=()
 for route in "${routes[@]}"; do
+  proxy_curl "$route" --retry 5 --retry-all-errors --retry-delay 1 --max-time 3 \
+    "http://$origin_ip:$origin_port/ping" >/dev/null
   proxy_curl "$route" --no-buffer --max-time 90 "http://$origin_ip:$origin_port/domain-change/$route" \
     > "$work/stream-$route" 2> "$work/transfer-$route.log" &
   stream_pids+=("$!"); pids+=("$!")
@@ -149,8 +157,10 @@ jq --arg host "$next_domain" '.server = ($host+":" + (.server | split(":")[-1]))
   .socks5.listen = "127.0.0.1:19238"' "$work/hy2-client.json" > "$work/next-hy2-client.json"
 /usr/local/bin/hysteria client --config "$work/next-hy2-client.json" > "$work/client-next-hy2.log" 2>&1 &
 pids+=("$!")
-jq --arg host "$next_domain" '.inbounds[0].port = 19239 | .outbounds[0].settings.vnext[0].address = $host |
-  .outbounds[0].streamSettings |= (.tlsSettings.serverName = $host | .xhttpSettings.host = $host)' \
+jq --arg host "$next_domain" --arg pin "$(fingerprint "$next_domain")" '
+  .inbounds[0].port = 19239 | .outbounds[0].settings.vnext[0].address = $host |
+  .outbounds[0].streamSettings |= (.tlsSettings.serverName = $host | .tlsSettings.pinnedPeerCertSha256 = $pin |
+    .xhttpSettings.host = $host)' \
   "$work/client-xray-19237.json" > "$work/next-xhttp-client.json"
 /usr/local/bin/xray run -config "$work/next-xhttp-client.json" > "$work/client-next-xhttp.log" 2>&1 &
 pids+=("$!")

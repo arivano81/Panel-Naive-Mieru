@@ -89,6 +89,16 @@ async function main() {
   assert.equal(mismatch.canIssue, false);
   assert(!JSON.stringify(mismatch).includes('PRIVATE KEY'));
   assert(!JSON.stringify(mismatch).includes(detached));
+
+  const manualFile = path.join(diskFixture, 'Caddyfile');
+  const foreign = 'foreign.vertaflux.example.com';
+  const publicPath = pairPath(work, initial);
+  await fs.writeFile(manualFile, `{\n  admin off\n}\n${foreign} {\n  tls ${publicPath}.crt ${publicPath}.key\n}\n`);
+  const [manual] = await inspectCaddyDisks({ caddy, caddyFile: manualFile, dataHome: diskFixture,
+    targets: [{ host: foreign, port: 443 }] });
+  assert.equal(manual.certificate, 'name_mismatch');
+  assert.equal(manual.key, 'matches');
+  assert.equal(manual.canIssue, false);
   console.log('Manual first issue retried ACME after DNS recovery and matched the live TLS certificate to a valid disk pair');
   console.log('A fresh ACME refusal left no partial pair and preserved both working TLS domains and the Caddy process');
 }

@@ -30,6 +30,7 @@ function policyFor(config, host) {
 }
 
 async function inspectPem(file, parse) {
+  if (!path.isAbsolute(file) || file.includes('{')) return { state: 'unreadable' };
   try {
     const handle = await fs.open(file, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
@@ -85,6 +86,13 @@ function supportsInitialIssuance(config, host, port) {
   });
 }
 
+function tlsTagsFor(config, host) {
+  return new Set(Object.values(config?.apps?.http?.servers || {}).flatMap(server =>
+    (server.tls_connection_policies || [])
+      .filter(policy => policy.match?.sni?.includes(host))
+      .flatMap(policy => policy.certificate_selection?.any_tag || [])));
+}
+
 async function managedPairs(root, host, issuers) {
   const suffix = host.slice(host.indexOf('.') + 1);
   const names = suffix.includes('.') ? [host, 'wildcard_.' + suffix] : [host];
@@ -108,17 +116,18 @@ async function inspectCaddyDisks({ caddy, caddyFile, dataHome, targets }) {
   // The installed service uses the default file store. Explicit PEM files in
   // its Caddyfile may also be inspected. Never return file paths or key material.
   const manual = await Promise.all((config?.apps?.tls?.certificates?.load_files || []).map(async entry => {
-    const cert = await inspectPem(path.resolve(path.dirname(caddyFile), entry.certificate), pem => new X509Certificate(pem));
+    const cert = await inspectPem(entry.certificate, pem => new X509Certificate(pem));
     return { cert, entry };
   }));
   const unknownManual = manual.some(({ cert }) => cert.state !== 'present');
   const byHost = new Map(await Promise.all([...new Set(targets.map(target => target.host))].map(async host => {
     if (!dnsName.test(host)) return [host, null];
     const fromDisk = issuers && await managedPairs(root, host, issuers);
-    const explicit = await Promise.all(manual.filter(({ cert }) => cert.value?.checkHost(host, { subject: 'never' }))
-      .map(async ({ cert, entry }) => pairState(cert,
-        await inspectPem(path.resolve(path.dirname(caddyFile), entry.key), createPrivateKey), host)));
-    const pairs = [...(fromDisk || []), ...explicit].filter(pair => pair.certificate !== 'missing' || pair.key !== 'missing');
+    const tags = tlsTagsFor(config, host);
+    const explicit = await Promise.all(manual.filter(({ cert, entry }) => entry.tags?.some(tag => tags.has(tag)) ||
+      cert.value?.checkHost(host, { subject: 'never' }))
+      .map(async ({ cert, entry }) => pairState(cert, await inspectPem(entry.key, createPrivateKey), host)));
+    const pairs = [...(fromDisk || []).filter(pair => pair.certificate !== 'missing' || pair.key !== 'missing'), ...explicit];
     const missing = config && issuers && !config.storage && !policyFor(config, host)?.storage && !unknownManual;
     const defaultState = missing ? 'missing' : 'unavailable';
     return [host, { pairs, defaultState }];

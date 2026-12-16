@@ -97,7 +97,8 @@ console.log('\n[2] source wiring (guards against silent regression)');
 // Isolate the POST /api/config handler body for scoped assertions.
 const cfgStart = serverSrc.indexOf("app.post('/api/config',");
 ok(cfgStart >= 0, "POST /api/config handler present");
-const cfgSlice = serverSrc.slice(cfgStart, cfgStart + 8000);
+const cfgEnd = serverSrc.indexOf("app.post('/api/config/password',", cfgStart);
+const cfgSlice = serverSrc.slice(cfgStart, cfgEnd);
 
 ok(/const\s+subChanged\s*=/.test(cfgSlice),
    'subChanged guard still present (back-compat)');
@@ -109,8 +110,8 @@ ok(/desiredCaddyfile\s*=\s*buildCaddyfile\(/.test(cfgSlice),
    'desired Caddyfile is rendered for the drift comparison');
 ok(/readFileSync\(\s*resolvedCaddyFile/.test(cfgSlice),
    'on-disk Caddyfile is read for the drift comparison');
-ok(/if\s*\(\s*subChanged\s*\|\|\s*fakeChanged\s*\|\|\s*driftHeal\s*\)/.test(cfgSlice),
-   'rebuild guard is subChanged || fakeChanged || driftHeal');
+ok(cfgSlice.includes('if (subChanged || fakeChanged || driftHeal || Object.keys(endpoints).length)'),
+   'the rebuild covers drift and changes to all public endpoint settings');
 ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile\)/.test(cfgSlice),
    'rebuild reuses the already-rendered desiredCaddyfile (no double build)');
 ok(/\[HEAL\]/.test(cfgSlice),

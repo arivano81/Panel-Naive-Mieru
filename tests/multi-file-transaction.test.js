@@ -41,6 +41,14 @@ ok(!result.ok && result.rolledBack, 'second service failure triggers a full roll
 ok(fs.readFileSync(a, 'utf8') === 'stable-xray' && fs.readFileSync(b, 'utf8') === 'stable-caddy',
   'rollback restores both original files');
 ok(applied.includes('caddy-old') && applied.includes('xray-old'), 'both old services are reapplied');
+applied = [];
+result = applyMultiFileTransaction({ items: [
+  { targetPath: a, content: 'bad-first', rollbackApply: () => { applied.push('first-old'); return true; } },
+  { targetPath: b, content: 'bad-second', apply: () => false,
+    rollbackApply: () => ({ ok: false, error: 'second rollback failed' }) },
+] });
+ok(result.phase === 'rollback-failed' && result.rollbackError.includes('second rollback failed') &&
+   applied.includes('first-old'), 'failure to reload one restored service does not prevent other recovery');
 
 fs.writeFileSync(a, 'safe-xray');
 result = applyMultiFileTransaction({ items: [
@@ -49,6 +57,17 @@ result = applyMultiFileTransaction({ items: [
 ] });
 ok(!result.ok && result.phase === 'validate' && fs.readFileSync(a, 'utf8') === 'safe-xray',
   'all candidates validate before any live file changes');
+
+if (process.platform !== 'win32') {
+  const previousUmask = process.umask(0o077);
+  try {
+    result = applyMultiFileTransaction({ items: [a, b].map(targetPath => ({
+      targetPath, content: 'group-readable', mode: 0o640,
+      apply: file => (fs.statSync(file).mode & 0o777) === 0o640,
+    })) });
+    ok(result.ok, 'both services receive group-readable files under umask 077');
+  } finally { process.umask(previousUmask); }
+}
 
 fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 console.log(`\nResult: ${pass} passed, ${fail} failed`);

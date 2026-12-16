@@ -22,6 +22,7 @@
   "$candidate" version >/dev/null
   install -m 0755 "$previous" "$hybin"
   id hysteria >/dev/null 2>&1 || useradd --system --user-group hysteria
+  usermod -aG caddy hysteria
   install -d -m 0750 -o root -g hysteria /etc/hysteria
   install -m 0640 -o root -g hysteria "$work/tls.key" /etc/hysteria/fixture.key
   cat >/etc/hysteria/config.yaml <<EOF
@@ -99,10 +100,10 @@ NODE
   }
   hy_pid() { systemctl show hysteria-server -p MainPID --value; }
   start_client() {
-    local name=$1 socks=$2 client_bin=${3:-$hybin}
+    local name=$1 socks=$2 client_bin=${3:-$hybin} ca=${4:-} server_name=${5:-$domain}
     jq -nc --arg server "127.0.0.1:$hy_port" --arg auth "$name:fixture-hy2-password" \
-      --arg sni "$domain" --arg listen "127.0.0.1:$socks" \
-      '{$server,$auth,tls:{$sni},socks5:{$listen}}' > "$work/hy2-client-$socks.json"
+      --arg sni "$server_name" --arg listen "127.0.0.1:$socks" \
+      --arg ca "$ca" '{$server,$auth,tls:({$sni} + if $ca == "" then {} else {$ca} end),socks5:{$listen}}' > "$work/hy2-client-$socks.json"
     "$client_bin" client --config "$work/hy2-client-$socks.json" > "$work/hy2-client-$socks.log" 2>&1 &
     children+=("$!")
     for _ in {1..24}; do
@@ -295,4 +296,120 @@ NODE
   start_client live-b 19014
 
   source "$root/tests/hy2-quic-close-canary.sh"
+
+  trap 'echo "Hysteria2 certificate fixture failed at line $LINENO" >&2; journalctl -u hysteria-server -u caddy-cert-watcher -n 25 --no-pager >&2' ERR
+  # Caddy applies its own directory permissions elsewhere in the VM. Give
+  # this fixture a traversable storage root and keep both files private.
+  cert_dir="/var/lib/vertaflux-hy2-fixture/caddy/certificates/vertaflux-fixture/$domain"
+  install -d -o caddy -g caddy -m 0755 "$cert_dir"
+  cert="$cert_dir/$domain.crt"
+  key="$cert_dir/$domain.key"
+  install -o caddy -g caddy -m 0600 /usr/local/share/ca-certificates/vertaflux-canary.crt "$cert"
+  install -o caddy -g caddy -m 0600 "$work/tls.key" "$key"
+  sed -i "s|^  cert: .*|  cert: $cert|; s|^  key: .*|  key: $key|" /etc/hysteria/config.yaml
+  # Cover replacing the watcher shipped by earlier versions.
+  printf '[Service]\nType=oneshot\nExecStart=/bin/systemctl restart hysteria-server.service\n' \
+    > /etc/systemd/system/caddy-cert-watcher.service
+  bash "$panel/scripts/hy2-cert-access.sh" --install
+  echo 'Hysteria2 certificate watcher installed in fixture'
+  systemctl restart hysteria-server
+  unit_identity caddy-naive mita hysteria-server xray > "$work/hy2-rotation-units"
+  start_client live-b 19034
+  begin_stream rotation 19034
+  rotation_stream=$stream_pid
+  next_domain=next-vpn.vertaflux.test
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj "/CN=$domain" \
+    -addext "subjectAltName=DNS:$domain,DNS:$next_domain" -keyout "$work/hy2-renewed.key" -out "$work/hy2-renewed.crt" 2>/dev/null
+  for file in "$cert" "$key"; do
+    install -o caddy -g caddy -m 0600 "$work/hy2-renewed.${file##*.}" "$file.new"
+    mv -f "$file.new" "$file"
+  done
+  for _ in {1..40}; do
+    if runuser -u hysteria -- test -r "$cert" && runuser -u hysteria -- test -r "$key"; then break; fi
+    sleep 0.25
+  done
+  runuser -u hysteria -- test -r "$key"
+  if runuser -u nobody -- test -r "$key"; then
+    echo 'The rotated key must remain private' >&2
+    exit 1
+  fi
+  start_client live-b 19035 "$hybin" "$work/hy2-renewed.crt"
+  touch "$work/hy2-release-rotation"
+  wait "$rotation_stream"
+  grep -qx after "$work/hy2-stream-rotation"
+  unit_identity caddy-naive mita hysteria-server xray | cmp - "$work/hy2-rotation-units"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  echo 'Hysteria2 served the replacement certificate without restarting or interrupting an existing stream'
+
+  cp "$config" "$work/hy2-before-domain-panel.json"
+  cp /etc/caddy-naive/Caddyfile "$work/hy2-before-domain-Caddyfile"
+  cp /etc/hysteria/config.yaml "$work/hy2-before-domain.yaml"
+  response=$(api_write --no-fail -o "$work/hy2-domain-rejected.json" -w '%{http_code}' \
+    --data '{"domain":"uncovered.vertaflux.test"}' "$api/api/config")
+  [[ $response == 409 ]]
+  jq -e '.code == "HY2_TLS_DOMAIN_UNVERIFIED" and .tlsState == "candidate_missing"' "$work/hy2-domain-rejected.json" >/dev/null
+  cmp "$config" "$work/hy2-before-domain-panel.json"
+  cmp /etc/caddy-naive/Caddyfile "$work/hy2-before-domain-Caddyfile"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  api_write --data "$(jq -nc --arg domain "$next_domain" '{$domain}')" "$api/api/config" | jq -e .ok >/dev/null
+  token_b=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='live-b';")
+  curl -fsS "$api/sub/$token_b?client=karing" | jq -e --arg host "$next_domain" \
+    'any(.outbounds[]; .type == "hysteria2" and .server == $host and .tls.server_name == $host)' >/dev/null
+  start_client live-b 19036 "$hybin" "$work/hy2-renewed.crt" "$next_domain"
+  cmp /etc/hysteria/config.yaml "$work/hy2-before-domain.yaml"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  unit_identity caddy-naive mita hysteria-server xray | cmp - "$work/hy2-rotation-units"
+  api_write --data "$(jq -nc --arg domain "$domain" '{$domain}')" "$api/api/config" | jq -e .ok >/dev/null
+  echo 'Hysteria2 rejected a domain missing from SAN and issued working profiles for a covered domain without restarting VPN services'
+
+  switch_domain=switch-vpn.vertaflux.test
+  switch_dir="${cert_dir%/*/*}/second-issuer/$switch_domain"
+  install -d -o caddy -g caddy -m 0755 "$switch_dir"
+  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$switch_domain" \
+    -keyout "$work/hy2-switch.key" -out "$work/hy2-switch.csr" 2>/dev/null
+  printf 'subjectAltName=DNS:%s,DNS:%s\nextendedKeyUsage=serverAuth\n' "$switch_domain" "$domain" > "$work/hy2-switch.ext"
+  openssl x509 -req -in "$work/hy2-switch.csr" -CA /usr/local/share/ca-certificates/vertaflux-canary.crt \
+    -CAkey "$work/tls.key" -set_serial 42 -days 2 -extfile "$work/hy2-switch.ext" -out "$work/hy2-switch.crt" 2>/dev/null
+  install -o caddy -g caddy -m 0600 "$work/hy2-switch.crt" "$switch_dir/$switch_domain.crt"
+  install -o caddy -g caddy -m 0600 "$work/hy2-switch.key" "$switch_dir/$switch_domain.key"
+  # Force systemd to reject only the candidate configuration and allow the previous one.
+  printf '#!/bin/sh\n! grep -Fq -- "%s" /etc/hysteria/config.yaml\n' "$switch_dir" > /usr/local/bin/vf-reject-hy2-candidate
+  chmod 0755 /usr/local/bin/vf-reject-hy2-candidate
+  printf '[Service]\nExecStartPre=+/usr/local/bin/vf-reject-hy2-candidate\n' \
+    > /etc/systemd/system/hysteria-server.service.d/90-fixture-reject.conf
+  systemctl daemon-reload
+  payload=$(jq -nc --arg domain "$switch_domain" '{$domain}')
+  identities "$db" > "$work/hy2-switch-identities"
+  unit_identity caddy-naive mita xray > "$work/hy2-switch-other-units"
+  response=$(api_write --no-fail -o "$work/hy2-switch-rejected.json" -w '%{http_code}' \
+    --data "$payload" "$api/api/config")
+  [[ $response == 409 ]]
+  jq -e '.rolledBack and (.error | contains("Hysteria2 rejected"))' "$work/hy2-switch-rejected.json" >/dev/null
+  jq -e --arg domain "$domain" '.domain == $domain' "$config" >/dev/null
+  cmp /etc/hysteria/config.yaml "$work/hy2-before-domain.yaml"
+  cmp /etc/caddy-naive/Caddyfile "$work/hy2-before-domain-Caddyfile"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  start_client live-b 19037 "$hybin" "$work/hy2-renewed.crt"
+  unit_identity caddy-naive mita xray | cmp - "$work/hy2-switch-other-units"
+  echo 'Hysteria2 certificate-path switch rolled back after an injected startup failure'
+  rm /etc/systemd/system/hysteria-server.service.d/90-fixture-reject.conf
+  systemctl daemon-reload
+
+  api_write --data "$payload" "$api/api/config" | jq -e '.ok and .hysteriaRestarted' >/dev/null
+  grep -F "cert: $switch_dir/$switch_domain.crt" /etc/hysteria/config.yaml >/dev/null
+  grep -F "PathChanged=$switch_dir/$switch_domain.key" /etc/systemd/system/caddy-cert-watcher.path >/dev/null
+  curl -fsS "$api/sub/$token_b?client=karing" | jq -e --arg host "$switch_domain" \
+    'any(.outbounds[]; .type == "hysteria2" and .server == $host and .tls.server_name == $host)' >/dev/null
+  start_client live-b 19038 "$hybin" /usr/local/share/ca-certificates/vertaflux-canary.crt "$switch_domain"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  identities "$db" | cmp - "$work/hy2-switch-identities"
+  unit_identity caddy-naive mita xray | cmp - "$work/hy2-switch-other-units"
+  response=$(api_write --no-fail -o "$work/hy2-switch-return.json" -w '%{http_code}' \
+    --data "$(jq -nc --arg domain "$domain" '{$domain}')" "$api/api/config")
+  if [[ $response != 200 ]]; then
+    jq -c '{error,code,tlsState,rolledBack}' "$work/hy2-switch-return.json" >&2
+    exit 1
+  fi
+  jq -e .ok "$work/hy2-switch-return.json" >/dev/null
+  echo 'Hysteria2 selected a trusted pair at a different Caddy path and served the new domain with unchanged subscriptions'
 )

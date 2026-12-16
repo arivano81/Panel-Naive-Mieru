@@ -5,6 +5,8 @@ const {
   normalizeRealitySettings, normalizeXhttpSettings, buildXrayRealityConfig,
   buildVlessRealityLink, buildVlessXhttpLink, buildCaddyXhttpRoute, buildManagedXhttpRoutes, readNamedVlessProfiles,
 } = require('../panel/server/xrayConfig');
+const { generateKeyPairSync } = require('node:crypto');
+const { realityKeyMatches } = require('../panel/server/xrayConfig');
 const caddyTemplate = require('../panel/server/caddyTemplate');
 let pass = 0, fail = 0;
 function ok(value, message) {
@@ -16,6 +18,12 @@ function rejects(fn, pattern, message) {
 }
 
 console.log('VLESS REALITY adapter regression test');
+const identity = generateKeyPairSync('x25519');
+const privateJwk = identity.privateKey.export({ format: 'jwk' });
+const otherPublicKey = generateKeyPairSync('x25519').publicKey.export({ format: 'jwk' }).x;
+ok(realityKeyMatches(privateJwk.d, privateJwk.x) &&
+   !realityKeyMatches(privateJwk.d, otherPublicKey) && !realityKeyMatches('', privateJwk.x),
+   'migration verifies the destination REALITY private key against the backup public key');
 const settings = {
   host: 'vpn.example.com', port: 8443, serverName: 'www.microsoft.com',
   target: 'www.microsoft.com:443', privateKey: 'A'.repeat(43), publicKey: 'B'.repeat(43),

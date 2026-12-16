@@ -37,3 +37,11 @@ cat > "$WORK/Caddyfile" <<'EOF'
 EOF
 "$BIN" validate --config "$WORK/Caddyfile" --adapter caddyfile >/dev/null
 echo "Pinned Caddy forwardproxy canary passed: $VERSION on $(. /etc/os-release; echo "$PRETTY_NAME")"
+
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=vpn.vertaflux.test' \
+  -addext 'subjectAltName=DNS:vpn.vertaflux.test,DNS:sub.vertaflux.test,DNS:panel.vertaflux.test' \
+  -keyout "$WORK/tls.key" -out "$WORK/tls.crt" 2>/dev/null
+NODE_EXTRA_CA_CERTS="$WORK/tls.crt" node "$ROOT/tests/caddy-public-endpoints-canary.js" "$BIN" "$WORK"
+if command -v pebble >/dev/null; then
+  bash "$ROOT/tests/caddy-acme-canary.sh" "$BIN" "$WORK/acme"
+fi

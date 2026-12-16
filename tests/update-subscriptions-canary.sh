@@ -206,6 +206,15 @@ cmp "$panel/server/xrayConfig.js" "$root/panel/server/xrayConfig.js"
 for unit in caddy-naive mita xray pm2-root; do systemctl is-active --quiet "$unit"; done
 login
 capture "$work/after"
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "$api/api/certificates/status") == 401 ]]
+curl -fsS -b "$work/cookies" "$api/api/certificates/status" > "$work/certificates-first.json"
+jq -e --arg vpn "$domain" '
+  (.checkedAt | type == "string") and (.acme.events | type == "array") and
+  any(.network[]; .host == $vpn and (.roles | index("VPN"))) and
+  any(.network[]; .host == "sub.vertaflux.test" and (.roles | index("Subscription")))
+' "$work/certificates-first.json" >/dev/null
+curl -fsS -b "$work/cookies" "$api/api/certificates/status" | cmp - "$work/certificates-first.json"
+echo 'Certificate status requires a panel session and shares recent TLS observations across requests'
 curl -fsS "$api/" -D "$work/qr-csp" -o "$work/qr-panel"
 grep -Fq 'src="assets/qrcode.js"' "$work/qr-panel"
 grep -Eiq "^content-security-policy: .*script-src 'self';" "$work/qr-csp"
@@ -452,6 +461,36 @@ NODE
   [[ $(sqlite3 "$db" "SELECT count(*) FROM users WHERE username='restore-fixture' AND quotaMB=500 AND expiry='2099-01-01T00:00:00Z' AND usedMB=3;") == 1 ]]
   curl -fsS "$api/sub/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" | base64 -d | grep -q '11111111-1111-4111-8111-111111111111@'
   echo 'Encrypted restore preserved existing identities and served the restored subscription while HTTP stayed responsive'
+
+  dest_ip=$(jq -er .serverIp "$config")
+  move_id=$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")
+  move_token=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='fixture-a';")
+  move_link_endpoint="$api/api/users/$move_id/sub-link"
+  identities "$db" > "$work/before-move-identities"
+  cp "$config" "$work/before-move-config"
+  cp /etc/xray/config.json "$work/before-move-xray"
+  curl -fsS -b "$work/cookies" "$move_link_endpoint" | jq -er .link > "$work/before-move-link"
+  jq -n --slurpfile config "$config" --slurpfile user "$work/restore-source.json" '
+    {domainMode:"move", backup:{format:"vertaflux-backup",schema:7,
+      config:($config[0] + {serverIp:"198.51.100.228",panelPort:3500,exposePanel:true,panelDomain:"admin.vertaflux.test"}),
+      users:$user[0]}}
+  ' > "$work/move-request.json"
+  jq '.backup.config.vlessReality.publicKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' "$work/move-request.json" > "$work/move-wrong-key.json"
+  move_status=$(api_write --no-fail -o "$work/move-rejected.json" -w '%{http_code}' \
+    --data-binary "@$work/move-wrong-key.json" "$api/api/backup/import")
+  [[ $move_status == 409 ]]
+  jq -e '.code == "MOVE_NOT_READY" and (.error | contains("original REALITY private key"))' "$work/move-rejected.json" >/dev/null
+  cmp "$config" "$work/before-move-config"
+  identities "$db" | cmp - "$work/before-move-identities"
+  api_write --data-binary "@$work/move-request.json" "$api/api/backup/import" |
+    jq -e --arg ip "$dest_ip" '.ok and .domainMode == "move" and .serverIp == $ip and (.exposePanel == false)' >/dev/null
+  jq -e --arg ip "$dest_ip" '.serverIp == $ip and .panelPort == 3000 and .panelHost == "127.0.0.1" and (.exposePanel == false)' "$config" >/dev/null
+  cmp /etc/xray/config.json "$work/before-move-xray"
+  identities "$db" | cmp - "$work/before-move-identities"
+  curl -fsS -b "$work/cookies" "$move_link_endpoint" | jq -er .link | cmp - "$work/before-move-link"
+  curl -fsS "$api/sub/$move_token?client=karing" | jq -e --arg ip "$dest_ip" \
+    'any(.outbounds[]; .type == "mieru" and .server == $ip)' >/dev/null
+  echo 'Migration restore retained the destination IP, private administration, subscription URL and original REALITY identity'
 
   identities "$db" > "$work/before-tuning-identities"
   jq -S . "$config" > "$work/before-tuning-settings"
@@ -789,6 +828,36 @@ EOF
   unit_identity caddy-naive mita xray | cmp - "$work/old-port-pids"
   echo 'Rejected NaiveProxy port preserved useful stderr, masked credentials and kept the old Caddyfile and all VPN PIDs'
 )
+
+(
+  cp "$config" "$work/recovery-settings"
+  cp /etc/caddy-naive/Caddyfile "$work/recovery-Caddyfile"
+  identities "$db" > "$work/recovery-identities"
+  fixture_id=$(sqlite3 "$db" "SELECT id FROM users WHERE username='fixture-a';")
+  fixture_token=$(sqlite3 "$db" "SELECT sub_token FROM users WHERE username='fixture-a';")
+  link_endpoint="$api/api/users/$fixture_id/sub-link"
+  curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link > "$work/recovery-link"
+  jq '.domain = "localhost" | .exposePanel = false' "$config" > "$work/recovery-incomplete"
+  cat "$work/recovery-incomplete" > "$config"
+  pm2 restart panel-naive-mieru >/dev/null
+  login
+  curl -fsS "$api/sub/$fixture_token?client=karing" |
+    jq -e 'all(.outbounds[]; .type != "naive")' >/dev/null
+  api_write --no-fail -X POST "$api/api/services/rebuild-all" |
+    jq -e '(.caddyOk == false) and (.caddyError | contains("Public VPN address is missing"))' >/dev/null
+  cmp "$work/recovery-Caddyfile" /etc/caddy-naive/Caddyfile
+  [[ $(api_write --no-fail -o /dev/null -w '%{http_code}' --data '{"domain":"https://invalid.example.test/path"}' "$api/api/config") == 400 ]]
+  api_write --data "$(jq -c '{domain,subBaseUrl,adminEmail}' "$work/recovery-settings")" "$api/api/config" |
+    jq -e .ok >/dev/null
+  curl -fsS "$api/sub/$fixture_token?client=karing" |
+    jq -e --arg domain "$domain" 'any(.outbounds[]; .type == "naive" and .server == $domain and .tls.server_name == $domain)' >/dev/null
+  curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link | cmp - "$work/recovery-link"
+  identities "$db" | cmp - "$work/recovery-identities"
+  jq -e '.exposePanel == false' "$config" >/dev/null
+  cmp "$work/recovery-Caddyfile" /etc/caddy-naive/Caddyfile
+  echo 'Public domain recovery repaired Naive subscriptions and preserved existing routes, identities and links'
+)
+login
 
 source "$root/tests/hy2-live-auth-canary.sh"
 source "$root/tests/component-versions-canary.sh"

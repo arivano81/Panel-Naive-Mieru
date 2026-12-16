@@ -6,7 +6,7 @@
 
 # VertaFlux
 
-**v1.23.0** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.8** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux server with green and blue network lines](docs/assets/vertaflux-cover.jpg)
 
@@ -29,7 +29,7 @@ Use [`arivano81/Panel-Naive-Mieru`](https://github.com/arivano81/Panel-Naive-Mie
 and updates.
 
 See the [Russian guide](README.md) for the architecture diagrams, DNS setup, and step-by-step
-administration instructions. This guide describes version 1.23.0 in `main`.
+administration instructions. This guide describes version 1.23.8 in `main`.
 
 Project additions include:
 
@@ -91,6 +91,7 @@ sudo bash install.sh
 The wizard will prompt you for:
 - Language (Russian / English) — **first question**
 - Domain / hostname
+- Subscription domain (optional, defaults to the VPN domain)
 - TLS email (Caddy manages certificates automatically via TLS-ALPN-01)
 - NaiveProxy port (default: `443`)
 - Mieru port range (default: `2012-2022`)
@@ -99,6 +100,8 @@ The wizard will prompt you for:
 - Panel admin credentials
 - UFW firewall setup (optional)
 - Panel expose mode (SSH-only vs public)
+
+Use `sudo bash install.sh --domain vpn.example.com --sub-domain sub.example.com` to set both hostnames explicitly. The installer stores both settings, renders the Caddy subscription route and includes the subscription base URL in its report. After restoring a panel, verify the saved hostnames and an existing subscription URL. Editing only the Caddyfile does not change the hostname advertised in client profiles.
 
 ---
 
@@ -157,7 +160,21 @@ in `/etc/vertaflux/components.json`. [Versions and test matrix](docs/supply-chai
 ### Server settings and adaptive tuning
 
 Check the primary VPN domain, Naive port, Mieru range, panel domain, subscription URL, and server
-label in **Settings**. A domain or port change requires newly downloaded client profiles.
+label in **Settings**. Prepare DNS and TLS before changing the domains. After a VPN domain change,
+subscriptions return the updated profiles, including XHTTP profiles that used the shared VPN domain.
+When changing the subscription domain, give clients the new URL. Their tokens, credentials and UUIDs
+are preserved.
+Caddy reloads its configuration when the domains change. NaiveProxy and VLESS XHTTP clients
+may need to reconnect.
+
+Select **Check certificates** in the domain settings to see whether the saved certificate and key
+match and whether Caddy is serving that certificate. For a saved domain without a pair, choose
+**Issue TLS** to retry Caddy's automatic ACME process. This can be used after fixing DNS.
+The panel reports issuance after checking the certificate on disk and over TLS.
+
+Choose **Reissue TLS** for an existing pair. This operation uses HTTP-01, which requires the
+certificate authority to reach Caddy on TCP port 80. If ACME refuses reissuance, the previous
+pair stays in use.
 
 NaiveProxy/Caddy, Mieru, Hysteria2, and Xray use one safe tuning workflow:
 
@@ -166,6 +183,8 @@ NaiveProxy/Caddy, Mieru, Hysteria2, and Xray use one safe tuning workflow:
 Recommendations are editable and stored in a bounded, secret-free history. Applying one protocol
 does not restart unrelated VPN services. Hysteria2 remains opt-in and is installed from Settings;
 existing users receive it when the administrator enables the protocol for them.
+
+When Hysteria2 uses Caddy TLS files, VertaFlux restores read access after rotation at the same paths. When the public VPN domain changes, the panel checks the certificate SAN, validity period, and private key. If the current pair matches, Hysteria2 keeps running. For Caddy-managed certificates, the panel can select an existing trusted pair in Caddy storage. A path change restarts Hysteria2. If verification or startup fails, the panel restores the previous settings. Hysteria2's standalone ACME setup requires a separate domain-change procedure.
 
 In the Hysteria2 card, choose **Enable user updates without restarting Hysteria2** to switch existing installations to live authorization. The switch restarts Hysteria2 once. Subsequent user changes apply while other sessions remain connected, and existing client profiles remain valid. Live authorization requires a running panel for new connections.
 
@@ -279,9 +298,13 @@ export, logout, and the recovery toggle available.
 Before domain, port, or VPN identity changes, the panel writes a validated portable snapshot to
 `/etc/vertaflux/backups/operations/` (`0700` directory, `0600` files, last 20 retained). If the
 snapshot cannot be written, the mutation does not start. Manual exports use AES-256-GCM with scrypt
-and require both the administrator password and a separate backup passphrase. A clean installation
-can inspect and restore the encrypted file while either preserving backup network identity or the
-current server's domains and ports.
+and require both the administrator password and a separate backup passphrase. To move to a new IP,
+open the destination panel through an SSH tunnel and select **Backup domains, destination IP**.
+The restore keeps the destination IP and disables public panel access. Prepare the original
+REALITY key on the destination when VLESS is enabled. Hysteria2 requires a certificate for the
+original VPN domain and the same UDP port. Check DNS, TLS, and connections before moving clients.
+Subscription URLs stay the same when the subscription domain stays the same. Update Mieru profiles
+that contain the old IP directly.
 
 If panel credentials or TOTP are lost, run:
 
@@ -378,7 +401,17 @@ Link format: `naive+https://username:password@domain:443`
 | [naiveproxy](https://github.com/klzgrad/naiveproxy/releases) | CLI |
 
 ### Mieru (sing-box)
+
+Use **Settings → Mieru ports** for a simple range or separate TCP and UDP bindings.
+Enter one port or range per line. TCP and UDP can share the same port number.
+The panel previews the resulting bindings and checks for conflicts before applying them.
+
+For a clean installation, pass `--mieru-bindings /path/to/bindings.json` with the
+other `install.sh` arguments. For example, use
+`[{"protocol":"TCP","port":2012},{"protocol":"UDP","portRange":"2024-2025"}]`.
+Removing a port can interrupt Mieru connections. Update profiles that used it.
 Download the **Mieru JSON** or **Universal Config** from the Users page.
+Choose **Mieru JSON (all ports)** for the official Mieru client and load it with `mieru apply config <file>`. The download includes every configured TCP and UDP binding. In **Diagnostics**, check the configured bindings and see which ports have no Mita listener.
 
 | Client | Platform |
 |--------|----------|
@@ -553,6 +586,11 @@ The **Diagnostics → DNS and TLS** section checks the public A/AAAA records for
 panel, and subscription domains, verifies that they include the configured server IP,
 and validates the certificate name and remaining lifetime. The check is read-only and
 is included in the downloadable safe diagnostics report.
+
+The **TLS certificates** dashboard card refreshes every five minutes while the dashboard is open.
+It warns when a certificate has 14 days or less remaining, the DNS and loopback certificates
+differ, or Caddy reports an issuance error. Use **Settings → Public domains and TLS** to
+check saved domains and see which names a certificate covers. Caddy handles issuance and renewal.
 
 ---
 

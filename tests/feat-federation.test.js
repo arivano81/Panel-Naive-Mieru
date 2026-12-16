@@ -112,7 +112,7 @@ ok(/console\.warn\(`\[FED\] node "\$\{n\.name \|\| n\.url\}" skipped:`/.test(ser
 // v1.9.8: the sing-box path now pulls READY outbounds from peers (fixes the bug
 // where naive/mieru URIs couldn't be translated back into outbounds → only Hy2
 // crossed the link). We assert the new contract, not the old lossy translation.
-ok(/const fedObs = await fetchFederatedOutbounds\(user, existingTags, \{ port: req\.query\.port \}\)/.test(serverSrc),
+ok(/const fedObs = await fetchFederatedOutbounds\(user, existingTags, \{ port: req\.query\.port, protocol: req\.query\.protocol \}\)/.test(serverSrc),
    'sing-box path pulls ready outbounds from peers (fetchFederatedOutbounds)');
 ok(/for \(const sel of selectors\) sel\.outbounds\.push\(ob\.tag\)/.test(serverSrc),
    'sing-box selector/urltest members are extended so refs resolve');
@@ -122,7 +122,7 @@ ok(/format: 'singbox'/.test(serverSrc),
    'hub asks peers for the sing-box form (format:singbox)');
 ok(/const wantSingbox = String\(\(req\.body && req\.body\.format\) \|\| ''\)\.toLowerCase\(\) === 'singbox';/.test(serverSrc),
    'node detects the singbox request format');
-ok(/const \{ proxyOutbounds \} = buildProxyOutbounds\(user, \{ port: req\.body && req\.body\.port \}\);\s*\n\s*return res\.json\(\{ uris, outbounds: proxyOutbounds \}\);/.test(serverSrc),
+ok(/const \{ proxyOutbounds \} = buildProxyOutbounds\(user, options\);\s*\n\s*return res\.json\(\{ uris, outbounds: proxyOutbounds \}\);/.test(serverSrc),
    'node returns proper sing-box outbounds when singbox is requested (naive+mieru+hy2 survive)');
 ok(/function buildProxyOutbounds\(user, opts = \{\}\)/.test(serverSrc),
    'shared buildProxyOutbounds() extracted (one source of truth for outbounds)');

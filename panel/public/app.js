@@ -297,6 +297,7 @@ function handleDelegatedClick(e) {
     case 'dl-vless-link':    downloadVlessLink(); break;
     case 'dl-vless-xhttp-link': downloadVlessXhttpLink(); break;
     case 'dl-mieru-config':  downloadMieruConfig(); break;
+    case 'dl-mieru-native':  downloadMieruConfig(true); break;
     case 'dl-universal-config': downloadUniversalConfig(); break;
     case 'dl-sub-link':      downloadSubLink(); break;
     case 'show-sub-qr':      downloadSubLink('qr'); break;
@@ -318,6 +319,8 @@ function handleDelegatedClick(e) {
     case 'refresh-tuning-history': loadTuningHistory(); break;
     case 'change-mieru-ports':   changeMieruPorts(); break;
     case 'save-sub-base-url':    saveSubBaseUrl(); break;
+    case 'check-certificates':  refreshCertificates('s-certificates', btn); break;
+    case 'renew-certificate':   renewCertificate(btn); break;
     case 'save-fake-site-url':   saveFakeSiteUrl(); break;
     case 'save-server-flag':     saveServerFlag(); break;
 
@@ -513,8 +516,10 @@ async function logout() {
 // NAVIGATION
 // ══════════════════════════════════════════════════════════════
 
+let certificateTimer;
 function navigateTo(page) {
   if (page !== 'monitoring') clearInterval(monitoringTimer);
+  clearInterval(certificateTimer);
   state.currentPage = page;
 
   document.querySelectorAll('.nav-item').forEach(el => {
@@ -528,7 +533,13 @@ function navigateTo(page) {
   document.getElementById('topbar-title').textContent = titles[page] || page;
 
   switch (page) {
-    case 'dashboard':   loadDashboard();   break;
+    case 'dashboard':
+      loadDashboard();
+      refreshCertificates('d-certificates');
+      certificateTimer = setInterval(() => {
+        if (state.authenticated && !document.hidden) refreshCertificates('d-certificates');
+      }, 300_000);
+      break;
     case 'users':       loadUsers();       break;
     case 'settings':    loadSettings();    break;
     case 'openflux':    loadOpenFlux();    break;
@@ -690,7 +701,7 @@ async function loadDashboard() {
       [t('dashboard.architecture'), status.system.arch],
       [t('dashboard.uptime'),       fmtUptime(status.system.uptime)],
       [t('dashboard.naivePort'),    state.config.naivePort],
-      [t('dashboard.mieruPorts'),   `${state.config.mieruPortStart}–${state.config.mieruPortEnd}`],
+      [t('dashboard.mieruPorts'),   describeMieruBindings(state.config)],
       [t('dashboard.naiveVersion'), status.services.naive.version || '—'],
       [t('dashboard.mieruVersion'), status.services.mieru.version || '—'],
     ]);
@@ -705,6 +716,112 @@ async function loadDashboard() {
     }
   } catch (err) {
     console.error('Dashboard error:', err);
+  }
+}
+
+async function refreshCertificates(id, button) {
+  const box = el(id);
+  if (!box || box.ariaBusy === 'true') return;
+  box.ariaBusy = 'true';
+  if (!box.textContent) box.textContent = t('diagnostics.checking');
+  if (button) button.disabled = true;
+  try {
+    const snapshot = await api('GET', '/api/certificates/status', undefined,
+      { silent: true, signal: AbortSignal.timeout(15_000) });
+    const events = new Map(snapshot.acme.events.map(event => [event.host, event]));
+    const settings = id === 's-certificates';
+    box.innerHTML = snapshot.network.filter(item => settings || !item.inactive).map(item => {
+      const event = events.get(item.host);
+      const cert = item.certificate;
+      const acmeFailed = event && ['failed', 'retrying'].includes(event.type);
+      const ok = item.dnsOk && cert?.ok && item.localCertificate?.ok && item.sameCertificate !== false;
+      const expiring = cert?.ok && Number.isFinite(cert.daysRemaining) && cert.daysRemaining <= 14;
+      const roles = item.roles.map(role => t('diagnostics.endpoint_' + role)).join(' / ');
+      const unset = item.dnsError === 'public-address-unset';
+      const title = unset ? roles : `${roles} · ${item.host}:${item.port}`;
+      const details = item.inactive ? [] : unset ? [t('diagnostics.publicAddressUnset')] : [
+        !item.dnsOk && t('diagnostics.check_network'),
+        cert?.ok ? t('diagnostics.certificateDays', { days: cert.daysRemaining }) : cert?.error,
+        cert?.issuer,
+        item.sameCertificate === false && t('diagnostics.certificatesDiffer'),
+        item.localCertificate?.ok === false && t('diagnostics.certLocalUnavailable'),
+        event && t(`diagnostics.acme_${event.type}`),
+        event?.reason && t(`diagnostics.acmeReason_${event.reason}`),
+      ];
+      if (button && cert?.subjectAltName) details.push(cert.subjectAltName);
+      if (button && cert?.validTo) details.push(fmtDate(cert.validTo));
+      const disk = item.disk;
+      const diskDetails = settings && disk ? [
+        t('diagnostics.tlsDiskCertificate', { state: t(`diagnostics.tlsDiskStates.${disk.certificate}`) }),
+        t('diagnostics.tlsDiskKey', { state: t(`diagnostics.tlsDiskStates.${disk.key}`) }),
+        disk.validTo && t('diagnostics.tlsDiskValidTo', { date: fmtDate(disk.validTo) }),
+        disk.sameAsServed === false && t('diagnostics.tlsDiskDiffers'),
+      ].filter(Boolean) : [];
+      const diskProblem = settings && disk && (disk.certificate !== 'valid' || disk.key !== 'matches' || disk.sameAsServed === false);
+      const color = !ok ? 'red' : expiring || acmeFailed || diskProblem ? 'yellow' : 'green';
+      const action = disk?.canIssue ? 'issue' : item.localCertificate?.ok && disk?.managed && disk.sameAsServed &&
+        disk.certificate === 'valid' && disk.key === 'matches' ? 'renew' : '';
+      const tlsAction = settings && action && !item.inactive
+        ? `<button type="button" class="btn btn-secondary" data-action="renew-certificate" data-host="${esc(item.host)}"
+            data-port="${item.port}" data-tls-action="${action}">${esc(t(action === 'issue' ? 'diagnostics.tlsIssueAction' : 'diagnostics.tlsRenewAction'))}</button>`
+        : '';
+      return `<div class="info-row"><span><strong>${esc(title)}</strong>
+        <small style="display:block;color:var(--text-muted)">${esc(details.filter(Boolean).join(' · '))}</small>
+        ${diskDetails.length ? `<small style="display:block;color:var(--text-muted)">${esc(diskDetails.join(' · '))}</small>` : ''}</span>
+        <span class="badge${item.inactive ? '' : ' badge-' + color}">${esc(t(item.inactive ? 'diagnostics.tlsClosedPanel' :
+          color === 'green' ? 'diagnostics.healthy' : 'diagnostics.attention'))}</span>${tlsAction}</div>`;
+    }).join('') || `<p class="text-muted">${esc(t('diagnostics.noDomains'))}</p>`;
+    const at = new Date(snapshot.checkedAt).toLocaleString(currentLang === 'ru' ? 'ru-RU' : 'en-GB');
+    box.insertAdjacentHTML('beforeend', `<small class="text-muted">${esc(t('diagnostics.certStatusChecked', { at }))}</small>`);
+  } catch {
+    box.textContent = t('diagnostics.certStatusUnavailable');
+  } finally {
+    box.ariaBusy = 'false';
+    if (button) button.disabled = false;
+  }
+}
+
+let watchingTlsRenewal = false;
+async function renewCertificate(button) {
+  const { host, port, tlsAction: action } = button.dataset;
+  const issue = action === 'issue';
+  if (watchingTlsRenewal || !confirm(t(issue ? 'diagnostics.tlsIssueConfirm' : 'diagnostics.tlsRenewConfirm', { host }))) return;
+  const output = el('s-tls-renewal');
+  watchingTlsRenewal = true;
+  button.disabled = true;
+  const options = { silent: true, signal: AbortSignal.timeout(10_000) };
+  try {
+    let { operation } = await api('POST', '/api/certificates/renew', { host, port: Number(port), action }, options);
+    for (let attempt = 0; !operation?.finishedAt && attempt < 75; attempt++) {
+      output.textContent = t('diagnostics.tlsRenewPending', { host });
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      try {
+        ({ operation } = await api('GET', '/api/certificates/renew', undefined, {
+          ...options, signal: AbortSignal.timeout(4000),
+        }));
+      } catch {
+        if (!state.authenticated) return;
+      }
+      if (operation?.host !== host) break;
+    }
+    if (operation?.phase === 'verified') {
+      output.textContent = t('diagnostics.tlsRenewVerified', { host, date: fmtDate(operation.result.validTo) });
+    } else if (operation?.phase === 'failed') {
+      const reason = operation.reason ? t(`diagnostics.acmeReason_${operation.reason}`) : '';
+      const message = t(`diagnostics.tlsRenewErrors.${operation.error}`);
+      output.textContent = [host, message, reason,
+        operation.previousStillServed && t('diagnostics.tlsRenewPreserved')].filter(Boolean).join(' · ');
+    } else {
+      output.textContent = t('diagnostics.tlsRenewUnknown', { host });
+    }
+    await refreshCertificates('s-certificates', document.querySelector('[data-action="check-certificates"]'));
+  } catch (error) {
+    const key = `diagnostics.tlsRenewErrors.${error.message}`;
+    const message = t(key);
+    output.textContent = message === key ? t('diagnostics.tlsRenewUnknown', { host }) : message;
+  } finally {
+    watchingTlsRenewal = false;
+    button.disabled = false;
   }
 }
 
@@ -1410,20 +1527,26 @@ function openConfigDownload(id) {
   // P3 (selectable mieru port): prefill the port selector from server config.
   const start = parseInt(state.config?.mieruPortStart, 10) || 2012;
   const end   = parseInt(state.config?.mieruPortEnd,   10) || 2022;
+  const bindings = state.config?.mieruPortBindings;
+  const transport = el('cfg-mieru-transport');
+  transport.value = '';
+  transport.classList.toggle('hidden', !bindings);
+  for (const option of [...transport.options].slice(1)) option.disabled = !bindings?.some(item => item.protocol === option.value);
   const portEl = el('cfg-mieru-port');
   if (portEl) {
-    portEl.min = 1025; portEl.max = 65535;
-    portEl.placeholder = String(start);
+    portEl.min = bindings ? 1 : 1025; portEl.max = 65535;
+    portEl.placeholder = bindings ? String(bindings[0].port ?? bindings[0].portRange.split('-')[0]) : String(start);
     portEl.value = '';                       // empty → server falls back to range start
     portEl.dataset.start = String(start);
     portEl.dataset.end   = String(end);
   }
   const rangeEl = el('cfg-mieru-port-range');
-  if (rangeEl) rangeEl.textContent = ` (${start}–${end})`;
+  if (rangeEl) rangeEl.textContent = ` (${describeMieruBindings(state.config)})`;
   // Show the Hy2 link button only when THIS user has hy2 enabled AND Hy2 is
   // installed on the server (state.hy2Installed refreshed elsewhere).
   const user = state.users.find(u => u.id === id);
   const uProtos = user ? (Array.isArray(user.protocols) ? user.protocols : safeParseJSON(user.protocols, [])) : [];
+  el('btn-dl-mieru-native').classList.toggle('hidden', !uProtos.includes('mieru'));
   const hy2Btn = el('btn-dl-hy2-link');
   if (hy2Btn) hy2Btn.classList.toggle('hidden', !(state.hy2Installed && uProtos.includes('hy2')));
   const vlessBtn = el('btn-dl-vless-link');
@@ -1521,7 +1644,17 @@ function mieruPortQuery() {
   const portEl = el('cfg-mieru-port');
   if (!portEl) return '';
   const v = parseInt(portEl.value, 10);
-  if (!Number.isInteger(v)) return '';
+  const bindings = state.config?.mieruPortBindings;
+  const protocol = el('cfg-mieru-transport').value;
+  if (!Number.isInteger(v)) return bindings && protocol ? `?protocol=${protocol}` : '';
+  if (bindings) {
+    const binding = bindings.find(item => {
+      const [first, last] = String(item.portRange ?? item.port).split('-').map(Number);
+      return (!protocol || protocol === item.protocol) && v >= first && v <= (last ?? first);
+    });
+    if (!binding) { toast(t('settings.mieruUnbound'), 'error'); return null; }
+    return `?port=${v}&protocol=${binding.protocol}`;
+  }
   const start = parseInt(portEl.dataset.start, 10) || 1025;
   const end   = parseInt(portEl.dataset.end,   10) || 65535;
   if (v < start || v > end) {
@@ -1635,9 +1768,9 @@ function generateQR(text) {
   } catch { /* The protocol link remains available as text. */ }
 }
 
-async function downloadMieruConfig() {
+async function downloadMieruConfig(native = false) {
   try {
-    const q = mieruPortQuery();
+    const q = native ? '?format=native' : mieruPortQuery();
     if (q === null) return;              // invalid port — abort (toast already shown)
     const res = await fetch(
       apiUrl(`/api/users/${state.selectedUserId}/config/mieru${q}`),
@@ -1726,13 +1859,14 @@ async function loadSettings() {
     el('s-naive-port').value  = cfg.naivePort     || 443;
     renderCaddyTuning(cfg.caddyTuning || {});
     loadTuningHistory();
-    el('s-mieru-start').value = cfg.mieruPortStart || 2012;
-    el('s-mieru-end').value   = cfg.mieruPortEnd   || 2022;
+    renderMieruPortSettings(cfg);
     el('s-mtu').value         = cfg.mtu || 1400;
     renderMieruTuning({ ...(cfg.mieruTuning || {}), mtu: cfg.mtu || 1400,
       transport: cfg.udpEnabled ? 'TCP_UDP' : 'TCP', trafficPattern: cfg.trafficPattern || 'NOOP' });
     const subBaseEl = el('s-sub-base-url');
     if (subBaseEl) subBaseEl.value = cfg.subBaseUrl || '';
+    el('s-vpn-domain').value = cfg.domain || '';
+    el('s-acme-email').value = cfg.adminEmail || '';
     const flagEl = el('s-server-flag');
     if (flagEl) flagEl.value = cfg.serverFlag || '';   // v1.9.4
     const fakeSiteEl = el('s-fake-site-url');
@@ -2073,17 +2207,14 @@ async function backupImportFile(file) {
     bDomain = (backup.config && backup.config.domain) || '—';
   }
 
-  // Ask which domain to use. OK = keep backup domain (same-DNS move, clients
-  // unaffected); Cancel = keep current server's domain (clients need new keys).
-  const useBackupDomain = confirm(
-    (t('settings.backupDomainPrompt') ||
-      'Restore {n} user(s) from backup.\n\nKeep the DOMAIN/ports FROM THE BACKUP ("{d}")?\n\n• OK = keep backup domain (same DNS → existing client keys keep working)\n• Cancel = keep THIS server\'s current domain (clients must download new keys)')
-      .replace('{n}', nUsers).replace('{d}', bDomain)
-  );
-  const domainMode = useBackupDomain ? 'backup' : 'current';
+  const mode = el('backup-restore-mode');
+  const domainMode = mode.value;
+  const summary = t('settings.backupRestoreSummary', {
+    count: nUsers, domain: bDomain, mode: mode.selectedOptions[0].textContent,
+  });
+  const warning = domainMode === 'move' ? '\n\n' + t('settings.backupMoveLocalOnly') : '';
 
-  if (!confirm(t('settings.backupImportConfirm') ||
-      'This will OVERWRITE the current users and settings with the backup. Continue?')) {
+  if (!confirm(summary + warning + '\n\n' + t('settings.backupImportConfirm'))) {
     if (el('backup-file-input')) el('backup-file-input').value = '';
     if (el('backup-unlock-passphrase')) el('backup-unlock-passphrase').value = '';
     return;
@@ -2094,7 +2225,8 @@ async function backupImportFile(file) {
   show(t('settings.backupImporting') || 'Restoring…', true);
   try {
     const r = await api('POST', '/api/backup/import', { backup, domainMode, passphrase });
-    show((r.message || 'Restore complete') +
+    const message = domainMode === 'move' ? t('settings.backupMoveComplete', { ip: r.serverIp }) : r.message;
+    show((message || 'Restore complete') +
       (r.servicesReloaded ? '' : ' ⚠ services may need a manual restart'), true);
     toast((t('settings.backupImported') || 'Backup restored') + ` (${r.restoredUsers})`, 'success');
     // Reflect restored state everywhere.
@@ -2195,21 +2327,35 @@ async function applyCaddyTuning() {
 // Caddy provisions the sub-domain TLS cert + reverse_proxies /sub/* to the panel.
 async function saveSubBaseUrl() {
   const raw = (el('s-sub-base-url').value || '').trim();
-  // Light client-side validation: allow empty, else must look like a URL/host.
-  if (raw && !/^([a-z]+:\/\/)?[a-z0-9.-]+(\.[a-z]{2,})(:\d+)?(\/.*)?$/i.test(raw)) {
-    showMsg('sub-base-url-msg', t('settings.subDomainInvalid') || 'Неверный URL/домен', false);
-    return;
+  const domain = el('s-vpn-domain').value.trim();
+  const adminEmail = el('s-acme-email').value.trim();
+  const subChanged = raw !== (state.config?.subBaseUrl || '');
+  const domainChanged = domain !== (state.config?.domain || '');
+  if (subChanged || domainChanged) {
+    const warnings = [
+      t('settings.domainReloadWarning'),
+      subChanged && t('settings.subDomainChangeConfirm'),
+      domainChanged && state.config?.stack?.hy2 && t('settings.hy2DomainRestartConfirm'),
+    ].filter(Boolean);
+    if (!confirm([...warnings, t('settings.confirmDomainSave')].join('\n\n'))) return;
   }
   const btn = document.querySelector('[data-action="save-sub-base-url"]');
   setBtnBusy(btn, true);
   try {
-    const res = await api('POST', '/api/config', { subBaseUrl: raw });
-    state.config = { ...state.config, subBaseUrl: raw };
+    await api('POST', '/api/config', { subBaseUrl: raw, domain, adminEmail }, { silent: true });
+    const config = await api('GET', '/api/config');
+    state.config = config;
+    el('s-vpn-domain').value = config.domain || '';
+    el('s-acme-email').value = config.adminEmail || '';
+    el('s-sub-base-url').value = config.subBaseUrl || '';
+    el('s-certificates').textContent = '';
     showMsg('sub-base-url-msg', t('settings.subDomainSaved') || 'Sub-домен сохранён', true);
     toast(t('settings.subDomainSaved') || 'Sub-домен сохранён', 'success');
-    void res;
   } catch (err) {
-    showMsg('sub-base-url-msg', err.message, false);
+    const message = err.code === 'HY2_TLS_DOMAIN_UNVERIFIED'
+      ? t('settings.hy2DomainBlocked') + ' ' + t('diagnostics.hy2Tls_' + err.tlsState)
+      : err.message;
+    showMsg('sub-base-url-msg', message, false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -2486,16 +2632,46 @@ async function removeFederationNode(id) {
   }
 }
 
+function describeMieruBindings(cfg) {
+  if (cfg?.mieruPortBindings) return cfg.mieruPortBindings.map(item => `${item.protocol} ${item.portRange ?? item.port}`).join(', ');
+  return `${cfg?.mieruPortStart || 2012}–${cfg?.mieruPortEnd || 2022}`;
+}
+
+function renderMieruPortSettings(cfg) {
+  const exact = el('s-mieru-exact');
+  const simple = el('s-mieru-simple');
+  const advanced = el('s-mieru-bindings');
+  exact.checked = Array.isArray(cfg.mieruPortBindings);
+  el('s-mieru-start').value = cfg.mieruPortStart || 2012;
+  el('s-mieru-end').value = cfg.mieruPortEnd || 2022;
+  const range = `${cfg.mieruPortStart || 2012}-${cfg.mieruPortEnd || 2022}`;
+  for (const protocol of ['TCP', 'UDP']) {
+    el(`s-mieru-${protocol.toLowerCase()}`).value = exact.checked
+      ? cfg.mieruPortBindings.filter(item => item.protocol === protocol).map(item => item.portRange ?? item.port).join('\n')
+      : (protocol === 'TCP' || cfg.udpEnabled) ? range : '';
+  }
+  exact.onchange = () => {
+    simple.classList.toggle('hidden', exact.checked);
+    advanced.classList.toggle('hidden', !exact.checked);
+  };
+  exact.onchange();
+  el('s-mieru-transport').disabled = exact.checked;
+}
+
 async function changeMieruPorts() {
-  const portStart = parseInt(el('s-mieru-start').value, 10);
-  const portEnd   = parseInt(el('s-mieru-end').value, 10);
-  if (!confirm(t('settings.mieruPortConfirm') || 'Применить изменение портов Mieru?')) return;
+  const data = el('s-mieru-exact').checked ? { bindings: ['TCP', 'UDP'].flatMap(protocol =>
+    el(`s-mieru-${protocol.toLowerCase()}`).value.split(/[\r\n,]+/).map(entry => entry.trim()).filter(Boolean)
+      .map(entry => /^\d+$/.test(entry) ? { protocol, port: Number(entry) } : { protocol, portRange: entry })) } :
+    { portStart: Number(el('s-mieru-start').value), portEnd: Number(el('s-mieru-end').value), useRange: true };
   const btn = document.querySelector('[data-action="change-mieru-ports"]');
   setBtnBusy(btn, true);
   try {
-    const res = await api('POST', '/api/settings/mieru-ports', { portStart, portEnd });
-    showMsg('mieru-port-msg', res.message || 'Порты обновлены', true);
-    toast(t('toast.mieruPortsUpdated') || `Порты Mieru → ${portStart}–${portEnd}`, 'info');
+    const preview = await api('POST', '/api/settings/mieru-ports', { ...data, preview: true }, { silent: true });
+    if (preview.changed && !confirm(`${t('settings.mieruPortConfirm')}\n\n${describeMieruBindings({ mieruPortBindings: preview.bindings })}`)) return;
+    await api('POST', '/api/settings/mieru-ports', data, { silent: true });
+    state.config = await api('GET', '/api/config');
+    renderMieruPortSettings(state.config);
+    showMsg('mieru-port-msg', t('toast.mieruPortsUpdated'), true);
   } catch (err) {
     showMsg('mieru-port-msg', err.message, false);
   } finally {
@@ -3684,6 +3860,7 @@ function healthRowForConnection(name, ok, detail) {
 async function runDiagnostics() {
   el('diag-health').innerHTML = `<p class="text-muted">${t('diagnostics.checking') || '…'}</p>`;
   el('diag-network').innerHTML = `<p class="text-muted">${t('diagnostics.checking') || '…'}</p>`;
+  el('diag-acme').textContent = t('diagnostics.checking');
   el('diag-ports').innerHTML  = `<p class="text-muted">${t('diagnostics.checking') || '…'}</p>`;
   el('diag-config').innerHTML = `<p class="text-muted">${t('diagnostics.checking') || '…'}</p>`;
   el('diag-mita-status').textContent = t('logs.loading') || '…';
@@ -3702,12 +3879,14 @@ async function runDiagnostics() {
       return `<div class="info-row"><span><strong>${esc(name)}</strong>${detail ? `<small style="display:block;color:var(--text-muted)">${esc(detail)}</small>` : ''}</span><span class="badge ${badgeClass}">${esc(label)}</span></div>`;
     };
     const serviceOk = name => data.services?.[name] === 'active';
+    const mieruPorts = data.ports?.mieruPortStatus;
+    const mieruPortsOpen = mieruPorts ? mieruPorts.state === 'open' : data.ports?.mieru;
     const openflux = data.openflux || {};
     const openfluxOk = openflux.installed && openflux.activeProfiles === openflux.healthyProfiles;
     el('diag-health').innerHTML = [
       healthRow(t('diagnostics.panel'), serviceOk('panel') ? 'ok' : 'warn'),
       healthRow('NaiveProxy / Caddy', serviceOk('caddy') && data.ports?.naive && data.naiveVersionOk && data.naiveConfigExists ? 'ok' : 'warn'),
-      healthRow('Mieru', serviceOk('mieru') && data.ports?.mieru && data.mitaConfig?.validJson ? 'ok' : 'warn'),
+      healthRow('Mieru', serviceOk('mieru') && mieruPortsOpen && data.mitaConfig?.validJson ? 'ok' : 'warn'),
       healthRow('Hysteria2', data.services?.hysteria2 === 'not-installed' ? 'optional' : (serviceOk('hysteria2') && data.ports?.hy2 ? 'ok' : 'warn')),
       healthRow('VLESS / Xray', data.services?.xray === 'not-installed' ? 'optional' : (serviceOk('xray') && data.xrayConfig?.validJson ? 'ok' : 'warn')),
       healthRow('OpenFlux', !openflux.installed ? 'optional' : (openfluxOk ? 'ok' : 'warn'), openflux.installed ? t('diagnostics.openfluxProfiles', { healthy: openflux.healthyProfiles || 0, active: openflux.activeProfiles || 0, total: openflux.profiles || 0 }) : ''),
@@ -3716,13 +3895,42 @@ async function runDiagnostics() {
 
     el('diag-network').innerHTML = (data.network || []).map(item => {
       const ok = item.dnsOk && item.certificate?.ok;
-      const dns = item.addresses?.length ? item.addresses.join(', ') : (item.dnsError || 'unresolved');
-      const tls = item.certificate?.ok
-        ? t('diagnostics.certificateDays', { days: item.certificate.daysRemaining })
-        : (item.certificate?.error || 'TLS failed');
-      return healthRow(`${item.role}: ${item.host}:${item.port}`, ok ? 'ok' : 'warn',
-        `DNS: ${dns} · TLS: ${tls}`);
+      const describe = cert => [
+        cert.ok ? t('diagnostics.certificateDays', { days: cert.daysRemaining }) : cert.error,
+        cert.issuer, cert.validTo ? fmtDate(cert.validTo) : '',
+      ].filter(Boolean).join(' · ');
+      const roles = (item.roles || [item.role]).map(role => t('diagnostics.endpoint_' + role)).join(' / ');
+      if (item.dnsError === 'public-address-unset')
+        return healthRow(roles, 'warn', t('diagnostics.publicAddressUnset'));
+      const details = [
+        `A: ${item.ipv4?.join(', ') || '—'} · AAAA: ${item.ipv6?.join(', ') || '—'}`,
+        item.dnsError,
+        !item.dnsOk && item.expectedIp && t('diagnostics.expectedEndpointIp', { ip: item.expectedIp }),
+        item.certificate && `${t('diagnostics.tlsViaDns')}${item.probeAddress ? ' (' + item.probeAddress + ')' : ''}: ${describe(item.certificate)}`,
+        item.localCertificate && `${t('diagnostics.tlsLoopback')}: ${describe(item.localCertificate)}`,
+        item.sameCertificate === false && t('diagnostics.certificatesDiffer'),
+      ].filter(Boolean).join(' · ');
+      return healthRow(`${roles}: ${item.host}:${item.port}`, ok ? 'ok' : 'warn', details);
     }).join('') || `<p class="text-muted">${t('diagnostics.noDomains')}</p>`;
+    if (data.hy2Tls) {
+      const { state: tlsState, validTo } = data.hy2Tls;
+      const detail = [t('diagnostics.hy2Tls_' + tlsState), validTo && fmtDate(validTo)].filter(Boolean).join(' · ');
+      el('diag-network').insertAdjacentHTML('beforeend', healthRow('Hysteria2 TLS',
+        tlsState === 'matches' ? 'ok' : 'warn', detail));
+    }
+
+    const acme = data.acme;
+    el('diag-acme').innerHTML = (acme?.events || []).map(event => {
+      const state = ['issued', 'renewed'].includes(event.type) ? 'green' :
+        ['failed', 'retrying'].includes(event.type) ? 'yellow' : 'gray';
+      const detail = [new Date(event.at).toLocaleString(currentLang === 'ru' ? 'ru-RU' : 'en-GB'),
+        event.reason && t('diagnostics.acmeReason_' + event.reason)].filter(Boolean).join(' · ');
+      return `<div class="info-row"><span><strong>${esc(event.host)}</strong>
+        <small style="display:block;color:var(--text-muted)">${esc(detail)}</small></span>
+        <span class="badge badge-${state}">${esc(t('diagnostics.acme_' + event.type))}</span></div>`;
+    }).join('') + `<p class="text-muted">${esc(t(acme?.state === 'unavailable'
+      ? 'diagnostics.acmeUnavailable'
+      : 'diagnostics.acmeCoverage', { hours: acme?.windowHours || 48 }))}</p>`;
 
     el('diag-ports').innerHTML = `
       <div class="info-list">
@@ -3732,12 +3940,13 @@ async function runDiagnostics() {
             ? `<span class="badge badge-green">${t('diagnostics.open')}</span>`
             : `<span class="badge badge-red">${t('diagnostics.closed')}</span>`}</span>
         </div>
-        <div class="info-row">
-          <span>${t('diagnostics.mieruPort', { port: state.config.mieruPortStart || 2012 })}</span>
-          <span>${data.ports?.mieru
-            ? `<span class="badge badge-green">${t('diagnostics.open')}</span>`
-            : `<span class="badge badge-red">${t('diagnostics.closed')}</span>`}</span>
-        </div>
+        ${healthRow(t('diagnostics.mieruPortsTitle'), mieruPortsOpen ? 'ok' : 'warn', [
+          mieruPorts ? t(`diagnostics.mieruPorts_${mieruPorts.state}`) : '',
+          mieruPorts?.configured.length ? describeMieruBindings({ mieruPortBindings: mieruPorts.configured }) : '',
+          mieruPorts?.missing?.length ? t('diagnostics.mieruPortsMissing', {
+            ports: describeMieruBindings({ mieruPortBindings: mieruPorts.missing }),
+          }) : '',
+        ].filter(Boolean).join(' · '))}
       </div>`;
 
     // v1.2.5: caddy-forwardproxy-naive — show Caddyfile + probe_secret status
@@ -3976,7 +4185,10 @@ async function api(method, path, body, apiOpts = {}) {
     const msg = (typeof data === 'object' && data.error) ? data.error : String(data);
     const errMsg = msg || `HTTP ${res.status}`;
     if (!apiOpts.silent) toast(errMsg, 'error');   // Bug 10: always show toast on error
-    throw new Error(errMsg);
+    const error = new Error(errMsg);
+    if (typeof data?.code === 'string') error.code = data.code;
+    if (error.code === 'HY2_TLS_DOMAIN_UNVERIFIED') error.tlsState = data.tlsState;
+    throw error;
   }
   return data;
 }

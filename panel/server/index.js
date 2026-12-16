@@ -50,22 +50,29 @@ const { writeUserExport, XLSX_TYPE } = require('./userExport');
 const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, publicRow,
   writeImportTemplate, writeImportReport } = require('./userImport');
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
-const { checkDnsTls } = require('./networkDiagnostics');
+const { checkDnsTls, diagnosticTargets } = require('./networkDiagnostics');
+const { readAcmeDiagnostics } = require('./acmeDiagnostics');
+const { renewManagedTls } = require('./tlsRenewal');
+const { inspectCaddyDisks, issueManagedTls } = require('./caddyCertificates');
+const { inspectHy2Tls, planHy2DomainChange } = require('./hy2Tls');
 const { buildUserConnectionDiagnostics, selectedProtocols } = require('./connectionDiagnostics');
 const { applyFileTransaction } = require('./fileTransaction');
 const { applyMultiFileTransaction } = require('./multiFileTransaction');
 const { runDatabaseMigrations } = require('./databaseMigrations');
 const { runConfigMigrations } = require('./configMigrations');
-const { BACKUP_FORMAT, BACKUP_SCHEMA, validateBackup, restoreBackupState } = require('./backupRestore');
+const { BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, validateBackup, restoreBackupState } = require('./backupRestore');
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
+const { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts,
+  bindingIncludes, clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory } = require('./mieruBindings');
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
   buildManagedXhttpRoutes, readNamedVlessProfiles, normalizeXhttpSettings,
-  validateXrayConfigFile, normalizeXrayLogLevel } = require('./xrayConfig');
+  validateXrayConfigFile, normalizeXrayLogLevel, realityKeyMatches } = require('./xrayConfig');
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { VLESS_PROFILES, validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
+const { endpointChanges, hasPublicVpnHost } = require('./publicEndpoints');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
   hy2ClientId, authenticateHy2, readHy2OnlineClients } = require('./hy2Auth');
@@ -332,14 +339,15 @@ function getUserById(id) {
 // Always returns a value WITHOUT a trailing slash.
 function subBaseUrl() {
   let base = String(cfg.subBaseUrl || '').trim();
-  if (!base) base = `https://${cfg.domain || 'localhost'}`;
+  if (!base) base = hasPublicVpnHost(cfg.domain) ? `https://${cfg.domain}` : '';
+  if (!base) return '';
   // Normalize: ensure a scheme, strip trailing slashes.
   if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
   return base.replace(/\/+$/, '');
 }
 
 function userSubscriptionLink(user, base = subBaseUrl()) {
-  return user.sub_token ? `${base}/sub/${user.sub_token}` : null;
+  return base && user.sub_token ? `${base}/sub/${user.sub_token}` : null;
 }
 
 // Extract the bare host[:port] from subBaseUrl for the Caddy sub-domain block.
@@ -538,6 +546,8 @@ function normalizeUpstream(raw) {
 }
 
 function buildCaddyfile(config, users) {
+  if (!hasPublicVpnHost(config.domain))
+    throw new Error('Public VPN address is missing; existing Caddy configuration was kept');
   // Filter to naive-protocol users only
   // Bug 44: skip users without a plaintext password — caddy-forwardproxy-naive
   //         hashes the password internally; we cannot feed it a bcrypt hash.
@@ -838,12 +848,26 @@ function applyCaddyConfig({ reloadOnly = false } = {}) {
   // on every single edit. Reload an active service and let the transaction
   // restore the last Caddyfile if systemd rejects the reload request.
   const isActive = () => {
-    try { return execSync('systemctl is-active caddy-naive 2>/dev/null', { timeout: 5000 }).toString().trim(); }
-    catch (e) { return (e.stdout ? e.stdout.toString().trim() : '') || 'inactive'; }
+    const readState = () => {
+      try { return execSync('systemctl is-active caddy-naive 2>/dev/null', { timeout: 5000 }).toString().trim(); }
+      catch (error) { return error.stdout?.toString().trim() || 'unknown'; }
+    };
+    let active = readState();
+    // ExecReload sends SIGUSR1 and can return before Caddy sends READY=1.
+    for (let attempt = 0; active === 'reloading' && attempt < 30; attempt++) {
+      execFileSync('sleep', ['0.1'], { timeout: 1000 });
+      active = readState();
+    }
+    return active;
   };
 
   let reloaded = false;
-  if (isActive() === 'active') {
+  const initialState = isActive();
+  if (!['active', 'inactive', 'failed'].includes(initialState)) {
+    lastCaddyError = `Caddy did not settle before applying the configuration (${initialState})`;
+    return { ok: false, error: lastCaddyError };
+  }
+  if (initialState === 'active') {
     try {
       // Graceful in-place reload — no listener teardown, no cert re-provision.
       execSync('systemctl reload caddy-naive', { timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -1010,19 +1034,8 @@ function buildTrafficPattern(pat, _cfg) {
 }
 
 function buildMitaStateContent() {
-  // Bug 51: parseInt guards against undefined/NaN causing infinite loops
-  const portStart = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const portEnd   = parseInt(cfg.mieruPortEnd,   10) || 2010;
-
-  // TCP-only by default; UDP is opt-in via cfg.udpEnabled
-  const portBindings = [];
-  for (let p = portStart; p <= portEnd; p++) {
-    portBindings.push({ port: p, protocol: 'TCP' });
-    if (cfg.udpEnabled) portBindings.push({ port: p, protocol: 'UDP' });
-  }
-
   const mieruCfg = {
-    portBindings,
+    portBindings: mieruBindings(cfg),
     users: buildMitaUsers(getAllUsers()),
     loggingLevel: 'INFO',
     dns: { dualStack: 'PREFER_IPv4' }, // Mita dials one selected address for each hostname.
@@ -1124,15 +1137,14 @@ function validateMitaState(file) {
       if ('nonce' in tp && (typeof tp.nonce !== 'object' || tp.nonce === null))
         return { ok: false, error: 'trafficPattern.nonce must be an object' };
     }
-    if (Array.isArray(obj.portBindings) && obj.portBindings.some(b => !Number.isInteger(b.port) && !b.portRange))
-      return { ok: false, error: 'portBindings entries need an int `port` or a `portRange` string' };
+    if (Object.hasOwn(obj, 'portBindings')) normalizeMieruBindings(obj.portBindings);
   } catch (e) {
     return { ok: false, error: 'mita-state.json is not valid JSON: ' + e.message };
   }
   return { ok: true, error: '' };
 }
 
-function activateMitaConfig(file, restartForLocalAccess = false) {
+function activateMitaConfig(file, restartForLocalAccess = false, changeBindings = false) {
   try {
     let verb = 'apply';
     try { verb = mitaWriteVerb(execFileSync('mita', ['version'], { encoding: 'utf8', timeout: 5000 })); }
@@ -1201,12 +1213,21 @@ function activateMitaConfig(file, restartForLocalAccess = false) {
 
     if (proxyRunning && restartForLocalAccess) {
       execFileSync('systemctl', ['restart', 'mita'], serviceOptions);
+    } else if (proxyRunning && changeBindings) {
+      runMita('stop');
+      runMita('start');
     } else if (proxyRunning) {
       runMita('reload');
     } else {
       runMita('start');
     }
     waitForMita(true);
+    if (Object.hasOwn(cfg, 'mieruPortBindings')) {
+      const expected = bindingPorts(state.portBindings);
+      const bound = mitaSocketInventory().mita;
+      const missing = expected.find(({ protocol, port }) => !bound.has(`${protocol}:${port}`));
+      if (missing) throw new Error(`Mita did not bind ${missing.protocol} port ${missing.port}`);
+    }
     lastMitaError = '';
     return true;
   } catch (e) {
@@ -1254,7 +1275,13 @@ function applyMitaConfig() {
   // Mita 3.38 reloads the transport users, while the SOCKS server keeps its
   // original local-address permission map until it is restarted.
   let localAccessBefore = [];
-  try { localAccessBefore = JSON.parse(fs.readFileSync(resolvedMitaFile, 'utf8')).users; } catch {}
+  let changeBindings = false;
+  try {
+    const stored = JSON.parse(fs.readFileSync(resolvedMitaFile, 'utf8'));
+    localAccessBefore = stored.users;
+    changeBindings = JSON.stringify(compactMieruBindings(stored.portBindings)) !==
+      JSON.stringify(compactMieruBindings(desired.portBindings));
+  } catch { /* No previous generated state. */ }
   const restartForLocalAccess = mitaLocalAccessChanged(localAccessBefore, desired.users);
   const result = applyFileTransaction({
     targetPath: resolvedMitaFile,
@@ -1262,11 +1289,11 @@ function applyMitaConfig() {
     mode: 0o600,
     validate: validateMitaState,
     apply: file => {
-      const ok = activateMitaConfig(file, restartForLocalAccess);
+      const ok = activateMitaConfig(file, restartForLocalAccess, changeBindings);
       return { ok, error: lastMitaError || 'mita apply failed' };
     },
     rollbackApply: file => {
-      const ok = activateMitaConfig(file, restartForLocalAccess);
+      const ok = activateMitaConfig(file, restartForLocalAccess, changeBindings);
       return { ok, error: lastMitaError || 'mita rollback apply failed' };
     },
   });
@@ -1431,6 +1458,74 @@ function shredFile(fp) {
 // document. Rewriting is a targeted string splice, not a full parse/serialize,
 // so unrelated formatting/comments are untouched.
 const HY2_CONFIG = '/etc/hysteria/config.yaml';
+
+function configuredHy2Tls(host) {
+  try { return inspectHy2Tls(fs.readFileSync(HY2_CONFIG, 'utf8'), host); }
+  catch { return { state: 'unverified_config' }; }
+}
+
+function applyHy2DomainSwitch(previous, candidate, caddyfile) {
+  let hy2RestartAttempted = false;
+  let caddyReloadAttempted = false;
+  const caddyReload = () => applyCaddyConfig({ reloadOnly: true });
+  const prepareAccess = () => execFileSync('bash', [
+    path.join(__dirname, '../scripts/hy2-cert-access.sh'), '--install',
+  ], { timeout: 10000, stdio: 'ignore' });
+  const restart = () => {
+    try { prepareAccess(); }
+    catch { return { ok: false, error: 'Could not set Hysteria2 certificate access' }; }
+    hy2RestartAttempted = true;
+    const result = reloadHysteria();
+    return result.ok ? checkHy2DomainListener() : { ok: false, error: 'Hysteria2 rejected the certificate configuration; see its service log' };
+  };
+  let result;
+  try {
+    result = applyMultiFileTransaction({ items: [
+      {
+        targetPath: HY2_CONFIG, content: candidate, mode: 0o640,
+        validate: file => {
+          const text = fs.readFileSync(file, 'utf8');
+          return { ok: hy2ConfigLooksValid(text) && inspectHy2Tls(text, cfg.domain).state === 'matches',
+            error: 'The prepared Hysteria2 TLS pair is no longer valid' };
+        },
+        afterWrite: () => hy2ChownConfig(HY2_CONFIG),
+        apply: restart,
+        rollbackApply: () => {
+          try { prepareAccess(); }
+          catch { return { ok: false, error: 'Could not restore Hysteria2 certificate access' }; }
+          if (!hy2RestartAttempted) return true;
+          return reloadHysteria().ok ? checkHy2DomainListener() :
+            { ok: false, error: 'Could not restart Hysteria2 with its previous certificate' };
+        },
+      },
+      {
+        targetPath: resolvedCaddyFile, content: caddyfile, mode: 0o640,
+        validate: validateCaddyfile, afterWrite: fixCaddyPerms,
+        apply: () => { caddyReloadAttempted = true; return caddyReload(); },
+        rollbackApply: () => !caddyReloadAttempted || caddyReload(),
+      },
+      { targetPath: PANEL_CONFIG, content: JSON.stringify(cfg, null, 2), mode: 0o600 },
+    ] });
+  } catch { result = { ok: false, error: 'Could not prepare the domain change', rolledBack: false }; }
+  if (!result.ok) cfg = previous;
+  return result;
+}
+
+function checkHy2DomainListener() {
+  const port = Number(cfg.hy2Port) || 443;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    try {
+      execFileSync('sleep', ['0.25'], { timeout: 2000 });
+      if (!unitIsActive('hysteria-server')) break;
+      const pid = execFileSync('systemctl', ['show', 'hysteria-server', '-p', 'MainPID', '--value'],
+        { encoding: 'utf8', timeout: 2000 }).trim();
+      const sockets = execFileSync('ss', ['-H', '-lunp', 'sport', '=', `:${port}`],
+        { encoding: 'utf8', timeout: 2000 });
+      if (Number(pid) > 0 && sockets.includes(`pid=${pid},`)) return { ok: true };
+    } catch { break; }
+  }
+  return { ok: false, error: 'Hysteria2 did not open its configured UDP port after restart' };
+}
 
 // The panel runs as root; hysteria-server runs as the dedicated `hysteria`
 // system user (cascade owner-match, since v1.8.4). fs.writeFileSync therefore
@@ -2155,7 +2250,8 @@ if (applySnapshot) {
     const operations = { restorePanelBackup, changePanelConfig, changeNaivePort, changeMieruPorts,
       changeXhttp, changeRealityProfile, changeNamedVlessProfile, rebuildXray, changeXrayLogLevel, tuneXray, tuneNaive, changeRealityTarget, installXray,
       tuneHysteria, installHysteria, enrollHysteriaUsers, changeHysteriaPort, enableHy2LiveAuth, tuneMieru,
-      changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService };
+      changeMieruTrafficPattern, toggleMieruUdp, changeProbeSecret, changeProbeMode, controlVpnService,
+      reloadCaddyForTls };
     if (!Object.hasOwn(operations, applySnapshot.operation)) throw new Error('Unsupported configuration operation');
     const response = { status: 200 };
     const reply = {
@@ -2503,6 +2599,22 @@ function changePanelConfig(req, res) {
   const prevSubBase = cfg.subBaseUrl  || '';
   const prevFake    = cfg.fakeSiteUrl || '';   // v1.9.3: watch the masquerade URL too
   const prevFedNodes = Array.isArray(cfg.federationNodes) ? cfg.federationNodes : []; // v1.9.5
+  let endpoints;
+  let hy2Candidate;
+  try { endpoints = endpointChanges(req.body, cfg); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  if (endpoints.domain && endpoints.domain !== cfg.domain && cfg.stack?.hy2 && hy2Installed()) {
+    let tls;
+    try { tls = planHy2DomainChange(fs.readFileSync(HY2_CONFIG, 'utf8'), endpoints.domain, cfg.domain); }
+    catch { tls = { state: 'unverified_config' }; }
+    if (tls.state !== 'matches') return res.status(409).json({
+      error: 'Hysteria2 TLS is not ready for the requested VPN domain',
+      code: 'HY2_TLS_DOMAIN_UNVERIFIED', tlsState: tls.state,
+    });
+    hy2Candidate = tls.candidate;
+    if (hy2Candidate && (!unitIsActive('hysteria-server') || !unitIsActive('caddy-naive')))
+      return res.status(409).json({ error: 'Hysteria2 and Caddy must be active before switching certificate paths' });
+  }
 
   // The first-run flag is deliberately one-way through the public API. A
   // malformed value cannot suppress onboarding, and an authenticated client
@@ -2539,9 +2651,10 @@ function changePanelConfig(req, res) {
     }
   }
 
-  ['domain','naivePort','mieruPortStart','mieruPortEnd',
-   'trafficPattern','mtu','udpEnabled','adminEmail','language',
-   'probeSecret','fakeSiteUrl','subBaseUrl','serverFlag',
+  Object.assign(cfg, endpoints);
+  ['naivePort', ...(!Object.hasOwn(cfg, 'mieruPortBindings') ? ['mieruPortStart', 'mieruPortEnd', 'udpEnabled'] : []),
+   'trafficPattern','mtu','language',
+   'probeSecret','fakeSiteUrl','serverFlag',
    'federationToken','federationNodes','onboardingComplete'].forEach(k => {
     if (req.body[k] !== undefined) cfg[k] = req.body[k];
   });
@@ -2620,11 +2733,13 @@ function changePanelConfig(req, res) {
     console.warn('[CONFIG] Caddyfile drift check failed (non-fatal):', e && e.message);
   }
 
-  if (subChanged || fakeChanged || driftHeal) {
+  if (subChanged || fakeChanged || driftHeal || Object.keys(endpoints).length) {
     try {
       // Reuse the already-rendered desiredCaddyfile when available to avoid a
       // second build; fall back to a fresh build if the drift check threw.
-      const result = saveAndApplyCaddySettings(previous, desiredCaddyfile);
+      const result = hy2Candidate
+        ? applyHy2DomainSwitch(previous, hy2Candidate, desiredCaddyfile || buildCaddyfile(cfg, getAllUsers()))
+        : saveAndApplyCaddySettings(previous, desiredCaddyfile);
       if (!result.ok) return res.status(409).json(result);
       if (subChanged)
         console.log('[SUB] Caddy reloaded for subBaseUrl change ->', cfg.subBaseUrl || '(cleared)');
@@ -2633,12 +2748,14 @@ function changePanelConfig(req, res) {
       if (driftHeal && !subChanged && !fakeChanged)
         console.log('[HEAL] Caddyfile was stale vs config — rebuilt to re-sync (v1.11.1 self-heal)');
     } catch (e) {
-      console.warn('[CONFIG] Caddy reload after config change failed:', e && e.message);
+      cfg = previous;
+      return res.status(409).json({ error: e.message });
     }
   } else if (!saveConfig()) {
     cfg = previous;
     return res.status(500).json({ error: 'Could not persist panel settings' });
   }
+  if (hy2Candidate) return res.json({ ok: true, hysteriaRestarted: true });
   // No caller consumes a config echo here. Returning cfg used to expose stored
   // Basic Auth, federation and cascade secrets after an otherwise harmless
   // settings write. Keep mutation responses deliberately content-free.
@@ -2712,7 +2829,7 @@ function buildPortableBackup() {
   }));
   return {
     format: BACKUP_FORMAT,
-    schema: BACKUP_SCHEMA,
+    schema: Object.hasOwn(cfg, 'mieruPortBindings') ? BACKUP_SCHEMA : 7,
     version: readPanelVersion(),
     exportedAt: new Date().toISOString(),
     config: cfg,
@@ -2767,15 +2884,39 @@ app.post('/api/backup/inspect', requireAuth, backupSecretLimiter, (req, res) => 
   }
 });
 
-// Import/restore. Body: { backup: <parsed backup object>, domainMode: 'backup'|'current' }
-//   domainMode 'backup'  → keep domains/IP/ports from the backup (same-DNS move; clients unaffected)
-//   domainMode 'current' → keep THIS server's current domain/IP/ports (new DNS; clients need new keys)
+function requireMoveReady(incoming) {
+  const reject = message => { throw Object.assign(new Error(message), { code: 'MOVE_NOT_READY' }); };
+  const bind = process.env.PANEL_HOST || cfg.panelHost || '127.0.0.1';
+  if (!['127.0.0.1', '::1', 'localhost'].includes(bind))
+    reject('Open the destination panel through its loopback listener before restoring');
+  if (!hasPublicVpnHost(incoming.domain)) reject('The backup does not have a public VPN domain');
+  if (incoming.stack?.vless) {
+    let matches = false;
+    try {
+      matches = xrayInstalled() &&
+        realityKeyMatches(getVlessRealitySettings().privateKey, incoming.vlessReality?.publicKey);
+    } catch { /* Missing or invalid destination Xray configuration. */ }
+    if (!matches) reject('The destination Xray does not have the original REALITY private key');
+  }
+  if (incoming.stack?.hy2) {
+    if (!hy2Installed() || configuredHy2Tls(incoming.domain).state !== 'matches')
+      reject('Prepare Hysteria2 TLS for the restored VPN domain on the destination server');
+    const config = fs.readFileSync(HY2_CONFIG, 'utf8');
+    const listen = config.match(/^listen:[ \t]*["']?[^\s"']*:(\d{1,5})["']?[ \t]*(?:#.*)?$/m);
+    if (!listen || Number(listen[1]) !== (Number(incoming.hy2Port) || 443))
+      reject('The destination Hysteria2 UDP port must match the backup');
+  }
+}
+
+// 'move' keeps backup public domains and ports, with the destination IP and local admin access.
 app.post('/api/backup/import', requireAuth, backupSecretLimiter, offloadConfigOperation(restorePanelBackup));
 function restorePanelBackup(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
   let backup       = req.body && req.body.backup;
-  const domainMode = (req.body && req.body.domainMode) === 'current' ? 'current' : 'backup';
+  const domainMode = req.body?.domainMode ?? 'backup';
+  if (!BACKUP_DOMAIN_MODES.includes(domainMode))
+    return res.status(400).json({ error: 'Invalid backup restore mode' });
 
   try {
     if (backup && [ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT].includes(backup.format))
@@ -2796,12 +2937,15 @@ function restorePanelBackup(req, res) {
         }
       };
     }
+    const previous = cfg;
     const restored = restoreBackupState({
-      backup, domainMode, currentConfig: cfg,
+      backup, domainMode, currentConfig: previous,
       setConfig: value => { cfg = value; },
       saveConfig: () => { if (!saveConfig()) throw new Error('could not persist restored config'); },
       upsertUser: user => upsertUser(user, true), applyAllConfigs, transaction,
+      validateIncoming: domainMode === 'move' ? requireMoveReady : undefined,
     });
+    updateMieruFirewall(previous, cfg);
     const apply = restored.apply;
 
     res.json({
@@ -2809,6 +2953,7 @@ function restorePanelBackup(req, res) {
       restoredUsers: restored.restoredUsers,
       domainMode,
       domain: cfg.domain,
+      ...(domainMode === 'move' ? { serverIp: cfg.serverIp, exposePanel: false } : {}),
       servicesReloaded: apply.servicesReloaded,
       caddyOk: apply.caddyOk,
       mitaOk:  apply.mitaOk,
@@ -2817,11 +2962,14 @@ function restorePanelBackup(req, res) {
       mitaError: apply.mitaError || undefined,
       hy2Error: apply.hy2Error || undefined,
       message: `Restored ${restored.restoredUsers} user(s). ` +
-        (domainMode === 'backup'
-          ? 'Domains/ports taken from the backup — existing client keys keep working if DNS points here.'
-          : 'Kept this server\'s current domains/ports — clients must download fresh keys.')
+        (domainMode === 'move'
+          ? 'Backup domains restored with the destination IP. Check DNS and TLS before switching clients.'
+          : domainMode === 'backup'
+            ? 'Domains/ports taken from the backup — verify DNS and service certificates before switching clients.'
+            : 'Kept this server\'s current domains/ports — clients must download fresh keys.')
     });
   } catch (e) {
+    if (e.code === 'MOVE_NOT_READY') return res.status(409).json({ error: e.message, code: e.code });
     console.error('[BACKUP] import failed:', e && e.message);
     const validationError = /No backup|bad format|Unsupported backup schema|missing its|malformed user|Backup passphrase|Encrypted backup|supported encrypted/.test(e && e.message);
     res.status(validationError ? 400 : 500).json({
@@ -3656,6 +3804,8 @@ function changeNaivePort(req, res) {
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
   const previous = cfg;
   const next = { ...cfg, naivePort: p };
+  if (bindingIncludes(mieruBindings(cfg), 'TCP', p))
+    return res.status(400).json({ error: `NaiveProxy port ${p} conflicts with Mieru TCP` });
   try { readNamedVlessProfiles(next); }
   catch (error) { return res.status(400).json({ error: error.message }); }
   cfg = next;
@@ -3666,41 +3816,78 @@ function changeNaivePort(req, res) {
     ? `NaiveProxy port changed to ${p}. Clients must download new configs.` : 'NaiveProxy port unchanged.' });
 }
 
-// Mieru ports: UFW update + full restart
+function validateMieruPortAvailability(config) {
+  readNamedVlessProfiles(config);
+  const tcp = new Set([80, 443, config.panelPort || 3000, config.naivePort || 443].map(Number));
+  if (config.stack?.vless) {
+    tcp.add(10085);
+    if (config.stack.vlessReality !== false) tcp.add(Number(config.vlessPort || 8443));
+    if (config.stack.vlessXhttp) tcp.add(Number(config.vlessXhttpPort || 10443));
+  }
+  if (config.stack?.hy2) tcp.add(9999);
+  const { other } = mitaSocketInventory();
+  for (const { protocol, port } of bindingPorts(mieruBindings(config))) {
+    if ((protocol === 'TCP' && tcp.has(port)) ||
+        (protocol === 'UDP' && config.stack?.hy2 && port === Number(config.hy2Port || 443)) ||
+        other.has(`${protocol}:${port}`)) throw new Error(`Mieru ${protocol} port ${port} is already in use`);
+  }
+}
+
+function updateMieruFirewall(previous, current) {
+  if (current.useUfw === false) return;
+  const rules = config => compactMieruBindings(mieruBindings(config));
+  const oldRules = rules(previous), newRules = rules(current);
+  const differs = (rule, others) => !others.some(item => item.protocol === rule.protocol &&
+    item.start === rule.start && item.end === rule.end);
+  for (const rule of newRules.filter(item => differs(item, oldRules)))
+    ufwMieruRule('', rule.start, rule.end, rule.protocol.toLowerCase(), `Mieru ${rule.protocol}`);
+  for (const rule of oldRules.filter(item => differs(item, newRules)))
+    ufwMieruRule('delete', rule.start, rule.end, rule.protocol.toLowerCase(), '');
+}
+
+// Settings are serialized by the existing configuration worker.
 app.post('/api/settings/mieru-ports', requireAuth, offloadConfigOperation(changeMieruPorts));
 function changeMieruPorts(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
-  const s = parseInt(req.body.portStart, 10);
-  const e = parseInt(req.body.portEnd,   10);
-  if (!s || !e || s < 1025 || e > 65535 || e < s)
-    return res.status(400).json({ error: 'Invalid port range (1025–65535, end ≥ start)' });
-
   const previous = cfg;
-  const oldS = cfg.mieruPortStart, oldE = cfg.mieruPortEnd;
-  if (s === Number(oldS) && e === Number(oldE)) return res.json({ ok: true, changed: false });
-  const next = { ...cfg, mieruPortStart: s, mieruPortEnd: e };
-  try { readNamedVlessProfiles(next); }
-  catch (error) { return res.status(400).json({ error: error.message }); }
-  cfg = next;
-  if (!saveConfig()) {
-    cfg = previous;
-    return res.status(500).json({ error: 'Could not persist Mieru ports' });
-  }
-  if (!restartMieru()) {
-    cfg = previous;
-    return res.status(409).json({ error: 'Mieru failed to start on the new ports', rolledBack: saveConfig() && restartMieru() });
-  }
-
+  const next = { ...cfg };
   try {
-    // Bug 7: use single-port helper to avoid UFW crash when start===end
-    ufwMieruRule('delete', oldS, oldE, 'tcp', '');
-    ufwMieruRule('delete', oldS, oldE, 'udp', '');
-    ufwMieruRule('',       s,    e,    'tcp', 'Mieru TCP');
-    if (cfg.udpEnabled) ufwMieruRule('', s, e, 'udp', 'Mieru UDP');
-  } catch {}
-
-  res.json({ ok: true, message: `Mieru ports changed to ${s}–${e}. Service restarted. Clients must download new configs.` });
+    if (req.body.bindings !== undefined) {
+      next.mieruPortBindings = normalizeMieruBindings(req.body.bindings);
+    } else {
+      if (Object.hasOwn(cfg, 'mieruPortBindings') && req.body.useRange !== true)
+        return res.status(409).json({ error: 'Mieru uses explicit TCP/UDP bindings' });
+      const start = Number(req.body.portStart), end = Number(req.body.portEnd);
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1025 || end > 65535 || end < start)
+        throw new Error('Invalid port range (1025–65535, end ≥ start)');
+      Object.assign(next, { mieruPortStart: start, mieruPortEnd: end });
+      delete next.mieruPortBindings;
+    }
+    const old = compactMieruBindings(mieruBindings(previous));
+    const bindingChange = JSON.stringify(old) !== JSON.stringify(compactMieruBindings(mieruBindings(next)));
+    if (req.body.preview === true) {
+      if (bindingChange) validateMieruPortAvailability(next);
+      const bindings = compactMieruBindings(mieruBindings(next)).map(({ protocol, start, end }) =>
+        start === end ? { protocol, port: start } : { protocol, portRange: `${start}-${end}` });
+      return res.json({ ok: true, changed: bindingChange, bindings });
+    }
+    if (bindingChange) validateMieruPortAvailability(next);
+    cfg = next;
+    if (!saveConfig()) { cfg = previous; return res.status(500).json({ error: 'Could not persist Mieru ports' }); }
+    if (!bindingChange) return res.json({ ok: true, changed: false });
+  }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  let error;
+  try { if (!applyMitaConfig()) error = getLastMitaError() || 'Mita could not apply the new port bindings'; }
+  catch (failure) { error = failure.message; }
+  if (error) {
+    cfg = previous;
+    const restored = saveConfig();
+    return res.status(409).json({ error, rolledBack: restored && !!lastMitaTransaction?.rolledBack });
+  }
+  updateMieruFirewall(previous, next);
+  res.json({ ok: true, changed: true });
 }
 
 // ── Hy2 (Hysteria2) settings ─────────────────────────────────────────────────
@@ -3831,7 +4018,7 @@ function changeXhttp(req, res) {
       settings = { host: candidate.host, path: candidate.path };
     } catch (error) { return res.status(400).json({ error: error.message }); }
     const conflict = [cfg.vlessPort || 8443, cfg.panelPort || 3000, cfg.naivePort || 443].some(value => Number(value) === port) ||
-      (port >= Number(cfg.mieruPortStart || 2012) && port <= Number(cfg.mieruPortEnd || 2022));
+      bindingIncludes(mieruBindings(cfg), 'TCP', port);
     if (conflict) return res.status(400).json({ error: 'XHTTP loopback port conflicts with a panel-managed TCP port' });
   }
   const next = { ...cfg, stack: { ...cfg.stack, vlessXhttp: enabled }, vlessXhttpPort: port, vlessXhttp: settings };
@@ -4186,6 +4373,8 @@ function changeHysteriaPort(req, res) {
   const p = parseInt(req.body.port, 10);
   if (!p || p < 1 || p > 65535)
     return res.status(400).json({ error: 'Invalid port (1–65535)' });
+  if (bindingIncludes(mieruBindings(cfg), 'UDP', p))
+    return res.status(400).json({ error: `Hysteria2 port ${p} conflicts with Mieru UDP` });
 
   const previous = cfg;
   const oldPort = parseInt(cfg.hy2Port, 10) || 443;
@@ -4249,12 +4438,14 @@ function tuneMieru(req, res) {
   let tuning;
   try { tuning = normalizeMieruTuning({ ...(req.body || {}), enabled: true }); }
   catch (error) { return res.status(400).json({ error: error.message }); }
+  const explicitBindings = Object.hasOwn(cfg, 'mieruPortBindings');
+  if (explicitBindings) tuning.transport = mieruBindings(cfg).some(binding => binding.protocol === 'UDP') ? 'TCP_UDP' : 'TCP';
   const diff = settingsDiff(currentTuning('mieru'), tuning);
   const previous = { tuning: cfg.mieruTuning, mtu: cfg.mtu,
     udpEnabled: cfg.udpEnabled, trafficPattern: cfg.trafficPattern };
   cfg.mieruTuning = tuning;
   cfg.mtu = tuning.mtu;
-  cfg.udpEnabled = tuning.transport === 'TCP_UDP';
+  if (!explicitBindings) cfg.udpEnabled = tuning.transport === 'TCP_UDP';
   cfg.trafficPattern = tuning.trafficPattern;
   try { if (!saveConfig()) throw new Error('Could not persist Mieru tuning'); }
   catch (error) {
@@ -4273,7 +4464,7 @@ function tuneMieru(req, res) {
   }
   try {
     const action = cfg.udpEnabled ? '' : 'delete';
-    ufwMieruRule(action, cfg.mieruPortStart, cfg.mieruPortEnd, 'udp', cfg.udpEnabled ? 'Mieru UDP' : '');
+    if (!explicitBindings) ufwMieruRule(action, cfg.mieruPortStart, cfg.mieruPortEnd, 'udp', cfg.udpEnabled ? 'Mieru UDP' : '');
   } catch {}
   recordTuning('mieru', 'applied', tuning, diff);
   return res.json({ ok: true, tuning, mieruRestarted: !unchanged, otherServicesRestarted: false });
@@ -4313,6 +4504,8 @@ app.post('/api/settings/udp-toggle', requireAuth, offloadConfigOperation(toggleM
 function toggleMieruUdp(req, res) {
   if (cfg.mieruAdoptionPending)
     return res.status(409).json({ error: 'Mieru migration preparation is in progress' });
+  if (Object.hasOwn(cfg, 'mieruPortBindings'))
+    return res.status(409).json({ error: 'Change UDP using the explicit Mieru port bindings' });
   const enable = req.body.enabled === true || req.body.enabled === 'true';
   const previous = cfg;
   if (enable === !!cfg.udpEnabled) return res.json({ ok: true, udpEnabled: enable, changed: false });
@@ -4751,22 +4944,13 @@ app.post('/api/settings/warp/reset', requireAuth, (req, res) => {
 app.get('/api/users/:id/config/naive', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if (!hasPublicVpnHost(cfg.domain))
+    return res.status(409).json({ error: 'Configure the public VPN address before exporting NaiveProxy' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
   // naive+https:// link for caddy-forwardproxy-naive
-  const link = `naive+https://${user.username}:${encodeURIComponent(password)}@${cfg.domain}:${cfg.naivePort}`;
+  const link = buildNaiveLink({ username: user.username, password, domain: cfg.domain, port: cfg.naivePort });
   res.json({ link, username: user.username });
 });
-
-// Bug 5: transport field (not protocol); Bug 12: server_ports array
-// P3 (selectable mieru port): validate a requested port against the configured
-//   range. mita listens on the WHOLE range (portRange "start-end"), so any port
-//   inside [start,end] is valid for the client to dial. Returns `start` when the
-//   request is absent, non-numeric, or outside the range.
-function pickMieruPort(requested, start, end) {
-  const p = parseInt(requested, 10);
-  if (Number.isInteger(p) && p >= start && p <= end) return p;
-  return start;
-}
 
 app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
@@ -4775,19 +4959,19 @@ app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
     return res.status(409).json({ error: 'Use the existing Mieru client profile' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
 
-  // Build server_ports array (Bug 12)
-  // Bug 70: mieruPortStart/End may be strings or undefined; parseInt prevents
-  // an infinite for-loop when NaN comparisons silently return false
-  const _portStart70a = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const _portEnd70a   = parseInt(cfg.mieruPortEnd,   10) || 2010;
-  const serverPorts = [];
-  for (let p = _portStart70a; p <= _portEnd70a; p++) {
-    serverPorts.push(p);
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.query.format === 'native') {
+    let trafficPattern;
+    try { trafficPattern = JSON.parse(fs.readFileSync(resolvedMitaFile, 'utf8')).trafficPattern; }
+    catch {
+      if (cfg.trafficPattern && cfg.trafficPattern !== 'NOOP')
+        return res.status(409).json({ error: 'Could not read the applied Mieru traffic pattern' });
+    }
+    res.attachment(`mieru-native-${user.username}.json`);
+    return res.json(buildNativeMieruConfig(cfg, user.username, password, trafficPattern));
   }
-  // P3 (selectable port): allow the client to pick which port from the
-  //   configured mieru range is written into server_port. Falls back to the
-  //   range start when ?port= is absent or out of range.
-  const mieruPort = pickMieruPort(req.query.port, _portStart70a, _portEnd70a);
+
+  const binding = clientMieruBinding(cfg, req.query.port, req.query.protocol);
 
   // Bug 74: align mieru outbound with the field-tested working client format
   // (Karing / sing-box mieru):
@@ -4809,9 +4993,9 @@ app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
       {
         type: 'mieru', tag: 'mieru-out',
         server: cfg.serverIp || cfg.domain,
-        server_port: mieruPort,
+        server_port: binding.port,
         // Bug 5: transport field (TCP/UDP) — not protocol
-        transport: 'TCP',
+        transport: binding.protocol,
         username: user.username, password,
         // Bug 74: string enum, not an object
         multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH'
@@ -4820,8 +5004,6 @@ app.get('/api/users/:id/config/mieru', requireAuth, (req, res) => {
     ],
     route: { final: 'mieru-out' }
   };
-  // Keep the full port range available for clients/tooling that want it.
-  void serverPorts;
   const filename = `mieru-${user.username}-${cfg.domain}.json`;
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Type', 'application/json');
@@ -4861,8 +5043,8 @@ function buildMierusLink({ username, password, host, ports, transport, multiplex
   const userinfo = `${enc(username)}:${enc(password)}`;
   const parts = [`profile=default`];
   for (const p of ports) {
-    parts.push(`port=${enc(String(p))}`);
-    parts.push(`protocol=${enc(transport || 'TCP')}`);
+    parts.push(`port=${enc(String(p.port ?? p))}`);
+    parts.push(`protocol=${enc(p.protocol || transport || 'TCP')}`);
   }
   if (multiplexing) parts.push(`multiplexing=${enc(multiplexing)}`);
   // v1.9.4: optional #fragment display label (carries the server flag). Clients
@@ -4879,22 +5061,16 @@ app.get('/api/users/:id/config/mieru-link', requireAuth, (req, res) => {
     return res.status(409).json({ error: 'Use the existing Mieru client profile' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
 
-  const _ps = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const _pe = parseInt(cfg.mieruPortEnd,   10) || 2010;
-  // Default: a single port (matches the JSON's server_port and the simple router
-  // form). ?range=1 emits every port in the configured range (mita listens on
-  // the whole range), each paired with its protocol — still canonical.
   const wantRange = String(req.query.range || '') === '1';
   const ports = wantRange
-    ? Array.from({ length: Math.max(0, _pe - _ps + 1) }, (_, i) => _ps + i)
-    : [pickMieruPort(req.query.port, _ps, _pe)];
+    ? bindingPorts(mieruBindings(cfg)).filter(binding => Object.hasOwn(cfg, 'mieruPortBindings') || binding.protocol === 'TCP')
+    : [clientMieruBinding(cfg, req.query.port, req.query.protocol)];
 
   const link = buildMierusLink({
     username: user.username,
     password,
     host: cfg.serverIp || cfg.domain,
     ports,
-    transport: 'TCP',
     multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH'
   });
   res.json({ link, username: user.username });
@@ -4981,11 +5157,8 @@ function buildUserUris(user, opts = {}) {
   const password = opts.password || user.password || 'YOUR_PASSWORD';
   const uris = [];
 
-  const _ps = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const _pe = parseInt(cfg.mieruPortEnd,   10) || 2010;
-  const mieruPort = pickMieruPort(opts.port, _ps, _pe);
 
-  if (protos.includes('naive')) {
+  if (protos.includes('naive') && hasPublicVpnHost(cfg.domain)) {
     // v1.8.8: this URI list feeds the base64 subscription consumed by
     // Shadowrocket / v2ray-style clients. Shadowrocket ignores `naive+https://`,
     // so emit its native HTTPS-proxy scheme instead (Naive == HTTP CONNECT over
@@ -5001,7 +5174,7 @@ function buildUserUris(user, opts = {}) {
     uris.push(buildMierusLink({
       username: user.username, password,
       host: cfg.serverIp || cfg.domain,
-      ports: [mieruPort], transport: 'TCP',
+      ports: [clientMieruBinding(cfg, opts.port, opts.protocol)],
       multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH',
       name: applyServerFlag(user.username)   // v1.9.4: server flag in the label
     }));
@@ -5313,9 +5486,6 @@ function buildProxyOutbounds(user, opts = {}) {
   const password = opts.password || user.password || 'YOUR_PASSWORD';
   const suffix   = opts.tagSuffix || '';
 
-  const _ps = parseInt(cfg.mieruPortStart, 10) || 2000;
-  const _pe = parseInt(cfg.mieruPortEnd,   10) || 2010;
-  const mieruPort = pickMieruPort(opts.port, _ps, _pe);
 
   const proxyOutbounds = [];
   const selectTags     = [];
@@ -5327,7 +5497,7 @@ function buildProxyOutbounds(user, opts = {}) {
   // "naive-out"/"mieru-out"/"hy2-out" as before (byte-identical for old installs).
   const tagFor = base => applyServerFlag(base) + suffix;
 
-  if (protos.includes('naive')) {
+  if (protos.includes('naive') && hasPublicVpnHost(cfg.domain)) {
     const tag = tagFor('naive-out');
     selectTags.push(tag);
     proxyOutbounds.push({
@@ -5340,12 +5510,13 @@ function buildProxyOutbounds(user, opts = {}) {
   }
   if (protos.includes('mieru') && !user.mieruHashedPassword) {
     const tag = tagFor('mieru-out');
+    const binding = clientMieruBinding(cfg, opts.port, opts.protocol);
     selectTags.push(tag);
     proxyOutbounds.push({
       type: 'mieru', tag,
       server: cfg.serverIp || cfg.domain,
-      server_port: mieruPort,
-      transport: 'TCP',
+      server_port: binding.port,
+      transport: binding.protocol,
       username: user.username, password,
       multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH'
     });
@@ -5412,7 +5583,7 @@ function buildSingboxConfig(user, opts = {}) {
   // buildProxyOutbounds() helper (so the federation endpoint emits IDENTICAL
   // outbounds). No tagSuffix here ⇒ tags are byte-identical to old installs.
   const { proxyOutbounds, selectTags } = buildProxyOutbounds(user, {
-    password: opts.password, port: opts.port
+    password: opts.password, port: opts.port, protocol: opts.protocol
   });
 
   // Fallback: if the user somehow has no proxy protocols enabled, keep the
@@ -5517,7 +5688,7 @@ app.get('/api/users/:id/config/universal', requireAuth, (req, res) => {
   // hard-coding both. The urltest selector is built from the enabled tags.
   const universalCfg = buildSingboxConfig(user, {
     password: req.query.password,
-    port: req.query.port
+    port: req.query.port, protocol: req.query.protocol
   });
   const filename = `universal-${user.username}-${cfg.domain}.json`;
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -5672,10 +5843,11 @@ app.post('/api/federation/fetch', fedLimiter, (req, res) => {
   // handing over ready outbounds, all of the peer's protocols cross the link.
   // `uris` is always included too, so an OLDER hub keeps working unchanged.
   try {
-    const uris = buildUserUris(user, { port: req.body && req.body.port });
+    const options = { port: req.body?.port, protocol: req.body?.protocol };
+    const uris = buildUserUris(user, options);
     for (const url of enabledBonusUrls(user)) uris.push(url);
     if (wantSingbox) {
-      const { proxyOutbounds } = buildProxyOutbounds(user, { port: req.body && req.body.port });
+      const { proxyOutbounds } = buildProxyOutbounds(user, options);
       return res.json({ uris, outbounds: proxyOutbounds });
     }
     return res.json({ uris });
@@ -5790,7 +5962,7 @@ app.post('/api/federation/provision', fedLimiter, (req, res) => {
       return res.json({
         ok: true, action: 'updated',
         username: updated.username,
-        subLink: token ? `${subBaseUrl()}/sub/${token}` : null,
+        subLink: userSubscriptionLink({ sub_token: token }),
         safetyBackup,
       });
     }
@@ -5836,7 +6008,7 @@ app.post('/api/federation/provision', fedLimiter, (req, res) => {
     return res.json({
       ok: true, action: result.created ? 'created' : 'updated',
       username: row.username,
-      subLink: token ? `${subBaseUrl()}/sub/${token}` : null,
+      subLink: userSubscriptionLink({ sub_token: token }),
       safetyBackup,
     });
   } catch (e) {
@@ -5995,7 +6167,7 @@ async function fetchFederatedUris(user, localUris = [], opts = {}) {
         method:  'POST',
         headers: { 'Content-Type': 'application/json',
                    'Authorization': `Bearer ${n.token}` },
-        body:    JSON.stringify({ email, port: opts.port }),
+        body:    JSON.stringify({ email, port: opts.port, protocol: opts.protocol }),
         signal:  ctrl.signal,
       });
       if (!r.ok) return [];
@@ -6055,7 +6227,7 @@ async function fetchFederatedOutbounds(user, existingTags = new Set(), opts = {}
         method:  'POST',
         headers: { 'Content-Type': 'application/json',
                    'Authorization': `Bearer ${n.token}` },
-        body:    JSON.stringify({ email, port: opts.port, format: 'singbox' }),
+        body:    JSON.stringify({ email, port: opts.port, protocol: opts.protocol, format: 'singbox' }),
         signal:  ctrl.signal,
       });
       if (!r.ok) return { idx, obs: [] };
@@ -6270,7 +6442,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
 
   if (client === 'karing') {
     // sing-box JSON (Mieru works here as a JSON outbound).
-    const singbox = buildSingboxConfig(user, { port: req.query.port });
+    const singbox = buildSingboxConfig(user, { port: req.query.port, protocol: req.query.protocol });
     // v1.9.8 FIX (federation into sing-box clients): fold in configs from peer
     // nodes for the SAME user (by email) as READY sing-box outbounds. Previously
     // we pulled the peer's URI list and translated each URI back into an
@@ -6286,7 +6458,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
           o && (o.type === 'selector' || o.type === 'urltest') && Array.isArray(o.outbounds));
         // Seed the uniqueness set with every tag already in the config.
         const existingTags = new Set(singbox.outbounds.map(o => o && o.tag).filter(Boolean));
-        const fedObs = await fetchFederatedOutbounds(user, existingTags, { port: req.query.port });
+        const fedObs = await fetchFederatedOutbounds(user, existingTags, { port: req.query.port, protocol: req.query.protocol });
         for (const ob of fedObs) {
           singbox.outbounds.push(ob);
           for (const sel of selectors) sel.outbounds.push(ob.tag);
@@ -6299,7 +6471,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
   }
 
   // Default: base64 of the newline-joined URI list (Shadowrocket / v2ray style).
-  const uris = buildUserUris(user, { port: req.query.port });
+  const uris = buildUserUris(user, { port: req.query.port, protocol: req.query.protocol });
   // v1.9.0: append THIS user's enabled personal bonus links AFTER the standard
   // Naive/Mieru/Hy2 URIs, joined with the same '\n' separator, then base64 the
   // whole thing — exactly the one-point change the feature spec calls for:
@@ -6312,7 +6484,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
   // same user (by email), de-duplicated against the local list. No email / no
   // enabled peers ⇒ fedUris is empty ⇒ output is identical to pre-federation.
   try {
-    const fedUris = await fetchFederatedUris(user, uris, { port: req.query.port });
+    const fedUris = await fetchFederatedUris(user, uris, { port: req.query.port, protocol: req.query.protocol });
     for (const url of fedUris) uris.push(url);
   } catch (e) {
     console.warn('[FED] base64 aggregation skipped:', e && e.message);
@@ -6332,6 +6504,7 @@ app.get('/api/users/:id/sub-link', requireAuth, (req, res) => {
   const token = user.sub_token;
   if (!token) return res.status(409).json({ error: 'User has no subscription token' });
   const base = subBaseUrl();
+  if (!base) return res.status(409).json({ error: 'Configure the public subscription or VPN domain first' });
   const link = userSubscriptionLink(user, base);
   res.set('Cache-Control', 'no-store').json({ link, token, base, username: user.username });
 });
@@ -6339,10 +6512,12 @@ app.get('/api/users/:id/sub-link', requireAuth, (req, res) => {
 app.post('/api/users/:id/sub-link/rotate', requireAuth, (req, res) => {
   const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  const base = subBaseUrl();
+  if (!base) return res.status(409).json({ error: 'Configure the public subscription or VPN domain first' });
   const token = crypto.randomBytes(16).toString('hex');
   if (db) db.prepare('UPDATE users SET sub_token = ? WHERE id = ?').run(token, user.id);
   else user.sub_token = token;
-  res.set('Cache-Control', 'no-store').json({ link: `${subBaseUrl()}/sub/${token}` });
+  res.set('Cache-Control', 'no-store').json({ link: userSubscriptionLink({ sub_token: token }, base) });
 });
 
 // ── v1.10.0 (PR-3b): POST /api/users/:id/federation/deploy ──────────────────
@@ -6863,10 +7038,10 @@ function collectSafeDiagnostics() {
     caddyVersionOk  = caddyVersionStr.length > 0;
   } catch { caddyVersionStr = 'unavailable'; }
 
-  const mieruPortsListening = [];
-  for (const p of [cfg.mieruPortStart, cfg.mieruPortEnd]) {
-    if (p && chkPort(p)) mieruPortsListening.push(p);
-  }
+  let boundMieruPorts;
+  try { boundMieruPorts = mitaSocketInventory().mita; } catch { /* Mita listener state is unavailable. */ }
+  let mieruPortStatus = { configured: [], listening: [], missing: null, state: 'unavailable' };
+  try { mieruPortStatus = summarizeMieruPorts(cfg, boundMieruPorts); } catch { /* Invalid saved bindings. */ }
 
   const mitaConfigSummary = fileSummary(resolvedMitaFile, state => ({
     users: Array.isArray(state.users) ? state.users.length : 0,
@@ -6890,8 +7065,11 @@ function collectSafeDiagnostics() {
     runtime: { platform: process.platform, arch: process.arch, node: process.version },
     ports: {
       naive:       chkPort(cfg.naivePort),
-      mieru:       chkPort(cfg.mieruPortStart),
-      mieruPorts:  mieruPortsListening,
+      mieru:       mieruPortStatus.listening.length > 0,
+      mieruPorts:  [...new Set(mieruPortStatus.listening.map(binding => binding.port))],
+      mieruBindings: mieruPortStatus.listening,
+      mieruPortStatus: { state: mieruPortStatus.state, configured: mieruPortStatus.configured,
+        missing: mieruPortStatus.missing },
       // Hy2 listens on UDP; chkPort uses `ss -tlnup` which covers UDP too.
       hy2:         hy2Installed() ? chkPort(cfg.hy2Port) : false,
       hy2Port:     parseInt(cfg.hy2Port, 10) || 443,
@@ -6936,19 +7114,138 @@ function collectSafeDiagnostics() {
   };
 }
 
-async function collectCompleteDiagnostics() {
+async function collectCompleteDiagnostics({ includeAcme = false } = {}) {
   const report = collectSafeDiagnostics();
-  report.network = await checkDnsTls(cfg);
+  const config = cfg;
+  const [network, acme] = await Promise.all([
+    checkDnsTls(config),
+    includeAcme ? readAcmeDiagnostics(diagnosticTargets(config).map(target => target.host)) : null,
+  ]);
+  report.network = network;
+  if (config.stack?.hy2 && report.ports.hy2Installed) report.hy2Tls = configuredHy2Tls(config.domain);
+  if (acme) report.acme = acme;
   return report;
 }
 
+let certificateSnapshot;
+let certificateRenewal;
+const tlsRenewalCooldown = 15 * 60_000;
+const caddyTlsFiles = { caddy: resolvedCaddyBin, caddyFile: resolvedCaddyFile, dataHome: '/var/lib/caddy' };
+
+function reloadCaddyForTls({ body }, res) {
+  const result = body.initial
+    ? applyCaddyConfig({ reloadOnly: true })
+    : applyCaddyTransaction(body.content, { reloadOnly: true });
+  res.json({ ok: result.ok });
+}
+
+app.get('/api/certificates/renew', requireAuth, (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ operation: certificateRenewal || null });
+});
+
+app.post('/api/certificates/renew', requireAuth, (req, res) => {
+  const { host, port, action = 'renew' } = req.body || {};
+  if (!['issue', 'renew'].includes(action)) return res.status(400).json({ error: 'invalid_action' });
+  const isConfigured = () => hasPublicVpnHost(host) &&
+    diagnosticTargets(cfg).some(target => target.host === host && target.port === port);
+  if (!isConfigured()) return res.status(400).json({ error: 'invalid_domain' });
+  if (certificateRenewal && !certificateRenewal.finishedAt) {
+    return res.status(409).json({ error: 'renewal_in_progress' });
+  }
+  const now = Date.now();
+  const clockFile = path.join(path.dirname(cfg.dbPath), '.tls-renew-' +
+    crypto.createHash('sha256').update(host).digest('hex'));
+  const readDeadline = () => {
+    try { return Number(fs.readFileSync(clockFile, 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
+  };
+  const writeDeadline = deadline => fs.writeFileSync(clockFile, String(deadline), { mode: 0o600 });
+  try {
+    const deadline = readDeadline();
+    if (deadline > now) {
+      res.setHeader('Retry-After', String(Math.ceil((deadline - now) / 1000)));
+      return res.status(429).json({ error: 'renewal_cooldown' });
+    }
+    writeDeadline(now + tlsRenewalCooldown);
+  } catch { return res.status(503).json({ error: 'renewal_unavailable' }); }
+  const operation = { host, port, action, phase: 'preparing', startedAt: new Date(now).toISOString() };
+  certificateRenewal = operation;
+  const uidOrGid = async option => {
+    const { stdout } = await execFileAsync('id', [option, 'caddy'], { timeout: 3000 });
+    const value = Number(stdout.trim());
+    if (!Number.isInteger(value) || value <= 0) throw new Error('Invalid Caddy account');
+    return value;
+  };
+  Promise.resolve().then(async () => {
+    const options = { ...caddyTlsFiles, host, port, stillConfigured: isConfigured,
+      withConfigLock: enqueueConfigOperation, progress: phase => { operation.phase = phase; } };
+    const apply = async body => (await runApplyWorker('reloadCaddyForTls', { body })).response.body;
+    if (action === 'issue') {
+      operation.result = await issueManagedTls({ ...options, reload: () => apply({ initial: true }) });
+      operation.phase = 'verified';
+      return;
+    }
+    const [uid, gid] = await Promise.all([uidOrGid('-u'), uidOrGid('-g')]);
+    operation.result = await renewManagedTls({
+      ...options, workerIdentity: { uid, gid }, applyConfig: content => apply({ content }),
+    });
+    operation.phase = 'verified';
+  }).catch(error => {
+    operation.phase = 'failed';
+    const safeCodes = ['unsupported_config', 'no_working_pair', 'worker_failed', 'timeout',
+      'acme_refused', 'untrusted_replacement', 'replacement_not_newer', 'config_changed',
+      'awaiting_cache', 'reload_failed', 'restore_failed', 'pair_exists'];
+    operation.error = safeCodes.includes(error.code) ? error.code : 'renewal_unavailable';
+    operation.reason = error.reason || null;
+    operation.previousStillServed = error.previousStillServed === true;
+    if (error.reason === 'rate_limit') {
+      try { writeDeadline(Date.now() + 60 * 60_000); } catch { /* The initial cooldown still applies. */ }
+    }
+  }).finally(() => {
+    certificateSnapshot = undefined;
+    operation.finishedAt = new Date().toISOString();
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(202).json({ operation });
+});
+
+app.get('/api/certificates/status', requireAuth, async (_req, res, next) => {
+  const config = cfg;
+  const targets = diagnosticTargets(config);
+  const closedHost = !config.exposePanel && String(config.panelDomain || '').trim().toLowerCase().replace(/\.$/, '');
+  const closedPanel = closedHost && hasPublicVpnHost(closedHost) &&
+    !targets.some(target => target.host === closedHost && target.port === 443)
+    ? { host: closedHost, port: 443, roles: ['Panel'], inactive: true } : null;
+  const key = JSON.stringify([config.serverIp, targets, closedPanel]);
+  if (certificateSnapshot?.key !== key || Date.now() >= certificateSnapshot.expires) {
+    const snapshot = { key, expires: Date.now() + 60_000 };
+    snapshot.result = Promise.all([
+      checkDnsTls(config), readAcmeDiagnostics(targets.map(target => target.host)),
+    ]).then(async ([network, acme]) => {
+      const endpoints = closedPanel ? [...network, closedPanel] : network;
+      const disk = await inspectCaddyDisks({ ...caddyTlsFiles, targets: endpoints });
+      return { network: endpoints.map((target, index) => ({ ...target, disk: disk[index] })),
+        acme, checkedAt: new Date().toISOString() };
+    });
+    certificateSnapshot = snapshot;
+  }
+  const snapshot = certificateSnapshot;
+  res.setHeader('Cache-Control', 'no-store');
+  try { res.json(await snapshot.result); }
+  catch (error) {
+    if (certificateSnapshot === snapshot) certificateSnapshot = undefined;
+    next(error);
+  }
+});
+
 app.get('/api/diagnostics', requireAuth, async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(await collectCompleteDiagnostics());
+  res.json(await collectCompleteDiagnostics({ includeAcme: true }));
 });
 
 app.get('/api/diagnostics/export', requireAuth, async (_req, res) => {
-  const report = await collectCompleteDiagnostics();
+  const report = await collectCompleteDiagnostics({ includeAcme: true });
   const dateTag = report.generatedAt.slice(0, 10);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Type', 'application/json');

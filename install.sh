@@ -115,18 +115,21 @@ github_read_token() {
 NON_INTERACTIVE=false
 FORCE_INSTALL=false
 PRESERVE_MIERU=false
+SUBSCRIPTION_BASE_URL=
 
 parse_install_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --non-interactive|--force|-y) NON_INTERACTIVE=true; FORCE_INSTALL=true ;;
       --domain)         INPUT_DOMAIN="${2:-}";          shift ;;
+      --sub-domain)     INPUT_SUB_DOMAIN="${2:?--sub-domain requires a hostname}"; shift ;;
       --email)          INPUT_EMAIL="${2:-}";           shift ;;
       --admin-user)     INPUT_ADMIN_USER="${2:-}";      shift ;;
       --admin-pass)     INPUT_ADMIN_PASS="${2:-}";      shift ;;
       --naive-port)     INPUT_NAIVE_PORT="${2:-}";      shift ;;
       --mieru-start)    INPUT_MIERU_START="${2:-}";     shift ;;
       --mieru-end)      INPUT_MIERU_END="${2:-}";       shift ;;
+      --mieru-bindings) INPUT_MIERU_BINDINGS="${2:?--mieru-bindings requires a JSON file}"; shift ;;
       --preserve-mieru) PRESERVE_MIERU=true ;;
       --fake-site-url)  INPUT_FAKE_SITE_URL="${2:-}";   shift ;;
       --probe-secret)   INPUT_PROBE_SECRET="${2:-}";    shift ;;
@@ -140,7 +143,7 @@ parse_install_args() {
         case "${2:-ru}" in en) LANG_RU=false ;; *) LANG_RU=true ;; esac
         shift ;;
       --help|-h)
-        echo "Usage: bash install.sh [--non-interactive] [--domain DOMAIN] [--email EMAIL]"
+        echo "Usage: bash install.sh [--non-interactive] [--domain DOMAIN] [--sub-domain DOMAIN] [--email EMAIL]"
         echo "                       [--admin-user USER] [--admin-pass PASS]"
         echo "                       [--naive-port PORT] [--mieru-start PORT] [--mieru-end PORT]"
         echo "                       [--preserve-mieru]"
@@ -389,6 +392,24 @@ install_mieru() {
 }
 
 # ── Interactive / non-interactive config gathering ────────────────────────────
+set_subscription_domain() {
+  local host="${1,,}"
+  local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+  [[ -n "$host" ]] || return 0
+  host="${host%.}"
+  if [[ ${#host} -gt 253 || ! "$host" =~ ^${label}(\.${label})+$ || ! "$host" =~ \.[a-z][a-z0-9-]*$ ]]; then
+    die "$(t 'Укажите DNS-имя для подписок без схемы, порта и пути' 'Specify a subscription DNS hostname without a scheme, port or path')"
+  fi
+  SUBSCRIPTION_BASE_URL="https://$host"
+}
+
+require_vpn_domain() {
+  case "${1,,}" in
+    localhost|localhost.|127.*|0.0.0.0|::|::1|'[::]'|'[::1]')
+      die "$(t 'Укажите публичный адрес VPN для клиентских профилей' 'Specify a public VPN address for client profiles')" ;;
+  esac
+}
+
 gather_config() {
   log_step "$(t 'Настройка' 'Configuration')"
 
@@ -428,6 +449,12 @@ gather_config() {
   read -rp "$(echo -e "${CYAN}$(t 'Домен' 'Domain')${NC} (e.g. vpn.example.com): ")" INPUT_DOMAIN
   [[ -z "${INPUT_DOMAIN:-}" ]] && die "$(t 'Домен не может быть пустым' 'Domain cannot be empty')"
   DOMAIN="$INPUT_DOMAIN"
+  require_vpn_domain "$DOMAIN"
+
+  if [[ ! -v INPUT_SUB_DOMAIN ]]; then
+    read -rp "$(t 'Домен подписок (Enter — использовать домен VPN)' 'Subscription domain (Enter to use the VPN domain)'): " INPUT_SUB_DOMAIN
+    set_subscription_domain "$INPUT_SUB_DOMAIN"
+  fi
 
   # Email for ACME
   read -rp "$(echo -e "${CYAN}Email $(t 'для ACME/TLS (Caddy)' 'for ACME/TLS (Caddy)')${NC}: ")" INPUT_EMAIL
@@ -443,11 +470,13 @@ gather_config() {
 
   # Mieru port range
   echo ""
-  echo -e "${YELLOW}$(t 'Mieru использует диапазон портов TCP. По умолчанию: 2012-2022' \
+  if [[ -z "${INPUT_MIERU_BINDINGS:-}" ]]; then
+    echo -e "${YELLOW}$(t 'Mieru использует диапазон портов TCP. По умолчанию: 2012-2022' \
                        'Mieru uses a TCP port range. Default: 2012-2022')${NC}"
-  read -rp "$(echo -e "${CYAN}$(t 'Начальный порт Mieru' 'Mieru start port')${NC} [2012]: ")" INPUT_MIERU_START
+    read -rp "$(echo -e "${CYAN}$(t 'Начальный порт Mieru' 'Mieru start port')${NC} [2012]: ")" INPUT_MIERU_START
+    read -rp "$(echo -e "${CYAN}$(t 'Конечный порт Mieru' 'Mieru end port')${NC}  [2022]: ")" INPUT_MIERU_END
+  fi
   MIERU_PORT_START="${INPUT_MIERU_START:-2012}"
-  read -rp "$(echo -e "${CYAN}$(t 'Конечный порт Mieru' 'Mieru end port')${NC}  [2022]: ")" INPUT_MIERU_END
   MIERU_PORT_END="${INPUT_MIERU_END:-2022}"
   for p in "$MIERU_PORT_START" "$MIERU_PORT_END"; do
     if ! [[ "$p" =~ ^[0-9]+$ ]] || (( p < 1025 || p > 65535 )); then
@@ -756,6 +785,7 @@ write_caddyfile() {
       CADDY_USERS_JSON="$naive_users_json" \
       CADDY_ADMIN_EMAIL="$ADMIN_EMAIL" \
       CADDY_DOMAIN="$DOMAIN" \
+      CADDY_SUB_BASE_URL="$SUBSCRIPTION_BASE_URL" \
       CADDY_NAIVE_PORT="$NAIVE_PORT" \
       CADDY_FAKE_SITE_DIR="$FAKE_SITE_DIR" \
       CADDY_FAKE_SITE_URL="${FAKE_SITE_URL:-}" \
@@ -775,6 +805,7 @@ write_caddyfile() {
         const cfg = {
           adminEmail:  E.CADDY_ADMIN_EMAIL || "",
           domain:      E.CADDY_DOMAIN || "",
+          subBaseUrl:  E.CADDY_SUB_BASE_URL || "",
           naivePort:   parseInt(E.CADDY_NAIVE_PORT, 10) || 8443,
           fakeSiteDir: E.CADDY_FAKE_SITE_DIR || "",
           fakeSiteUrl: E.CADDY_FAKE_SITE_URL || "",
@@ -800,6 +831,9 @@ write_caddyfile() {
 
   # Fallback: render inline (identical rules — used before panel is installed)
   if [[ -z "${caddyfile_content:-}" ]]; then
+    if [[ -n "$SUBSCRIPTION_BASE_URL" && "${SUBSCRIPTION_BASE_URL#https://}" != "${DOMAIN,,}" ]]; then
+      die "$(t 'Не удалось сгенерировать отдельный маршрут подписок' 'Could not render the separate subscription route')"
+    fi
     # Bug 23: placeholder uses  basic_auth <user> <pass>  (no bare keyword)
     local placeholder_user="_placeholder_install"
     local placeholder_pass
@@ -1016,6 +1050,41 @@ SVCCADDY
 }
 
 # ── Mieru initial state file ──────────────────────────────────────────────────
+prepare_mieru_bindings() {
+  if [[ -z "${INPUT_MIERU_BINDINGS:-}" ]]; then return; fi
+  if [[ -n "${INPUT_MIERU_START:-}${INPUT_MIERU_END:-}" ]]; then
+    die 'Use either --mieru-bindings or --mieru-start/--mieru-end'
+  fi
+  MIERU_BINDINGS_JSON=$(node -e '
+    const [modulePath, file, naivePort, preserve] = process.argv.slice(1);
+    const { normalizeMieruBindings, bindingIncludes, bindingPorts, mitaSocketInventory } = require(modulePath);
+    const bindings = normalizeMieruBindings(JSON.parse(require("fs").readFileSync(file, "utf8")));
+    if ([80, 443, 3000, Number(naivePort)].some(port => bindingIncludes(bindings, "TCP", port)))
+      throw new Error("A Mieru TCP binding conflicts with a panel port");
+    const { mita, other } = mitaSocketInventory();
+    const expected = bindingPorts(bindings).map(({ protocol, port }) => `${protocol}:${port}`);
+    if (preserve === "true") {
+      const state = JSON.parse(require("node:child_process").execFileSync("mita", ["describe", "config"],
+        { encoding: "utf8", timeout: 5000 }));
+      const live = bindingPorts(state.portBindings).map(({ protocol, port }) => `${protocol}:${port}`);
+      if (JSON.stringify(expected) !== JSON.stringify(live) || !expected.every(key => mita.has(key) && !other.has(key)))
+        throw new Error("The requested bindings must match the listeners of the active Mita service");
+    } else {
+      const conflict = expected.find(key => mita.has(key) || other.has(key));
+      if (conflict) throw new Error(`Mieru binding ${conflict} is already in use`);
+    }
+    process.stdout.write(JSON.stringify(bindings));
+  ' "$PANEL_DIR/server/mieruBindings.js" "$INPUT_MIERU_BINDINGS" "$NAIVE_PORT" "$PRESERVE_MIERU") || die 'Could not use the requested Mieru bindings'
+}
+
+describe_mieru_ports() {
+  if [[ -n "${MIERU_BINDINGS_JSON:-}" ]]; then
+    jq -r 'map(.protocol + " " + ((.portRange // .port) | tostring)) | join(", ")' <<< "$MIERU_BINDINGS_JSON"
+  else
+    printf '%s-%s/TCP\n' "${MIERU_PORT_START:-2012}" "${MIERU_PORT_END:-2022}"
+  fi
+}
+
 write_mita_state() {
   log_step "$(t 'Запись начального конфига Mieru' 'Writing initial Mieru state')"
   mkdir -p "$(dirname "$MITA_STATE_FILE")"
@@ -1024,18 +1093,18 @@ write_mita_state() {
   # are passed as env-var data, never interpolated into the script source.
   MITA_PORT_START="$MIERU_PORT_START" \
   MITA_PORT_END="$MIERU_PORT_END" \
+  MITA_BINDINGS_JSON="${MIERU_BINDINGS_JSON:-}" \
   MITA_OUT="$MITA_STATE_FILE" \
   node -e '
     const fs = require("fs");
     const E = process.env;
-    const start = parseInt(E.MITA_PORT_START, 10);
-    const end   = parseInt(E.MITA_PORT_END, 10);
-    const portBindings = [];
-    for (let p = start; p <= end; p++) portBindings.push({ port: p, protocol: "TCP" });
+    const settings = { mieruPortStart: E.MITA_PORT_START, mieruPortEnd: E.MITA_PORT_END };
+    if (E.MITA_BINDINGS_JSON) settings.mieruPortBindings = JSON.parse(E.MITA_BINDINGS_JSON);
+    const portBindings = require(process.argv[1]).mieruBindings(settings);
     const cfg = { portBindings, users: [], loggingLevel: "INFO", mtu: 1400,
       dns: { dualStack: "PREFER_IPv4" } };
     fs.writeFileSync(E.MITA_OUT, JSON.stringify(cfg, null, 2), { encoding: "utf8" });
-  ' || die "$(t 'Не удалось записать mita state' 'Failed to write mita state')"
+  ' "$PANEL_DIR/server/mieruBindings.js" || die "$(t 'Не удалось записать mita state' 'Failed to write mita state')"
   chmod 600 "$MITA_STATE_FILE"
   log_info "$(t "Mita state file → $MITA_STATE_FILE ✓" "Mita state file → $MITA_STATE_FILE ✓")"
 }
@@ -1107,7 +1176,13 @@ setup_ufw() {
   ufw allow 80/tcp comment "ACME HTTP-01 + redir HTTPS"
   ufw allow "${NAIVE_PORT}/tcp" comment "CaddyNaive HTTPS"
   # Bug 7: single-port safe helper
-  if ! $PRESERVE_MIERU; then
+  if [[ -n "${MIERU_BINDINGS_JSON:-}" ]]; then
+    local start end protocol rules
+    rules=$(jq -r '.[] | if .port then [.port,.port,.protocol] else [(.portRange | split("-")[]) , .protocol] end | @tsv' <<< "$MIERU_BINDINGS_JSON")
+    while IFS=$'\t' read -r start end protocol; do
+      _ufw_mieru_rule "$start" "$end" "${protocol,,}" "Mieru $protocol"
+    done <<< "$rules"
+  elif ! $PRESERVE_MIERU; then
     _ufw_mieru_rule "$MIERU_PORT_START" "$MIERU_PORT_END" tcp "Mieru TCP"
     _ufw_mieru_rule "$MIERU_PORT_START" "$MIERU_PORT_END" udp "Mieru UDP"
   fi
@@ -1224,6 +1299,7 @@ write_config_json() {
   case "$(printf '%s' "$USE_UFW"      | tr '[:lower:]' '[:upper:]')" in Y|Д|ДА|YES) _use_ufw_bool=1 ;;      *) _use_ufw_bool=0 ;; esac
 
   CFG_DOMAIN="$DOMAIN" \
+  CFG_SUB_BASE_URL="$SUBSCRIPTION_BASE_URL" \
   CFG_SERVER_IP="$server_ip" \
   CFG_ADMIN_EMAIL="$ADMIN_EMAIL" \
   CFG_ADMIN_USER="$ADMIN_USER" \
@@ -1231,6 +1307,7 @@ write_config_json() {
   CFG_NAIVE_PORT="$NAIVE_PORT" \
   CFG_MIERU_PORT_START="$MIERU_PORT_START" \
   CFG_MIERU_PORT_END="$MIERU_PORT_END" \
+  CFG_MIERU_BINDINGS="${MIERU_BINDINGS_JSON:-}" \
   CFG_MIERU_ADOPTION_PENDING="$PRESERVE_MIERU" \
   CFG_EXPOSE_PANEL="$_expose_panel_bool" \
   CFG_USE_UFW="$_use_ufw_bool" \
@@ -1257,6 +1334,7 @@ write_config_json() {
     const num = (v, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : d; };
     const data = {
       domain:         E.CFG_DOMAIN || "",
+      subBaseUrl:     E.CFG_SUB_BASE_URL || "",
       serverIp:       E.CFG_SERVER_IP || "",
       adminEmail:     E.CFG_ADMIN_EMAIL || "",
       adminUser:      E.CFG_ADMIN_USER || "",
@@ -1300,6 +1378,7 @@ write_config_json() {
       version:        E.CFG_VERSION || "",
       installedAt:    E.CFG_INSTALLED_AT || ""
     };
+    if (E.CFG_MIERU_BINDINGS) data.mieruPortBindings = JSON.parse(E.CFG_MIERU_BINDINGS);
     fs.writeFileSync(E.CFG_OUT, JSON.stringify(data, null, 2), { encoding: "utf8" });
     fs.chmodSync(E.CFG_OUT, 0o600);
   ' || die "$(t 'Не удалось записать config.json' 'Failed to write config.json')"
@@ -1666,6 +1745,7 @@ write_admin_report() {
     echo "Generated:           $(date --iso-8601=seconds)"
     echo "Panel version:       ${CURRENT_VERSION:-unknown}"
     echo "Server domain:       ${DOMAIN:-unknown}"
+    echo "Subscription URL:    ${SUBSCRIPTION_BASE_URL:-https://${DOMAIN:-unknown}}"
     echo "Panel URL:           $panel_url"
     echo "Panel username:      ${ADMIN_USER:-unknown}"
     echo "Panel password:      ${ADMIN_PASS:-unknown}"
@@ -1675,7 +1755,7 @@ write_admin_report() {
     fi
     echo "Probe secret:        ${PROBE_SECRET:-unknown}"
     echo "NaiveProxy:          ${DOMAIN:-unknown}:${NAIVE_PORT:-443}/tcp"
-    echo "Mieru:               ${DOMAIN:-unknown}:${MIERU_PORT_START:-2012}-${MIERU_PORT_END:-2022}/tcp"
+    echo "Mieru:               ${DOMAIN:-unknown} — $(describe_mieru_ports)"
     echo "Install log:         $INSTALL_LOG"
     echo "Recovery command:    sudo bash ${PANEL_DIR}/scripts/recover_access.sh"
   } > "$ADMIN_REPORT"
@@ -1701,7 +1781,7 @@ print_banner() {
   echo -e "  ${BOLD}$(t 'Домен' 'Domain'):${NC}              $DOMAIN"
   echo -e "  ${BOLD}$(t 'IP сервера' 'Server IP'):${NC}          $server_ip"
   echo -e "  ${BOLD}$(t 'Порт NaiveProxy (Caddy)' 'NaiveProxy port (Caddy)'):${NC}  $NAIVE_PORT"
-  echo -e "  ${BOLD}$(t 'Порты Mieru' 'Mieru ports'):${NC}        $MIERU_PORT_START-$MIERU_PORT_END (TCP)"
+  echo -e "  ${BOLD}$(t 'Порты Mieru' 'Mieru ports'):${NC}        $(describe_mieru_ports)"
   echo -e "  ${BOLD}$(t 'Probe secret' 'Probe secret'):${NC}       ${PROBE_SECRET}"
   echo -e "  ${BOLD}$(t 'Fake site' 'Fake site'):${NC}          $FAKE_SITE_DIR"
   echo ""
@@ -1778,6 +1858,8 @@ smoke_test_outbound() {
 # ── Main ──────────────────────────────────────────────────────────────────────
 main() {
   parse_install_args "$@"
+  require_vpn_domain "${INPUT_DOMAIN:-}"
+  set_subscription_domain "${INPUT_SUB_DOMAIN:-}"
 
   select_language
   check_os
@@ -1798,6 +1880,9 @@ main() {
   install_caddy_naive
   if ! $PRESERVE_MIERU; then install_mieru; fi
   gather_config
+  if [[ "${EXPOSE_PANEL_BOOL:-0}" == "1" && "$SUBSCRIPTION_BASE_URL" == "https://${PANEL_DOMAIN,,}" ]]; then
+    die "$(t 'Домены панели и подписок должны различаться' 'Panel and subscription domains must differ')"
+  fi
   write_admin_report "installation in progress"
   setup_fake_site
   setup_panel_stub
@@ -1806,6 +1891,7 @@ main() {
   # --expose cannot silently fall back to the legacy inline template that has
   # no external panel block.
   install_panel
+  prepare_mieru_bindings
   # Canonical VertaFlux storage with compatibility links for older helpers and
   # rollback releases. Existing data is moved, never copied or merged.
   bash "$PANEL_DIR/scripts/migrate_storage.sh"

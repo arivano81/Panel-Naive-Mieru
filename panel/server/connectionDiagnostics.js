@@ -21,7 +21,7 @@ function buildUserConnectionDiagnostics(user, config, diagnostics, access, hy2On
       listening: !!diagnostics.ports?.mieru, identity: commonIdentity, network: !!network.dnsOk },
     hy2: { installed: !!diagnostics.ports?.hy2Installed,
       service: diagnostics.services?.hysteria2 === 'active', listening: !!diagnostics.ports?.hy2,
-      identity: commonIdentity, network: !!(network.dnsOk && network.certificate?.ok) },
+      identity: commonIdentity, network: !!(network.dnsOk && diagnostics.hy2Tls?.state === 'matches') },
     vless: { installed: !!config.stack?.vless, service: diagnostics.services?.xray === 'active',
       listening: !!diagnostics.ports?.vless, identity: !!user.vless_uuid,
       network: !!(network.dnsOk && network.certificate?.ok) },

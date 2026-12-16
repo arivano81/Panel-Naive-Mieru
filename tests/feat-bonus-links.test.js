@@ -54,14 +54,11 @@ const NAMES = ['normalizeBonusLinks', 'enabledBonusUrls',
 
 const sandbox = {
   ...require('../panel/server/vlessProfiles'),
+  ...require('../panel/server/publicEndpoints'),
   encodeURIComponent,
   parseInt, parseFloat, Number, Math, Buffer, isNaN, Array, Date, JSON,
   crypto: require('crypto'),
-  pickMieruPort(requested, start, end) {
-    const p = parseInt(requested, 10);
-    if (Number.isInteger(p) && p >= start && p <= end) return p;
-    return start;
-  },
+  ...require('../panel/server/mieruBindings'),
   cfg: {
     domain: 'sv.example.com',
     serverIp: '87.120.196.141',

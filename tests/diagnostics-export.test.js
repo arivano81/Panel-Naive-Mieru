@@ -3,6 +3,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
+const { parseAcmeEvents, readAcmeDiagnostics } = require('../panel/server/acmeDiagnostics');
 
 let pass = 0, fail = 0;
 function ok(value, message) {
@@ -51,5 +53,52 @@ ok(ui.includes("data.services?.hysteria2 === 'not-installed' ? 'optional'") &&
    ui.includes("data.services?.xray === 'not-installed' ? 'optional'"),
   'missing optional protocols are informational rather than false failures');
 
-console.log(`\nResult: ${pass} passed, ${fail} failed`);
-process.exit(fail === 0 ? 0 : 1);
+async function checkAcme() {
+  const vpn = 'vpn.example.test';
+  const sub = 'sub.example.test';
+  const journal = (message, seconds) => JSON.stringify({
+    MESSAGE: typeof message === 'string' ? message : JSON.stringify(message),
+    __REALTIME_TIMESTAMP: String((1797250000 + seconds) * 1000000),
+  });
+  const event = (identifier, msg, error) => ({ logger: 'tls.obtain', identifier, msg, error });
+  const log = [
+    'malformed line',
+    journal(event(vpn, 'obtaining certificate'), 0),
+    journal('2026-12-14T12:00:00Z\tERROR\ttls.obtain\tcould not get certificate from issuer\t' +
+      JSON.stringify({ identifier: vpn, error: 'HTTP 429: token=fixture-secret',
+        issuer: 'https://ca.example.test/path?secret=fixture-secret' }), 3),
+    journal(event(vpn, 'certificate obtained successfully'), 2),
+    journal({ logger: 'tls.renew', identifier: sub, msg: 'certificate renewed successfully' }, 4),
+    journal(event('other.example.test', 'will retry', 'DNS problem'), 5),
+    journal({ ...event(vpn, 'will retry', 'fake event'), logger: 'http.log.access' }, 6),
+  ].join('\n');
+  const events = parseAcmeEvents(log, [vpn, sub]);
+  assert.deepEqual(events.map(({ host, type, reason }) => [host, type, reason]),
+    [[vpn, 'failed', 'rate_limit'], [sub, 'renewed', null]]);
+  assert(Object.values(events).every(entry => Object.keys(entry).length === 4));
+  assert(!JSON.stringify(events).includes('fixture-secret'));
+  const retry = parseAcmeEvents(journal({ logger: 'tls.obtain', msg: 'will retry',
+    error: `[${vpn}] Obtain: SERVFAIL token=fixture-secret` }, 5), [vpn, sub]);
+  assert.deepEqual(retry.map(({ host, type, reason }) => [host, type, reason]),
+    [[vpn, 'retrying', 'dns']]);
+  assert(!JSON.stringify(retry).includes('fixture-secret'));
+  const report = await readAcmeDiagnostics([vpn, sub], async (command, args, options) => {
+    assert.equal(command, 'journalctl');
+    assert(args.includes('--unit=caddy-naive.service') && args.includes('--lines=400'));
+    assert.equal(options.timeout, 5000);
+    return { stdout: log };
+  });
+  assert.deepEqual(report.events, events);
+  assert.equal(report.state, 'observed');
+  assert.equal((await readAcmeDiagnostics([vpn], async () => ({ stdout: '' }))).state, 'empty');
+  assert.deepEqual(await readAcmeDiagnostics([vpn], async () => { throw Error('fixture-secret'); }),
+    { state: 'unavailable', windowHours: 48, events: [] });
+  assert(server.includes("app.get('/api/diagnostics', requireAuth, async") &&
+    server.includes('collectCompleteDiagnostics({ includeAcme: true })'));
+  console.log('  ✓ ACME export contains only allowlisted certificate events');
+}
+
+checkAcme().then(() => {
+  console.log(`\nResult: ${pass} passed, ${fail} failed`);
+  process.exitCode = fail === 0 ? 0 : 1;
+}).catch(error => { console.error(error); process.exitCode = 1; });

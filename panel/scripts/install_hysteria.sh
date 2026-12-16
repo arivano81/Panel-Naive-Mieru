@@ -380,24 +380,7 @@ TLSBLK
 systemctl reset-failed hysteria-server >/dev/null 2>&1 || true
 systemctl restart hysteria-server >/dev/null 2>&1 || true
 
-# Успех — переключиться на постоянный cert-watcher и погасить self-heal.
-cat > /etc/systemd/system/caddy-cert-watcher.path << WEOF
-[Unit]
-Description=Watch Caddy cert for changes -> restart hysteria-server
-[Path]
-PathModified=\${CDIR}
-[Install]
-WantedBy=multi-user.target
-WEOF
-cat > /etc/systemd/system/caddy-cert-watcher.service << 'WSEOF'
-[Unit]
-Description=Restart hysteria-server on Caddy cert change
-[Service]
-Type=oneshot
-ExecStart=/bin/systemctl restart hysteria-server.service
-WSEOF
-systemctl daemon-reload >/dev/null 2>&1 || true
-systemctl enable --now caddy-cert-watcher.path >/dev/null 2>&1 || true
+# The certificate helper installed the access watcher.
 systemctl disable --now hy2-cert-selfheal.timer >/dev/null 2>&1 || true
 SELFHEALEOF
     chmod +x /usr/local/bin/hy2-cert-selfheal.sh
@@ -447,31 +430,7 @@ tls:
   key:  ${CADDY_CERT_DIR}/${DOMAIN}.key
 HYTLSEOF
 
-    # Watcher: при обновлении сертификата Caddy → рестарт Hy2.
-    cat > /etc/systemd/system/caddy-cert-watcher.path << WATCHEOF
-[Unit]
-Description=Watch Caddy cert for changes -> restart hysteria-server
-
-[Path]
-PathModified=${CADDY_CERT_DIR}
-
-[Install]
-WantedBy=multi-user.target
-WATCHEOF
-
-    cat > /etc/systemd/system/caddy-cert-watcher.service << 'WATCHSVCEOF'
-[Unit]
-Description=Restart hysteria-server on Caddy cert change
-
-[Service]
-Type=oneshot
-ExecStart=/bin/systemctl restart hysteria-server.service
-WATCHSVCEOF
-
-    systemctl daemon-reload
-    systemctl enable caddy-cert-watcher.path >/dev/null 2>&1 || true
-    systemctl start  caddy-cert-watcher.path >/dev/null 2>&1 || true
-    log "✅ caddy-cert-watcher настроен"
+    # The certificate helper installs the access watcher with the service unit.
   fi
 
 else

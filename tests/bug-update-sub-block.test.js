@@ -67,6 +67,8 @@ ok(withSub.includes('handle /api/federation/*') && withSub.includes('handle /sub
    'render() WITH subBaseUrl exposes /sub/* and /api/federation/*');
 
 const noSub = tpl.render({ ...base, subBaseUrl: '' }, users);
+ok(tpl.render({ ...base, subBaseUrl: 'https://' + base.domain }, users) === noSub,
+   'the common domain keeps the original subscription route without a duplicate site');
 ok(!noSub.includes('sub.example.com {'),
    'render() WITHOUT subBaseUrl emits NO sub host (single-server unaffected)');
 

@@ -1,0 +1,128 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const { createServer } = require('node:http');
+const http2 = require('node:http2');
+const { request } = require('node:https');
+const net = require('node:net');
+const path = require('node:path');
+const tls = require('node:tls');
+const { setTimeout: delay } = require('node:timers/promises');
+const { render } = require('../panel/server/caddyTemplate');
+const { checkDnsTls } = require('../panel/server/networkDiagnostics');
+
+const [binary, work] = process.argv.slice(2);
+const host = '127.0.0.1';
+const vpn = 'vpn.vertaflux.test';
+const subscription = 'sub.vertaflux.test';
+const admin = 'panel.vertaflux.test';
+const profilePath = '/sub/canary-token';
+const profile = JSON.stringify({ outbounds: [{ type: 'http', server: vpn, server_port: 443, tls: { enabled: true } }] });
+const panelPage = 'CANARY_PANEL';
+const panel = createServer((req, res) => {
+  if (req.url === profilePath) res.end(profile);
+  else res.end(panelPage);
+});
+const echo = net.createServer(socket => socket.pipe(socket));
+
+function httpsGet(servername, url = '/') {
+  return new Promise((resolve, reject) => {
+    const req = request({ host, servername, path: url, headers: { Host: servername },
+      signal: AbortSignal.timeout(1500) }, async res => {
+      try {
+        res.setEncoding('utf8');
+        let body = '';
+        for await (const chunk of res) body += chunk;
+        resolve({ status: res.statusCode, body });
+      } catch (error) { reject(error); }
+    });
+    req.once('error', reject);
+    req.end();
+  });
+}
+
+async function checkTunnel(profileBody) {
+  const { server, server_port: port } = JSON.parse(profileBody).outbounds[0];
+  const connection = http2.connect(`https://${server}:${port}`, {
+    createConnection: () => tls.connect({ host, port, servername: server, ALPNProtocols: ['h2'] }),
+  });
+  connection.on('error', () => {});
+  try {
+    const stream = connection.request({ ':method': 'CONNECT', ':authority': `${host}:${echo.address().port}`,
+      'proxy-authorization': `Basic ${Buffer.from('canary:canary-password').toString('base64')}` }, { endStream: false });
+    stream.on('error', () => {});
+    const [headers] = await once(stream, 'response', { signal: AbortSignal.timeout(3000) });
+    assert.equal(headers[':status'], 200);
+    const reply = once(stream, 'data', { signal: AbortSignal.timeout(3000) });
+    stream.write('through-the-vpn');
+    assert.equal(String((await reply)[0]), 'through-the-vpn');
+  } finally { connection.destroy(); }
+}
+
+async function checkTopology(sub, exposePanel) {
+  const site = path.join(work, 'site');
+  const cfg = { domain: vpn, subBaseUrl: `https://${sub}`, panelDomain: admin, exposePanel,
+    webBasePath: 'canary-panel', adminEmail: 'admin@vertaflux.test', panelPort: panel.address().port,
+    fakeSiteDir: site, panelStubPage: path.join(site, 'index.html'), logFile: path.join(work, 'access.log') };
+  const caddyfile = path.join(work, 'Public.Caddyfile');
+  // Use only the fixture certificate and echo server in this isolated runner.
+  fs.writeFileSync(caddyfile, render(cfg, [{ username: 'canary', password: 'canary-password' }])
+    .replaceAll(`tls ${cfg.adminEmail}`, `tls ${work}/tls.crt ${work}/tls.key`)
+    .replace('forward_proxy {', 'forward_proxy {\n    acl {\n      allow 127.0.0.1/32\n    }'));
+  const log = fs.openSync(path.join(work, 'public-caddy.log'), 'w');
+  const caddy = spawn(binary, ['run', '--config', caddyfile, '--adapter', 'caddyfile'],
+    { stdio: ['ignore', log, log], env: { ...process.env, XDG_DATA_HOME: work } });
+  const closed = once(caddy, 'close');
+  closed.catch(() => {});
+  fs.closeSync(log);
+  try {
+    let fetched;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      try { fetched = await httpsGet(sub, profilePath); break; }
+      catch (error) {
+        if (error.code !== 'ECONNREFUSED' || caddy.exitCode !== null) throw error;
+        await delay(100);
+      }
+    }
+    assert.deepEqual(fetched, { status: 200, body: profile });
+    assert.deepEqual(await httpsGet(vpn), { status: 200, body: 'CANARY_PUBLIC' });
+    for (const [server, url] of [[vpn, '/canary-panel/'], [sub, '/api/me']]) {
+      const { status, body } = await httpsGet(server, url);
+      assert.equal(status, 404);
+      assert.ok(!body.includes(panelPage));
+    }
+    const adminPage = await httpsGet(admin, '/canary-panel/');
+    assert.equal(adminPage.status, exposePanel ? 200 : 404);
+    assert.equal(adminPage.body.includes(panelPage), exposePanel);
+    const endpoints = await checkDnsTls(cfg, { resolver: { resolve4: async () => [host], resolve6: async () => [] } });
+    assert.equal(endpoints.length, new Set([vpn, sub, ...(exposePanel ? [admin] : [])]).size);
+    assert.ok(endpoints.every(item => item.dnsOk && item.certificate.ok && item.localCertificate.ok && item.sameCertificate));
+    await checkTunnel(fetched.body);
+    console.log(`Generated Caddy routes: ${vpn === sub ? 'shared' : 'separate'} host, admin ${exposePanel ? 'enabled' : 'disabled'}, verified TLS, subscription and CONNECT`);
+  } catch (error) {
+    console.error(fs.readFileSync(path.join(work, 'public-caddy.log'), 'utf8'));
+    throw error;
+  } finally {
+    caddy.kill();
+    await closed;
+  }
+}
+
+async function main() {
+  fs.mkdirSync(path.join(work, 'site'));
+  fs.writeFileSync(path.join(work, 'site', 'index.html'), 'CANARY_PUBLIC');
+  await Promise.all([once(panel.listen(0, host), 'listening'), once(echo.listen(0, host), 'listening')]);
+  try {
+    await checkTopology(subscription, false);
+    await checkTopology(vpn, false);
+    await checkTopology(subscription, true);
+  } finally {
+    panel.close();
+    echo.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

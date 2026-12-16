@@ -16,6 +16,7 @@ function operationLabel(req) {
       Object.keys(req.body || {}).some(key => RISKY_CONFIG_FIELDS.has(key))) return 'server-config';
   // XLSX preview reads only. The import job takes one backup immediately before writing.
   if (/^\/api\/users\/import\/(?:preview|commit)\/?$/i.test(requestPath)) return '';
+  if (requestPath === '/api/settings/mieru-ports' && req.body?.preview === true) return '';
   if (['POST', 'PUT', 'DELETE'].includes(method) && /^\/api\/users(?:\/|$)/.test(requestPath)) return 'user-keys';
   if (method === 'POST' && /^\/api\/federation\/(?:provision|deprovision)$/.test(requestPath)) return 'federation-keys';
   if (method === 'POST' && /^\/api\/settings\/(?:naive-port|mieru-ports|hy2-port|hy2\/install|vless\/(?:install|reality|xhttp|reality-target|profiles)|probe-secret)$/.test(requestPath)) return 'protocol-config';

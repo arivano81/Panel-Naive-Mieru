@@ -294,6 +294,10 @@
           </div>
         </div>
       </div>
+      <div class="card mt-4">
+        <div class="card-header" data-i18n="diagnostics.certStatusTitle">TLS certificates</div>
+        <div class="card-body info-list" id="d-certificates" aria-live="polite"></div>
+      </div>
     </section>
 
     <!-- ── USERS ─────────────────────────────────────────────── -->
@@ -481,6 +485,11 @@
               <label data-i18n="config.mieruPortLabel">Mieru port (for JSON configs)</label>
               <input type="number" id="cfg-mieru-port" min="1025" max="65535"
                      placeholder="2012" />
+              <select id="cfg-mieru-transport" class="hidden" aria-label="Mieru TCP / UDP">
+                <option value="" data-i18n="config.mieruAutoTransport">Automatic transport</option>
+                <option value="TCP">TCP</option>
+                <option value="UDP">UDP</option>
+              </select>
               <p style="margin-top:4px;color:var(--text-secondary);font-size:12px">
                 <span data-i18n="config.mieruPortHint">Leave at the range start unless you want a specific port.</span>
                 <span id="cfg-mieru-port-range"></span>
@@ -541,6 +550,8 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span data-i18n="config.mieruJson">Mieru JSON</span>
             </button>
+            <button type="button" class="btn btn-secondary hidden" id="btn-dl-mieru-native"
+              data-action="dl-mieru-native" data-i18n="config.mieruNativeJson">Mieru JSON (all ports)</button>
             <button class="btn btn-secondary"  data-action="dl-universal-config">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span data-i18n="config.universalConfig">Universal Config</span>
@@ -660,6 +671,16 @@
           <div class="card-header" data-i18n="settings.subDomainTitle">Subscription Domain (Sub-ссылка)</div>
           <div class="card-body">
             <p class="card-desc" data-i18n="settings.subDomainDesc">Optional dedicated domain for client subscription links (e.g. https://sub.example.com). Leave empty to serve sub-links from the panel domain. Caddy auto-provisions the TLS certificate.</p>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="s-vpn-domain" data-i18n="settings.vpnDomainField">Публичный домен VPN</label>
+                <input type="text" id="s-vpn-domain" placeholder="vpn.example.com" />
+              </div>
+              <div class="form-group">
+                <label for="s-acme-email" data-i18n="settings.acmeEmailField">Email для ACME</label>
+                <input type="email" id="s-acme-email" placeholder="admin@example.com" />
+              </div>
+            </div>
             <div class="form-group">
               <label data-i18n="settings.subDomainLabel">Sub base URL</label>
               <input type="text" id="s-sub-base-url" placeholder="https://sub.example.com" />
@@ -669,6 +690,10 @@
             </div>
             <button class="btn btn-primary mt-2" data-action="save-sub-base-url" data-i18n="settings.applySubDomain">Save Sub Domain</button>
             <div id="sub-base-url-msg" class="msg-inline hidden"></div>
+            <p class="card-desc mt-2" data-i18n="diagnostics.certStatusHelp">Caddy automatically obtains and renews certificates. The check uses the saved domains.</p>
+            <button type="button" class="btn btn-secondary" data-action="check-certificates" data-i18n="diagnostics.certStatusCheck">Check certificates</button>
+            <div class="info-list mt-2" id="s-certificates" aria-live="polite"></div>
+            <p class="card-desc" id="s-tls-renewal" aria-live="polite"></p>
           </div>
         </div>
 
@@ -748,8 +773,9 @@
         <div class="card">
           <div class="card-header" data-i18n="settings.mieruPortTitle">Mieru Port Range</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.mieruPortDesc">Change the TCP port range for Mieru. <strong>Requires full Mieru restart.</strong></p>
-            <div class="form-row">
+            <p class="card-desc" data-i18n="settings.mieruPortDesc">Choose a simple range or enter TCP and UDP bindings separately.</p>
+            <label><input type="checkbox" id="s-mieru-exact" /> <span data-i18n="settings.mieruExact">Separate TCP and UDP bindings</span></label>
+            <div class="form-row mt-2" id="s-mieru-simple">
               <div class="form-group">
                 <label data-i18n="settings.mieruStartLabel">Start Port (1025–65535)</label>
                 <input type="number" id="s-mieru-start" min="1025" max="65535" value="2012" />
@@ -759,8 +785,21 @@
                 <input type="number" id="s-mieru-end" min="1025" max="65535" value="2022" />
               </div>
             </div>
+            <div id="s-mieru-bindings" class="hidden">
+              <div class="form-row mt-2">
+                <div class="form-group">
+                  <label for="s-mieru-tcp">TCP</label>
+                  <textarea id="s-mieru-tcp" rows="4" placeholder="2012&#10;2019-2020"></textarea>
+                </div>
+                <div class="form-group">
+                  <label for="s-mieru-udp">UDP</label>
+                  <textarea id="s-mieru-udp" rows="4" placeholder="2024-2025"></textarea>
+                </div>
+              </div>
+              <p class="card-desc" data-i18n="settings.mieruBindingsHelp">Enter a single port or range per line. Leave a transport blank to disable it.</p>
+            </div>
             <div class="alert alert-warning">
-              <strong>⚠</strong> <span data-i18n="settings.mieruPortNote">UFW rules will be updated automatically. Clients must download new configs.</span>
+              <strong>⚠</strong> <span data-i18n="settings.mieruPortNote">Changing port bindings can interrupt Mieru connections. Clients using a removed port need a new profile.</span>
             </div>
             <button class="btn btn-primary mt-2" data-action="change-mieru-ports" data-i18n="settings.applyMieruPorts">Apply Mieru Ports</button>
             <div id="mieru-port-msg" class="msg-inline hidden"></div>
@@ -1214,6 +1253,14 @@
             <label for="backup-unlock-passphrase" data-i18n="settings.backupUnlockPassphraseLabel">Passphrase for an encrypted backup being restored</label>
             <input type="password" id="backup-unlock-passphrase" autocomplete="current-password" />
           </div>
+          <div class="form-group">
+            <label for="backup-restore-mode" data-i18n="settings.backupRestoreMode">Режим восстановления</label>
+            <select id="backup-restore-mode">
+              <option value="backup" data-i18n="settings.backupModeOriginal">Параметры из копии</option>
+              <option value="move" data-i18n="settings.backupModeMove">Прежние домены, IP нового сервера</option>
+              <option value="current" data-i18n="settings.backupModeCurrent">Текущий домен VPN и порты</option>
+            </select>
+          </div>
           <div id="backup-import-msg" class="msg-inline hidden"></div>
         </div>
       </div>
@@ -1524,6 +1571,8 @@
           <div class="info-list" id="diag-network">
             <p class="text-muted" data-i18n="diagnostics.clickToRun">Click "Run Checks" to begin.</p>
           </div>
+          <h3 class="mt-2" data-i18n="diagnostics.acmeTitle">Certificate events</h3>
+          <div class="info-list" id="diag-acme"></div>
         </div>
       </div>
       <div class="grid grid-2">

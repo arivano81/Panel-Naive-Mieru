@@ -35,7 +35,7 @@ ok(/const fakeChanged\s*=\s*\(cfg\.fakeSiteUrl \|\| ''\) !== prevFake/.test(serv
 // v1.11.1: the guard gained a self-heal term (driftHeal) — rebuild still fires
 // when EITHER subBaseUrl OR fakeSiteUrl changed, plus when the on-disk Caddyfile
 // has drifted from the desired render. subChanged/fakeChanged must remain.
-ok(/if \(subChanged \|\| fakeChanged(?: \|\| driftHeal)?\)/.test(serverSrc),
+ok(serverSrc.includes('if (subChanged || fakeChanged || driftHeal || Object.keys(endpoints).length)'),
    'rebuild fires when EITHER subBaseUrl OR fakeSiteUrl changed (v1.11.1: + driftHeal self-heal)');
 ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile\);/.test(serverSrc),
    'rebuild applies the fresh Caddyfile through the settings transaction');

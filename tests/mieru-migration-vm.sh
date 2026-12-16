@@ -40,6 +40,20 @@ if ! "${guest[@]}" 'cloud-init status --wait && test "$(ps -p 1 -o comm=)" = sys
 fi
 "${guest[@]}" 'sudo apt-get update && sudo apt-get install -y --no-install-recommends ca-certificates curl jq python3'
 git -C "$root" archive HEAD | "${guest[@]}" 'mkdir -p ~/vertaflux && tar -x -C ~/vertaflux'
+
+reboot_guest() {
+  local boot_id rebooted attempt
+  boot_id=$("${guest[@]}" 'cat /proc/sys/kernel/random/boot_id')
+  "${guest[@]}" 'sudo systemctl --no-block reboot'
+  for ((attempt=0; attempt<80; attempt++)); do
+    rebooted=$("${guest[@]}" 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)
+    if [[ -n "$rebooted" && "$rebooted" != "$boot_id" ]]; then return; fi
+    sleep 2
+  done
+  echo 'The disposable guest did not return with a new boot ID' >&2
+  return 1
+}
+
 if [[ ${1:-} == --warp ]]; then
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/warp-systemd-canary.sh'
 elif [[ ${1:-} == --openflux ]]; then
@@ -50,14 +64,7 @@ elif [[ ${1:-} == --openflux ]]; then
   }
   openflux_guest prepare 127.0.0.1 18445
   openflux_guest rollback
-  boot_id=$("${guest[@]}" 'cat /proc/sys/kernel/random/boot_id')
-  "${guest[@]}" 'sudo systemctl --no-block reboot'
-  for ((attempt=0; attempt<80; attempt++)); do
-    rebooted=$("${guest[@]}" 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)
-    if [[ -n "$rebooted" && "$rebooted" != "$boot_id" ]]; then break; fi
-    sleep 2
-  done
-  [[ -n "$rebooted" && "$rebooted" != "$boot_id" ]]
+  reboot_guest
   openflux_guest verify
   openflux_guest cleanup
 elif [[ ${1:-} == --clean ]]; then
@@ -65,6 +72,11 @@ elif [[ ${1:-} == --clean ]]; then
 elif [[ ${1:-} == --update ]]; then
   git -C "$root" archive "$2" | "${guest[@]}" 'mkdir -p ~/vertaflux-before && tar -x -C ~/vertaflux-before'
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/update-subscriptions-canary.sh ~/vertaflux-before'
+elif [[ ${1:-} == --panel-only ]]; then
+  git -C "$root" archive "$2" | "${guest[@]}" 'mkdir -p ~/vertaflux-before && tar -x -C ~/vertaflux-before'
+  "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/panel-only-traffic-canary.sh ~/vertaflux-before'
+  reboot_guest
+  "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/domain-change-reboot.sh'
 else
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/mieru-migration-canary.sh --systemd'
 fi

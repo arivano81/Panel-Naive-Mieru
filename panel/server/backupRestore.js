@@ -2,12 +2,16 @@
 
 const { runConfigMigrations } = require('./configMigrations');
 const { readVlessProfiles } = require('./vlessProfiles');
+const { isIP } = require('node:net');
+const { hasPublicVpnHost } = require('./publicEndpoints');
+const { normalizeMieruBindings } = require('./mieruBindings');
 
 const BACKUP_FORMAT = 'vertaflux-backup';
 const LEGACY_BACKUP_FORMAT = 'rixxx-panel-backup';
-const BACKUP_SCHEMA = 7;
+const BACKUP_SCHEMA = 8;
 const NETWORK_KEYS = ['domain', 'serverIp', 'naivePort', 'mieruPortStart', 'mieruPortEnd', 'hy2Port'];
 const PATH_KEYS = ['dbPath', 'caddyBin', 'caddyFile', 'caddyConfigDir', 'fakeSiteDir', 'mitaStateFile'];
+const BACKUP_DOMAIN_MODES = ['backup', 'current', 'move'];
 
 function validateBackup(backup) {
   if (!backup || typeof backup !== 'object') throw new Error('No backup payload provided');
@@ -17,6 +21,10 @@ function validateBackup(backup) {
     throw new Error(`Unsupported backup schema (${backup.schema}); supported up to ${BACKUP_SCHEMA}`);
   if (!backup.config || typeof backup.config !== 'object' || Array.isArray(backup.config))
     throw new Error('Backup is missing its config section');
+  if (Object.hasOwn(backup.config, 'mieruPortBindings')) {
+    if (backup.schema < 8) throw new Error('Unsupported backup schema for explicit Mieru bindings');
+    normalizeMieruBindings(backup.config.mieruPortBindings);
+  }
   if (!Array.isArray(backup.users)) throw new Error('Backup is missing its users list');
   for (const user of backup.users) {
     if (!user || typeof user !== 'object' || !user.id || !user.username || !user.passHash)
@@ -36,6 +44,18 @@ function mergeBackupConfig(current, backupConfig, domainMode) {
   const incoming = JSON.parse(JSON.stringify(backupConfig));
   if (domainMode === 'current') {
     for (const key of NETWORK_KEYS) if (current[key] !== undefined) incoming[key] = current[key];
+    if (Object.hasOwn(current, 'mieruPortBindings')) incoming.mieruPortBindings = normalizeMieruBindings(current.mieruPortBindings);
+    else delete incoming.mieruPortBindings;
+    incoming.udpEnabled = !!current.udpEnabled;
+  }
+  if (domainMode === 'move') {
+    const ip = String(current.serverIp || '').trim();
+    if (!isIP(ip) || !hasPublicVpnHost(ip))
+      throw Object.assign(new Error('The destination server needs a configured IP address'), { code: 'MOVE_NOT_READY' });
+    incoming.serverIp = ip;
+    incoming.panelHost = '127.0.0.1';
+    incoming.panelPort = current.panelPort || 3000;
+    incoming.exposePanel = false;
   }
   incoming.version = current.version || incoming.version;
   for (const key of PATH_KEYS) if (current[key] !== undefined) incoming[key] = current[key];
@@ -65,11 +85,12 @@ function normalizeBackupUser(user, now = new Date().toISOString()) {
 
 function restoreBackupState({
   backup, domainMode, currentConfig, setConfig, saveConfig, upsertUser,
-  applyAllConfigs, transaction = fn => fn(), now,
+  applyAllConfigs, validateIncoming = () => {}, transaction = fn => fn(), now,
 }) {
   validateBackup(backup);
   const previous = currentConfig;
   const incoming = mergeBackupConfig(currentConfig, backup.config, domainMode);
+  validateIncoming(incoming);
   let apply;
   try {
     transaction(() => {
@@ -100,6 +121,6 @@ function restoreBackupState({
 }
 
 module.exports = {
-  BACKUP_FORMAT, LEGACY_BACKUP_FORMAT, BACKUP_SCHEMA, NETWORK_KEYS, PATH_KEYS,
+  BACKUP_FORMAT, LEGACY_BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, NETWORK_KEYS, PATH_KEYS,
   validateBackup, mergeBackupConfig, normalizeBackupUser, restoreBackupState,
 };

@@ -725,6 +725,9 @@ const FAKE_SITE    = process.env.RB_FAKE_SITE;
 const db  = new Database(DB_PATH, { readonly: true });
 const cfg = JSON.parse(fs.readFileSync(PANEL_CONFIG, 'utf8'));
 const templateDir = require('node:path').dirname(TEMPLATE_JS);
+const endpointModule = require('node:path').join(templateDir, 'publicEndpoints.js');
+if (fs.existsSync(endpointModule) && !require(endpointModule).hasPublicVpnHost(cfg.domain))
+  throw new Error('Public VPN address is missing; existing Caddy configuration was kept');
 const accessModule = require('node:path').join(templateDir, 'userAccess.js');
 const userAccessActive = fs.existsSync(accessModule) ? require(accessModule).userAccessActive : () => true;
 
@@ -1018,15 +1021,7 @@ rebuild_mita_state_direct() {
     const { buildMitaUsers } = require('./server/mieruUsers');
     const users    = buildMitaUsers(db.prepare('SELECT * FROM users').all());
 
-    const portBindings = [];
-    // Bug 69: mieruPortStart/End may be strings or undefined in old configs;
-    // parseInt with fallback prevents an infinite loop (NaN comparisons are false)
-    const portStart = parseInt(cfg.mieruPortStart, 10) || 2000;
-    const portEnd   = parseInt(cfg.mieruPortEnd,   10) || 2010;
-    for (let p = portStart; p <= portEnd; p++) {
-      portBindings.push({ port: p, protocol: 'TCP' });
-      if (cfg.udpEnabled) portBindings.push({ port: p, protocol: 'UDP' });
-    }
+    const portBindings = require('./server/mieruBindings').mieruBindings(cfg);
 
     const state = { portBindings, users, loggingLevel: 'INFO', mtu: cfg.mtu || 1400,
       dns: { dualStack: 'PREFER_IPv4', ...JSON.parse(process.env.VERTAFLUX_MITA_DNS || '{}') } };
@@ -1986,7 +1981,7 @@ do_status() {
   # Configuration
   echo -e "${BOLD}Configuration:${NC}"
   if [[ -f "$PANEL_CONFIG" ]]; then
-    jq '{ domain, serverIp, naivePort, mieruPortStart, mieruPortEnd,
+    jq '{ domain, serverIp, naivePort, mieruPortStart, mieruPortEnd, mieruPortBindings,
           hy2Port, stack,
           exposePanel, trafficPattern, mtu, udpEnabled,
           fakeSiteUrl, probeSecret }' \

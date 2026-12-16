@@ -19,8 +19,10 @@ console.log('Debian 13 + access recovery regression test');
 
 ok(/11\|12\|13\)\s+log_info/.test(install), 'installer accepts Debian 13');
 ok(/ADMIN_REPORT="\/root\/vertaflux-install-report\.txt"/.test(install), 'root-only report has a stable path');
-const mainBlock = install.slice(install.indexOf('main() {'));
-ok(mainBlock.indexOf('write_admin_report "installation in progress"') < mainBlock.indexOf('write_config_json'),
+const mainBlock = install.slice(install.indexOf('\nmain() {\n'));
+const reportAt = mainBlock.indexOf('\n  write_admin_report "installation in progress"\n');
+const configAt = mainBlock.indexOf('\n  write_config_json\n');
+ok(reportAt >= 0 && configAt > reportAt,
   'credentials are saved before service configuration can fail');
 ok(/chmod 600 "\$ADMIN_REPORT"/.test(install), 'installation report is mode 600');
 ok(/adminPassHash = bcrypt\.hashSync/.test(recovery), 'recovery script resets the panel bcrypt password');

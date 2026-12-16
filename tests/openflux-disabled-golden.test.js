@@ -62,12 +62,13 @@ ok(Buffer.from(renderXray(base)).equals(Buffer.from(renderXray(disabled))),
 
 const sandbox = {
   ...require('../panel/server/vlessProfiles'),
+  ...require('../panel/server/publicEndpoints'),
   ...require('../panel/server/userAccess'),
   ...require('../panel/server/mieruUsers'),
   cfg: { ...base, stack: { ...base.stack } }, getAllUsers: () => users,
   encodeURIComponent, parseInt, Number, String, Array, Date, JSON, Buffer, Set,
   crypto: require('crypto'), console,
-  pickMieruPort: (requested, start) => Number.isInteger(Number(requested)) ? Number(requested) : start,
+  ...require('../panel/server/mieruBindings'),
   xrayInstalled: () => false,
 };
 vm.createContext(sandbox);

@@ -77,6 +77,11 @@ async function checkAcme() {
     [[vpn, 'failed', 'rate_limit'], [sub, 'renewed', null]]);
   assert(Object.values(events).every(entry => Object.keys(entry).length === 4));
   assert(!JSON.stringify(events).includes('fixture-secret'));
+  const retry = parseAcmeEvents(journal({ logger: 'tls.obtain', msg: 'will retry',
+    error: `[${vpn}] Obtain: SERVFAIL token=fixture-secret` }, 5), [vpn, sub]);
+  assert.deepEqual(retry.map(({ host, type, reason }) => [host, type, reason]),
+    [[vpn, 'retrying', 'dns']]);
+  assert(!JSON.stringify(retry).includes('fixture-secret'));
   const report = await readAcmeDiagnostics([vpn, sub], async (command, args, options) => {
     assert.equal(command, 'journalctl');
     assert(args.includes('--unit=caddy-naive.service') && args.includes('--lines=400'));

@@ -8,17 +8,13 @@ const { promisify } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const { defaultTlsProbe } = require('./networkDiagnostics');
 const { failureKind } = require('./acmeDiagnostics');
+const { adapt, policyFor } = require('./caddyCertificates');
 
 const exec = promisify(execFile);
 const DEFAULT_CA = 'https://acme-v02.api.letsencrypt.org/directory';
 
 function problem(code, reason) {
   return Object.assign(new Error(code), { code, reason });
-}
-
-function policyFor(config, host) {
-  const policies = config.apps?.tls?.automation?.policies || [];
-  return policies.find(policy => !policy.subjects?.length || policy.subjects.includes(host));
 }
 
 function issuerStorageName(ca) {
@@ -70,12 +66,6 @@ function remainingFraction(cert, at) {
   const start = Date.parse(cert.validFrom);
   const end = Date.parse(cert.validTo);
   return (end - at) / (end - start);
-}
-
-async function adapt(caddy, config, cwd) {
-  const { stdout } = await exec(caddy, ['adapt', '--config', config, '--adapter', 'caddyfile'],
-    { timeout: 15000, cwd, maxBuffer: 8 * 1024 * 1024 });
-  return JSON.parse(stdout);
 }
 
 function requestRenewal({ caddy, dataHome, storage, workerIdentity, host, issuer, policy, timeoutMs }) {
@@ -205,7 +195,7 @@ async function renewManagedTls({ caddy, caddyFile, dataHome, workerIdentity,
 }) {
   const original = await fs.readFile(caddyFile, 'utf8');
   const cwd = path.dirname(caddyFile);
-  const config = await adapt(caddy, caddyFile, cwd);
+  const config = await adapt(caddy, caddyFile, cwd, 15000);
   const policy = policyFor(config, host);
   if (!config.admin?.disabled || config.storage || !policy || policy.storage || policy.managers ||
       policy.on_demand || policy.subjects?.some(subject => subject.includes('*'))) {
@@ -255,7 +245,7 @@ async function renewManagedTls({ caddy, caddyFile, dataHome, workerIdentity,
     try {
       const file = path.join(staging, 'Caddyfile');
       await fs.writeFile(file, candidate, { mode: 0o600 });
-      const adapted = await adapt(caddy, file, cwd);
+      const adapted = await adapt(caddy, file, cwd, 15000);
       const policies = adapted.apps?.tls?.automation?.policies || [];
       const onDemand = policies.filter(item => item.on_demand);
       if (!adapted.admin?.disabled || onDemand.length !== 1 ||

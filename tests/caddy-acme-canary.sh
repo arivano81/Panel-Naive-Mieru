@@ -16,6 +16,7 @@ trap cleanup EXIT
 
 domain=vpn.vertaflux.example.com
 blocked=sub.vertaflux.example.com
+initial=manual.vertaflux.example.com
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=localhost' \
   -addext 'subjectAltName=DNS:localhost' \
   -keyout "$work/ca.key" -out "$work/ca.crt" 2>/dev/null
@@ -90,9 +91,13 @@ sleep 10
 NODE_EXTRA_CA_CERTS="$work/issuer.crt" node "$(dirname "${BASH_SOURCE[0]}")/caddy-managed-tls-canary.js" \
   "$bin" "$work" "$caddy_pid" "$domain"
 
+curl -fsS --noproxy '*' -d "{\"host\":\"$initial\"}" http://127.0.0.1:8055/set-servfail >/dev/null
 cat >> "$file" <<EOF
 $blocked {
   respond "pending TLS"
+}
+$initial {
+  respond "manually issued TLS"
 }
 EOF
 kill -USR1 "$caddy_pid"
@@ -104,3 +109,6 @@ grep -F 'could not get certificate from issuer' "$work/caddy.log" | grep -F "$bl
 [[ $(curl -fsS --noproxy '*' --cacert "$work/issuer.crt" --resolve "$domain:28446:127.0.0.1" \
   "https://$domain:28446/") == 'working TLS' ]]
 echo 'After a rejected ACME order for a second domain, the original HTTPS endpoint still served a trusted certificate'
+
+NODE_EXTRA_CA_CERTS="$work/issuer.crt" node "$(dirname "${BASH_SOURCE[0]}")/caddy-initial-tls-canary.js" \
+  "$bin" "$work" "$caddy_pid" "$domain" "$initial" "$blocked"

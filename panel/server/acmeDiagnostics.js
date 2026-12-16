@@ -14,6 +14,7 @@ const eventTypes = new Map([
   ['certificate renewed successfully', 'renewed'],
   ['could not get certificate from issuer', 'failed'],
   ['will retry', 'retrying'],
+  ['final attempt; giving up', 'retrying'],
 ]);
 
 function failureKind(error) {
@@ -37,9 +38,15 @@ function parseAcmeEvents(output, hosts) {
       const event = consoleLine
         ? { ...JSON.parse(consoleLine[3]), logger: consoleLine[1], msg: consoleLine[2] }
         : JSON.parse(message);
-      if (!['tls.obtain', 'tls.renew'].includes(event.logger) || typeof event.identifier !== 'string') continue;
-      const host = event.identifier.toLowerCase().replace(/\.$/, '');
+      if (!['tls.obtain', 'tls.renew'].includes(event.logger)) continue;
       const type = eventTypes.get(event.msg);
+      // CertMagic's terminal obtain error wraps the identifier in the error
+      // text. Extract only that DNS name and never return the message itself.
+      const wrapped = type === 'retrying' && event.logger === 'tls.obtain' &&
+        typeof event.error === 'string' && /^\[([a-z0-9.-]+)\] Obtain:/.exec(event.error)?.[1];
+      const identifier = event.identifier || wrapped;
+      if (typeof identifier !== 'string') continue;
+      const host = identifier.toLowerCase().replace(/\.$/, '');
       const timestamp = new Date(Number(micros) / 1000);
       if (!allowed.has(host) || !type || !Number.isFinite(timestamp.valueOf())) continue;
       const at = timestamp.toISOString();
@@ -51,12 +58,13 @@ function parseAcmeEvents(output, hosts) {
   return [...latest.values()];
 }
 
-async function readAcmeDiagnostics(hosts, run = execFileAsync) {
+async function readAcmeDiagnostics(hosts, run = execFileAsync, { since } = {}) {
   const result = { windowHours: WINDOW_HOURS, state: 'empty', events: [] };
   if (!hosts.some(hasPublicVpnHost)) return result;
   try {
     const { stdout } = await run('journalctl', [
-      '--unit=caddy-naive.service', `--since=${WINDOW_HOURS} hours ago`, `--lines=${MAX_ENTRIES}`,
+      '--unit=caddy-naive.service', `--since=${since ? '@' + Math.floor(since / 1000) : WINDOW_HOURS + ' hours ago'}`,
+      `--lines=${MAX_ENTRIES}`,
       '--no-pager', '--output=json', '--output-fields=MESSAGE',
     ], { timeout: 5000, maxBuffer: 1024 * 1024, encoding: 'utf8' });
     result.events = parseAcmeEvents(stdout, hosts);

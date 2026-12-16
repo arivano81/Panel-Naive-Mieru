@@ -53,6 +53,7 @@ const { createOperationBackup, operationBackupMiddleware } = require('./operatio
 const { checkDnsTls, diagnosticTargets } = require('./networkDiagnostics');
 const { readAcmeDiagnostics } = require('./acmeDiagnostics');
 const { renewManagedTls } = require('./tlsRenewal');
+const { inspectCaddyDisks, issueManagedTls } = require('./caddyCertificates');
 const { inspectHy2Tls, planHy2DomainChange } = require('./hy2Tls');
 const { buildUserConnectionDiagnostics, selectedProtocols } = require('./connectionDiagnostics');
 const { applyFileTransaction } = require('./fileTransaction');
@@ -7129,9 +7130,13 @@ async function collectCompleteDiagnostics({ includeAcme = false } = {}) {
 let certificateSnapshot;
 let certificateRenewal;
 const tlsRenewalCooldown = 15 * 60_000;
+const caddyTlsFiles = { caddy: resolvedCaddyBin, caddyFile: resolvedCaddyFile, dataHome: '/var/lib/caddy' };
 
 function reloadCaddyForTls({ body }, res) {
-  res.json({ ok: applyCaddyTransaction(body.content, { reloadOnly: true }).ok });
+  const result = body.initial
+    ? applyCaddyConfig({ reloadOnly: true })
+    : applyCaddyTransaction(body.content, { reloadOnly: true });
+  res.json({ ok: result.ok });
 }
 
 app.get('/api/certificates/renew', requireAuth, (_req, res) => {
@@ -7140,7 +7145,8 @@ app.get('/api/certificates/renew', requireAuth, (_req, res) => {
 });
 
 app.post('/api/certificates/renew', requireAuth, (req, res) => {
-  const { host, port } = req.body || {};
+  const { host, port, action = 'renew' } = req.body || {};
+  if (!['issue', 'renew'].includes(action)) return res.status(400).json({ error: 'invalid_action' });
   const isConfigured = () => hasPublicVpnHost(host) &&
     diagnosticTargets(cfg).some(target => target.host === host && target.port === port);
   if (!isConfigured()) return res.status(400).json({ error: 'invalid_domain' });
@@ -7163,7 +7169,7 @@ app.post('/api/certificates/renew', requireAuth, (req, res) => {
     }
     writeDeadline(now + tlsRenewalCooldown);
   } catch { return res.status(503).json({ error: 'renewal_unavailable' }); }
-  const operation = { host, port, phase: 'preparing', startedAt: new Date(now).toISOString() };
+  const operation = { host, port, action, phase: 'preparing', startedAt: new Date(now).toISOString() };
   certificateRenewal = operation;
   const uidOrGid = async option => {
     const { stdout } = await execFileAsync('id', [option, 'caddy'], { timeout: 3000 });
@@ -7172,20 +7178,24 @@ app.post('/api/certificates/renew', requireAuth, (req, res) => {
     return value;
   };
   Promise.resolve().then(async () => {
+    const options = { ...caddyTlsFiles, host, port, stillConfigured: isConfigured,
+      withConfigLock: enqueueConfigOperation, progress: phase => { operation.phase = phase; } };
+    const apply = async body => (await runApplyWorker('reloadCaddyForTls', { body })).response.body;
+    if (action === 'issue') {
+      operation.result = await issueManagedTls({ ...options, reload: () => apply({ initial: true }) });
+      operation.phase = 'verified';
+      return;
+    }
     const [uid, gid] = await Promise.all([uidOrGid('-u'), uidOrGid('-g')]);
     operation.result = await renewManagedTls({
-      caddy: resolvedCaddyBin, caddyFile: resolvedCaddyFile,
-      dataHome: '/var/lib/caddy', workerIdentity: { uid, gid }, host, port,
-      stillConfigured: isConfigured, withConfigLock: enqueueConfigOperation,
-      applyConfig: async content => (await runApplyWorker('reloadCaddyForTls', { body: { content } })).response.body,
-      progress: phase => { operation.phase = phase; },
+      ...options, workerIdentity: { uid, gid }, applyConfig: content => apply({ content }),
     });
     operation.phase = 'verified';
   }).catch(error => {
     operation.phase = 'failed';
     const safeCodes = ['unsupported_config', 'no_working_pair', 'worker_failed', 'timeout',
       'acme_refused', 'untrusted_replacement', 'replacement_not_newer', 'config_changed',
-      'awaiting_cache', 'reload_failed', 'restore_failed'];
+      'awaiting_cache', 'reload_failed', 'restore_failed', 'pair_exists'];
     operation.error = safeCodes.includes(error.code) ? error.code : 'renewal_unavailable';
     operation.reason = error.reason || null;
     operation.previousStillServed = error.previousStillServed === true;
@@ -7203,12 +7213,21 @@ app.post('/api/certificates/renew', requireAuth, (req, res) => {
 app.get('/api/certificates/status', requireAuth, async (_req, res, next) => {
   const config = cfg;
   const targets = diagnosticTargets(config);
-  const key = JSON.stringify([config.serverIp, targets]);
+  const closedHost = !config.exposePanel && String(config.panelDomain || '').trim().toLowerCase().replace(/\.$/, '');
+  const closedPanel = closedHost && hasPublicVpnHost(closedHost) &&
+    !targets.some(target => target.host === closedHost && target.port === 443)
+    ? { host: closedHost, port: 443, roles: ['Panel'], inactive: true } : null;
+  const key = JSON.stringify([config.serverIp, targets, closedPanel]);
   if (certificateSnapshot?.key !== key || Date.now() >= certificateSnapshot.expires) {
     const snapshot = { key, expires: Date.now() + 60_000 };
     snapshot.result = Promise.all([
       checkDnsTls(config), readAcmeDiagnostics(targets.map(target => target.host)),
-    ]).then(([network, acme]) => ({ network, acme, checkedAt: new Date().toISOString() }));
+    ]).then(async ([network, acme]) => {
+      const endpoints = closedPanel ? [...network, closedPanel] : network;
+      const disk = await inspectCaddyDisks({ ...caddyTlsFiles, targets: endpoints });
+      return { network: endpoints.map((target, index) => ({ ...target, disk: disk[index] })),
+        acme, checkedAt: new Date().toISOString() };
+    });
     certificateSnapshot = snapshot;
   }
   const snapshot = certificateSnapshot;

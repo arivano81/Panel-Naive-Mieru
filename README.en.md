@@ -6,7 +6,7 @@
 
 # ◈ VertaFlux
 
-**v1.23.6** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.7** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux — one control plane, multiple routes](docs/assets/vertaflux-banner.svg)
 
@@ -163,11 +163,14 @@ in `/etc/vertaflux/components.json`. [Versions and test matrix](docs/supply-chai
 Check the primary VPN domain, Naive port, Mieru range, panel domain, subscription URL, and server
 label in **Settings**. A domain or port change requires newly downloaded client profiles.
 
-To reissue an existing certificate, select **Check certificates** in the domain settings and
-choose **Reissue TLS** for the relevant domain. The certificate authority must be able to
-reach Caddy on TCP port 80. The panel verifies the new chain and confirms that Caddy is
-serving it. If ACME refuses the request, the previous working pair stays in use.
-Caddy's automatic HTTPS handles the first certificate for a new domain.
+Select **Check certificates** in the domain settings to see whether the saved certificate and key
+match and whether Caddy is serving that certificate. For a saved domain without a pair, choose
+**Issue TLS** to retry Caddy's automatic ACME process. This can be used after fixing DNS.
+The panel reports issuance after checking the certificate on disk and over TLS.
+
+Choose **Reissue TLS** for an existing pair. This operation uses HTTP-01, which requires the
+certificate authority to reach Caddy on TCP port 80. If ACME refuses reissuance, the previous
+pair stays in use.
 
 NaiveProxy/Caddy, Mieru, Hysteria2, and Xray use one safe tuning workflow:
 

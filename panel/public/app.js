@@ -727,9 +727,10 @@ async function refreshCertificates(id, button) {
   if (button) button.disabled = true;
   try {
     const snapshot = await api('GET', '/api/certificates/status', undefined,
-      { silent: true, signal: AbortSignal.timeout(10_000) });
+      { silent: true, signal: AbortSignal.timeout(15_000) });
     const events = new Map(snapshot.acme.events.map(event => [event.host, event]));
-    box.innerHTML = snapshot.network.map(item => {
+    const settings = id === 's-certificates';
+    box.innerHTML = snapshot.network.filter(item => settings || !item.inactive).map(item => {
       const event = events.get(item.host);
       const cert = item.certificate;
       const acmeFailed = event && ['failed', 'retrying'].includes(event.type);
@@ -738,7 +739,7 @@ async function refreshCertificates(id, button) {
       const roles = item.roles.map(role => t('diagnostics.endpoint_' + role)).join(' / ');
       const unset = item.dnsError === 'public-address-unset';
       const title = unset ? roles : `${roles} · ${item.host}:${item.port}`;
-      const details = unset ? [t('diagnostics.publicAddressUnset')] : [
+      const details = item.inactive ? [] : unset ? [t('diagnostics.publicAddressUnset')] : [
         !item.dnsOk && t('diagnostics.check_network'),
         cert?.ok ? t('diagnostics.certificateDays', { days: cert.daysRemaining }) : cert?.error,
         cert?.issuer,
@@ -749,14 +750,26 @@ async function refreshCertificates(id, button) {
       ];
       if (button && cert?.subjectAltName) details.push(cert.subjectAltName);
       if (button && cert?.validTo) details.push(fmtDate(cert.validTo));
-      const color = !ok ? 'red' : expiring || acmeFailed ? 'yellow' : 'green';
-      const renew = id === 's-certificates' && item.localCertificate?.ok
+      const disk = item.disk;
+      const diskDetails = settings && disk ? [
+        t('diagnostics.tlsDiskCertificate', { state: t(`diagnostics.tlsDiskStates.${disk.certificate}`) }),
+        t('diagnostics.tlsDiskKey', { state: t(`diagnostics.tlsDiskStates.${disk.key}`) }),
+        disk.validTo && t('diagnostics.tlsDiskValidTo', { date: fmtDate(disk.validTo) }),
+        disk.sameAsServed === false && t('diagnostics.tlsDiskDiffers'),
+      ].filter(Boolean) : [];
+      const diskProblem = settings && disk && (disk.certificate !== 'valid' || disk.key !== 'matches' || disk.sameAsServed === false);
+      const color = !ok ? 'red' : expiring || acmeFailed || diskProblem ? 'yellow' : 'green';
+      const action = disk?.canIssue ? 'issue' : item.localCertificate?.ok && disk?.managed && disk.sameAsServed &&
+        disk.certificate === 'valid' && disk.key === 'matches' ? 'renew' : '';
+      const tlsAction = settings && action && !item.inactive
         ? `<button type="button" class="btn btn-secondary" data-action="renew-certificate" data-host="${esc(item.host)}"
-            data-port="${item.port}">${esc(t('diagnostics.tlsRenewAction'))}</button>`
+            data-port="${item.port}" data-tls-action="${action}">${esc(t(action === 'issue' ? 'diagnostics.tlsIssueAction' : 'diagnostics.tlsRenewAction'))}</button>`
         : '';
       return `<div class="info-row"><span><strong>${esc(title)}</strong>
-        <small style="display:block;color:var(--text-muted)">${esc(details.filter(Boolean).join(' · '))}</small></span>
-        <span class="badge badge-${color}">${esc(t(color === 'green' ? 'diagnostics.healthy' : 'diagnostics.attention'))}</span>${renew}</div>`;
+        <small style="display:block;color:var(--text-muted)">${esc(details.filter(Boolean).join(' · '))}</small>
+        ${diskDetails.length ? `<small style="display:block;color:var(--text-muted)">${esc(diskDetails.join(' · '))}</small>` : ''}</span>
+        <span class="badge${item.inactive ? '' : ' badge-' + color}">${esc(t(item.inactive ? 'diagnostics.tlsClosedPanel' :
+          color === 'green' ? 'diagnostics.healthy' : 'diagnostics.attention'))}</span>${tlsAction}</div>`;
     }).join('') || `<p class="text-muted">${esc(t('diagnostics.noDomains'))}</p>`;
     const at = new Date(snapshot.checkedAt).toLocaleString(currentLang === 'ru' ? 'ru-RU' : 'en-GB');
     box.insertAdjacentHTML('beforeend', `<small class="text-muted">${esc(t('diagnostics.certStatusChecked', { at }))}</small>`);
@@ -770,14 +783,15 @@ async function refreshCertificates(id, button) {
 
 let watchingTlsRenewal = false;
 async function renewCertificate(button) {
-  const { host, port } = button.dataset;
-  if (watchingTlsRenewal || !confirm(t('diagnostics.tlsRenewConfirm', { host }))) return;
+  const { host, port, tlsAction: action } = button.dataset;
+  const issue = action === 'issue';
+  if (watchingTlsRenewal || !confirm(t(issue ? 'diagnostics.tlsIssueConfirm' : 'diagnostics.tlsRenewConfirm', { host }))) return;
   const output = el('s-tls-renewal');
   watchingTlsRenewal = true;
   button.disabled = true;
   const options = { silent: true, signal: AbortSignal.timeout(10_000) };
   try {
-    let { operation } = await api('POST', '/api/certificates/renew', { host, port: Number(port) }, options);
+    let { operation } = await api('POST', '/api/certificates/renew', { host, port: Number(port), action }, options);
     for (let attempt = 0; !operation?.finishedAt && attempt < 75; attempt++) {
       output.textContent = t('diagnostics.tlsRenewPending', { host });
       await new Promise(resolve => setTimeout(resolve, 2000));

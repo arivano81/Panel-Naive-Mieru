@@ -22,7 +22,7 @@ function ok(condition, description) {
 
 console.log('Clean-install external panel regression test');
 
-const mainAt = install.indexOf('main() {');
+const mainAt = install.indexOf('\nmain() {\n');
 const main = install.slice(mainAt);
 const installPanelAt = main.indexOf('\n  install_panel\n');
 const caddyAt = main.indexOf('\n  write_caddyfile\n');

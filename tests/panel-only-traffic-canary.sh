@@ -23,6 +23,7 @@ trap cleanup EXIT
 trap 'echo "Panel-only traffic check failed at line $LINENO" >&2' ERR
 
 domain=panel-only.vertaflux.test
+next_domain=next-vpn.vertaflux.test
 origin_ip=198.51.100.70
 origin_port=19230
 api=http://127.0.0.1:3000
@@ -53,7 +54,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 3 -subj '/CN=VertaFlux traffic c
   -keyout "$work/ca.key" -out "$ca" 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$domain" \
   -keyout "$key" -out "$work/tls.csr" 2>/dev/null
-printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' "$domain" > "$work/tls.ext"
+printf 'subjectAltName=DNS:%s,DNS:%s\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n' "$domain" "$next_domain" > "$work/tls.ext"
 openssl x509 -req -in "$work/tls.csr" -CA "$ca" -CAkey "$work/ca.key" -CAserial "$work/ca.srl" \
   -CAcreateserial -days 3 -extfile "$work/tls.ext" -out "$cert" 2>/dev/null
 leaf_pin=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | cut -d= -f2)
@@ -103,8 +104,8 @@ write_api() {
 login
 write_api --data '{"port":18448,"enrollAll":false}' "$api/api/settings/hy2/install" |
   jq -e '.active and .liveAuth' >/dev/null
-jq -nc --arg username "$name" --arg password "$password" \
-  '{$username,$password,protocols:["naive","mieru","hy2","vless"],mieruAllowPrivateIP:true}' |
+jq -nc --arg username "$name" --arg password "$password" --arg email "$name@vertaflux.test" \
+  '{$username,$password,$email,protocols:["naive","mieru","hy2","vless"],mieruAllowPrivateIP:true}' |
   write_api --data @- "$api/api/users" | jq -er 'select(.ok).id' > "$work/id"
 id=$(cat "$work/id")
 for _ in {1..100}; do
@@ -137,8 +138,9 @@ NODE
 install -o root -g xray -m 0640 "$work/fixture-xray.json" "$xray"
 systemctl restart xray
 use_fixture_tls
-jq --arg host "$domain" --arg path "$xhttp_path" '
-  .stack.vlessXhttp = true | .vlessXhttpPort = 11443 | .vlessXhttp = {$host,$path}
+jq --arg host "$domain" --arg path "$xhttp_path" --arg real "$reality_name" '
+  .stack.vlessXhttp = true | .vlessXhttpPort = 11443 | .vlessXhttp = {$host,$path} |
+  .vlessReality.serverName = $real | .vlessReality.target = ($real+":443")
 ' "$config" > "$work/fixture-panel.json"
 cat "$work/fixture-panel.json" > "$config"
 pm2 restart panel-naive-mieru >/dev/null
@@ -311,6 +313,8 @@ curl -fsS "$api/sub/$token?client=karing" | jq -e --arg uuid "$uuid" '
   any(.outbounds[]; .type == "vless" and .uuid == $uuid)
 ' >/dev/null
 echo "Panel-only $previous to $version: subscriptions, UUID, VPN process identities and configuration digests preserved"
+
+source "$root/tests/domain-change-canary.sh"
 
 # The old panel cannot apply a dual-file XHTTP change under umask 077. Test the
 # actual settings endpoint after all continuity assertions have completed.

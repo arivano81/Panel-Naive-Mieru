@@ -26,6 +26,16 @@ function endpointChanges(input, current) {
     const domain = dnsHost(input.domain);
     if (!domain) throw new Error('Enter a public DNS name for the VPN');
     changes.domain = domain;
+    const oldHost = dnsHost(current.domain);
+    if (oldHost && oldHost !== domain) {
+      const followsVpn = profile => dnsHost(profile?.host) === oldHost;
+      if (followsVpn(current.vlessXhttp)) changes.vlessXhttp = { ...current.vlessXhttp, host: domain };
+      const followsVpnXhttp = profile => profile?.type === 'xhttp' && followsVpn(profile);
+      if (Array.isArray(current.vlessNamedProfiles) && current.vlessNamedProfiles.some(followsVpnXhttp)) {
+        changes.vlessNamedProfiles = current.vlessNamedProfiles.map(profile =>
+          followsVpnXhttp(profile) ? { ...profile, host: domain } : profile);
+      }
+    }
   }
   if (input.adminEmail !== undefined && input.adminEmail !== current.adminEmail) {
     const email = typeof input.adminEmail === 'string' ? input.adminEmail.trim() : '';

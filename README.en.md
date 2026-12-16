@@ -6,7 +6,7 @@
 
 # ◈ VertaFlux
 
-**v1.23.7** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.8** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux — one control plane, multiple routes](docs/assets/vertaflux-banner.svg)
 
@@ -161,7 +161,10 @@ in `/etc/vertaflux/components.json`. [Versions and test matrix](docs/supply-chai
 ### Server settings and adaptive tuning
 
 Check the primary VPN domain, Naive port, Mieru range, panel domain, subscription URL, and server
-label in **Settings**. A domain or port change requires newly downloaded client profiles.
+label in **Settings**. Prepare DNS and TLS before changing the domains. After a VPN domain change,
+subscriptions return the updated profiles, including XHTTP profiles that used the shared VPN domain.
+When changing the subscription domain, give clients the new URL. Their tokens, credentials and UUIDs
+are preserved.
 
 Select **Check certificates** in the domain settings to see whether the saved certificate and key
 match and whether Caddy is serving that certificate. For a saved domain without a pair, choose

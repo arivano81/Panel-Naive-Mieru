@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced after the Caddy CLI canary on a disposable Debian guest.
 (
-  set -euo pipefail
+  set -Eeuo pipefail
   [[ ${VERTAFLUX_DISPOSABLE_GUEST:-} == 1 && $EUID == 0 && $(ps -p 1 -o comm=) == systemd ]]
   stage="$work/caddy-ui-update"
   bin=/usr/local/bin/caddy-naive
@@ -27,6 +27,7 @@
     ip addr del "$fixture_ip/32" dev lo 2>/dev/null || true
   }
   trap cleanup EXIT
+  trap 'printf "Caddy UI canary failed at line %s\n" "$LINENO" >&2' ERR
 
   pin=$(jq -ec '.components[] | select(.name == "caddy-forwardproxy-naive")' "$root/supply-chain/components.json")
   previous=$(jq -er '.knownBinaries[] | select(.version == "v2.11.7-naive").binarySha256' <<< "$pin")
@@ -81,6 +82,9 @@ const createInventory = inventory.createUpdateInventory;
 const fetchCatalog = async () => catalog;
 inventory.fetchCatalog = fetchCatalog;
 inventory.createUpdateInventory = () => createInventory({ loadCatalog: fetchCatalog });
+// Access-policy and accounting tests ran before this fixture. Prevent their
+// expired synthetic users from triggering a config rewrite during this test.
+require('/opt/panel-naive-mieru/node_modules/node-cron').schedule = () => {};
 NODE
   NODE_OPTIONS="--require=$stage/catalog-hook.cjs" pm2 restart panel-naive-mieru --update-env >/dev/null
   login
@@ -110,7 +114,7 @@ NODE
   }
   check_state() {
     check_connect
-    sha256sum --quiet --check "$stage/config.sha256"
+    sha256sum --check "$stage/config.sha256"
     identities "$db" | cmp - "$stage/identities"
     curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link | cmp - "$stage/link"
     curl -fsS --max-time 5 --noproxy '*' --cacert "$cert" --resolve "$subscription_host:$port:127.0.0.1" \

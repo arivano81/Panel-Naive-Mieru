@@ -35,7 +35,8 @@
     "$stage/previous.zip" | sha256sum -c -
   unzip -q "$stage/previous.zip" xray -d "$stage"
   version=$(jq -er '.components[] | select(.name == "xray-core").version' "$root/supply-chain/components.json")
-  catalog_commit=8b5a639a954d40f1180ef70f706b7a3040f5d686a
+  # A synthetic ref with the same shape as the GitHub catalog response.
+  printf -v catalog_commit '%040d' 1
   jq --arg commit "$catalog_commit" '{$commit, components}' "$root/supply-chain/components.json" > "$stage/catalog.json"
   cat > "$stage/catalog-hook.cjs" <<'NODE'
 const catalog = require('./catalog.json');
@@ -105,9 +106,13 @@ NODE
 
   web_update() {
     local expected="$1" job result status
-    job=$(jq -nc --arg commit "$catalog_commit" --arg password "$admin_password" '{$commit,$password}' |
-      curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data @- \
-        "$api/api/updates/xray" | jq -er 'select(.job.kind == "xray").job.id')
+    if ! result=$(jq -nc --arg commit "$catalog_commit" --arg password "$admin_password" '{$commit,$password}' |
+      curl --fail-with-body -sS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data @- \
+        "$api/api/updates/xray"); then
+      jq -c '{error,code}' <<< "$result" >&2 || true
+      return 1
+    fi
+    job=$(jq -er 'select(.job.kind == "xray").job.id' <<< "$result")
     for _ in {1..120}; do
       result=$(curl -fsS -b "$work/cookies" "$api/api/updates/panel")
       status=$(jq -er --arg job "$job" 'select(.job.id == $job).job.status' <<< "$result")

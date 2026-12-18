@@ -483,7 +483,7 @@
     "cascadeMieruPortEndLabel": "Mieru exit port (конец)",
     "cascadeMieruUserLabel": "Mieru exit username",
     "cascadeMieruPassLabel": "Mieru exit password",
-    "cascadeNote": "При включении каскада relay будет настроен и запущен (mieru-client + redsocks + iptables) — на это уйдёт до минуты при первой установке.",
+    "cascadeNote": "Применение настроек запускает или перезапускает каскад и может прервать активные соединения. Первая установка может занять до минуты. Лимиты redsocks доступны в статусе каскада.",
     "applyCascade": "Применить каскад",
     "cascadeStatusBtn": "Проверить статус",
     "technicalDetails": "Технические подробности",

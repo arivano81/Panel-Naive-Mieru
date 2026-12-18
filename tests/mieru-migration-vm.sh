@@ -54,7 +54,9 @@ reboot_guest() {
   return 1
 }
 
-if [[ ${1:-} == --warp ]]; then
+if [[ ${1:-} == --cascade-capacity ]]; then
+  "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/cascade-capacity-canary.sh'
+elif [[ ${1:-} == --warp ]]; then
   "${guest[@]}" 'cd ~/vertaflux && sudo env VERTAFLUX_DISPOSABLE_GUEST=1 bash tests/warp-systemd-canary.sh'
 elif [[ ${1:-} == --openflux ]]; then
   "${guest[@]}" 'sudo apt-get install -y --no-install-recommends nodejs openssl'

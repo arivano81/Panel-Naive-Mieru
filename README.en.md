@@ -6,7 +6,7 @@
 
 # VertaFlux
 
-**v1.23.12** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.13** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux server with green and blue network lines](docs/assets/vertaflux-cover.jpg)
 
@@ -29,7 +29,7 @@ Use [`arivano81/Panel-Naive-Mieru`](https://github.com/arivano81/Panel-Naive-Mie
 and updates.
 
 See the [Russian guide](README.md) for the architecture diagrams, DNS setup, and step-by-step
-administration instructions. This guide describes version 1.23.12 in `main`.
+administration instructions. This guide describes version 1.23.13 in `main`.
 
 Project additions include:
 
@@ -550,6 +550,11 @@ Entry: hysteria-server ── iptables ──▶ redsocks ──▶ mieru-client
    - **Mieru Exit port range** — the Exit node's Mieru range (usually `2012–2022`)
    - **Mieru Exit user / password** — credentials of a user created on the Exit panel
 4. Press **Apply cascade**. The panel updates the Naive upstream and starts or stops the transparent Mieru relay.
+
+The panel configures redsocks for **2,048 concurrent TCP connections** and gives the service
+**16,384 file descriptors**. **Check status** shows the configured connection cap and the running
+process's descriptor limit. On an existing Entry, after a `--panel-only` update, schedule
+**Apply cascade** for a maintenance window. It restarts the relay and can interrupt connections.
 5. Use **Check status** to verify the relay units, iptables chain, and current egress IP.
 
 > 💡 You can toggle cascade on/off without erasing settings — just untick the checkbox and press **Apply**.

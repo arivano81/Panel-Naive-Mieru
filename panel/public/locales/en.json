@@ -483,7 +483,7 @@
     "cascadeMieruPortEndLabel": "Mieru exit port (end)",
     "cascadeMieruUserLabel": "Mieru exit username",
     "cascadeMieruPassLabel": "Mieru exit password",
-    "cascadeNote": "When enabled, the relay is configured and started (mieru-client + redsocks + iptables) — this can take up to a minute on first setup.",
+    "cascadeNote": "Applying settings starts or restarts the relay and can interrupt active connections. First setup can take up to a minute. Check cascade status for the redsocks limits.",
     "applyCascade": "Apply Cascade",
     "cascadeStatusBtn": "Check status",
     "technicalDetails": "Technical details",

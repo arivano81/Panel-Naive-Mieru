@@ -49,6 +49,10 @@ STATE_FILE="/var/lib/vertaflux/cascade-mieru.state"
 SOCKS5_PORT=1080          # mieru-client local SOCKS5 listener (127.0.0.1 only)
 REDSOCKS_PORT=12345       # redsocks transparent redirector (127.0.0.1 only)
 RPC_PORT=8964             # mieru-client RPC port
+# With splice, redsocks can use six FDs per connection. Reserve 25% of the
+# service's descriptor budget for the listener, logging and other overhead.
+REDSOCKS_MAX_CONNECTIONS=2048
+REDSOCKS_NOFILE=16384
 
 MIERU_VERSION="3.40.0"
 MIERU_RELEASE_BASE="https://github.com/enfein/mieru/releases/download/v${MIERU_VERSION}"
@@ -274,12 +278,15 @@ SVCEOF
 
 # ── Write redsocks.conf ───────────────────────────────────────────────────────
 write_redsocks_conf() {
-  cat > "$REDSOCKS_CONF" <<RSEOF
+  local candidate
+  candidate=$(mktemp "${REDSOCKS_CONF}.XXXXXX") || die "could not stage redsocks configuration"
+  if ! cat > "$candidate" <<RSEOF
 base {
     log_debug = off;
     log_info = on;
     daemon = on;
     redirector = iptables;
+    redsocks_conn_max = ${REDSOCKS_MAX_CONNECTIONS};
 }
 
 redsocks {
@@ -290,6 +297,14 @@ redsocks {
     type = socks5;
 }
 RSEOF
+  then
+    rm -f -- "$candidate"
+    die "could not write redsocks configuration"
+  fi
+  if ! redsocks -t -c "$candidate" || ! chmod 0644 "$candidate" || ! mv -f -- "$candidate" "$REDSOCKS_CONF"; then
+    rm -f -- "$candidate"
+    die "could not validate or install redsocks configuration"
+  fi
   log "redsocks.conf written ✓"
 }
 
@@ -493,6 +508,7 @@ Wants=mieru.service
 [Service]
 Restart=on-failure
 RestartSec=5s
+LimitNOFILE=${REDSOCKS_NOFILE}
 DROPEOF
 }
 
@@ -524,9 +540,9 @@ do_setup() {
   fi
 
   ensure_packages
+  write_redsocks_conf
   write_mieru_client_config
   write_mieru_service
-  write_redsocks_conf
   write_redsocks_dropin
   write_watchdog
 
@@ -624,6 +640,18 @@ do_status() {
   fi
   echo "  mieru.service:     $(systemctl is-active mieru 2>/dev/null || echo inactive)"
   echo "  redsocks.service:  $(systemctl is-active redsocks 2>/dev/null || echo inactive)"
+  local redsocks_pid redsocks_limit redsocks_capacity
+  if [[ -r "$REDSOCKS_CONF" ]]; then
+    redsocks_capacity=$(awk '/^[[:space:]]*redsocks_conn_max[[:space:]]*=[[:space:]]*[1-9][0-9]*;/ {
+      sub(/.*=[[:space:]]*/, ""); sub(/;.*/, ""); print; exit
+    }' "$REDSOCKS_CONF")
+    echo "  redsocks conn_max (config): ${redsocks_capacity:-auto}"
+  fi
+  redsocks_pid=$(systemctl show redsocks -p MainPID --value 2>/dev/null || true)
+  if [[ "$redsocks_pid" =~ ^[1-9][0-9]*$ && -r "/proc/$redsocks_pid/limits" ]]; then
+    redsocks_limit=$(awk '/^Max open files / { print $4 }' "/proc/$redsocks_pid/limits" 2>/dev/null || true)
+    echo "  redsocks LimitNOFILE (process, soft): ${redsocks_limit:-unknown}"
+  fi
   local socks_ok="no"
   ss -tlnp 2>/dev/null | grep -q "127.0.0.1:${SOCKS5_PORT}" && socks_ok="yes"
   echo "  socks5 :${SOCKS5_PORT} listen:  $socks_ok"

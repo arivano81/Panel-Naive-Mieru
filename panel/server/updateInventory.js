@@ -80,7 +80,8 @@ function componentPin(catalog, definition, environment) {
     item?.arch === `${environment.platform}-${environment.arch}` &&
     typeof item.sha256 === 'string' && item.sha256.length === 64 && SHA256.test(item.sha256));
   const tag = versionOrNull(pin.sourceRef);
-  return { version, sourceUrl: pin.source, sha256: artifact?.sha256 || null,
+  return { version, commit: catalog.commit, sourceUrl: pin.source, sha256: artifact?.sha256 || null,
+    managed: definition.id === 'vless' && Boolean(xrayUpdateTarget(catalog)),
     changesUrl: tag ? `${pin.source}/releases/tag/${tag.split('/').map(encodeURIComponent).join('/')}` : null };
 }
 
@@ -170,4 +171,20 @@ function createUpdateInventory({
   };
 }
 
-module.exports = { createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled };
+function xrayUpdateTarget(catalog) {
+  const project = 'https://github.com/XTLS/Xray-core';
+  const pin = catalog?.components.find(item => item?.name === 'xray-core');
+  if (!pin || pin.source !== project || typeof pin.version !== 'string' || !/^v\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(pin.version) ||
+      pin.version.trim() !== pin.version || pin.sourceRef !== pin.version) return null;
+  const url = `${project}/releases/download/${pin.version}/Xray-linux-64.zip`;
+  const asset = Array.isArray(pin.artifacts) && pin.artifacts.find(item => item?.arch === 'linux-amd64' && item.url === url);
+  if (!asset || typeof asset.sha256 !== 'string' || asset.sha256.length !== 64 || !SHA256.test(asset.sha256)) return null;
+  return { version: pin.version.slice(1), sha256: asset.sha256 };
+}
+
+async function readInstalledXray() {
+  const result = await inspectInstalled(COMPONENTS.find(component => component.id === 'vless'));
+  return result.version?.replace(/^v/, '');
+}
+
+module.exports = { createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled, xrayUpdateTarget, readInstalledXray };

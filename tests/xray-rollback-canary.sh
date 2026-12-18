@@ -34,12 +34,20 @@
     "$stage/previous.zip" | sha256sum -c -
   unzip -q "$stage/previous.zip" xray -d "$stage"
   version=$(jq -er '.components[] | select(.name == "xray-core").version' "$root/supply-chain/components.json")
+  catalog_commit=8b5a639a954d40f1180ef70f706b7a3040f5d686a
+  jq --arg commit "$catalog_commit" '{$commit, components}' "$root/supply-chain/components.json" > "$stage/catalog.json"
+  cat > "$stage/catalog-hook.cjs" <<'NODE'
+const catalog = require('./catalog.json');
+require('/opt/panel-naive-mieru/server/updateInventory.js').fetchCatalog = async () => catalog;
+NODE
+  NODE_OPTIONS="--require=$stage/catalog-hook.cjs" pm2 restart panel-naive-mieru --update-env >/dev/null
   user_id=$(sqlite3 "$db" "SELECT id FROM users WHERE username = 'fixture-a'")
   uuid=$(sqlite3 "$db" "SELECT vless_uuid FROM users WHERE username = 'fixture-a'")
   identities "$db" > "$stage/identities"
   login
   curl -fsS -b "$work/cookies" "$api/api/users/$user_id/sub-link" | jq -er .link > "$stage/link"
   unit_identity caddy-naive mita hysteria-server pm2-root > "$stage/other-services"
+  pm2 pid panel-naive-mieru > "$stage/panel-pid"
 
   fixture_path=/xhttp_rollback_canary
   node - "$root/panel/server/xrayConfig.js" "$stage" "$live_config" "$domain" "$uuid" "$fixture_path" <<'NODE'
@@ -94,20 +102,39 @@ NODE
   systemctl start xray
   check_vless
 
-  updater="$root/panel/scripts/update_xray_binary.sh"
-  if bash "$updater" > "$stage/activation.log" 2>&1; then
-    echo 'Xray updater accepted a candidate that systemd refused to start' >&2
-    exit 1
-  fi
-  grep -Fq 'candidate failed to start; previous binary restored' "$stage/activation.log"
+  web_update() {
+    local expected="$1" job result status
+    job=$(jq -nc --arg commit "$catalog_commit" --arg password "$admin_password" '{$commit,$password}' |
+      curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data @- +        "$api/api/updates/xray" | jq -er 'select(.job.kind == "xray").job.id')
+    for _ in {1..120}; do
+      result=$(curl -fsS -b "$work/cookies" "$api/api/updates/panel")
+      status=$(jq -er --arg job "$job" 'select(.job.id == $job).job.status' <<< "$result")
+      case "$status" in
+        starting|running) sleep 1 ;;
+        *) [[ "$status" == "$expected" ]] || { echo "Xray job returned $status instead of $expected" >&2; return 1; }; return ;;
+      esac
+    done
+    echo 'The Xray update did not report a terminal result' >&2
+    return 1
+  }
+  code=$(jq -nc --arg commit "$catalog_commit" --arg password "$admin_password" '{$commit,$password}' |
+    curl -sS -b "$work/cookies" -H 'Content-Type: application/json' --data @- -o /dev/null -w '%{http_code}' +      "$api/api/updates/xray")
+  [[ "$code" == 403 ]]
+  xray_before=$(systemctl show xray -p MainPID --value)
+  web_update rolledBack
+  [[ $(systemctl show xray -p MainPID --value) != "$xray_before" ]]
   sha256sum --quiet -c "$allow_previous"
   sha256sum --quiet -c "$stage/previous.sha256"
   check_vless
+  identities "$db" | cmp - "$stage/identities"
+  curl -fsS -b "$work/cookies" "$api/api/users/$user_id/sub-link" | jq -er .link | cmp - "$stage/link"
+  unit_identity caddy-naive mita hysteria-server pm2-root | cmp - "$stage/other-services"
+  pm2 pid panel-naive-mieru | cmp - "$stage/panel-pid"
   echo "Xray rollback to $previous restored VLESS XHTTP and preserved REALITY metadata"
 
   rm -f -- "$dropin"
   systemctl daemon-reload
-  bash "$updater"
+  web_update succeeded
   cmp "$bin" "$stage/client"
   cmp "$live_config" "$stage/server.json"
   jq -e --arg version "$version" --slurpfile previous "$stage/public.json" \
@@ -118,7 +145,10 @@ NODE
   identities "$db" | cmp - "$stage/identities"
   curl -fsS -b "$work/cookies" "$api/api/users/$user_id/sub-link" | jq -er .link | cmp - "$stage/link"
   unit_identity caddy-naive mita hysteria-server pm2-root | cmp - "$stage/other-services"
+  pm2 pid panel-naive-mieru | cmp - "$stage/panel-pid"
   echo "Xray $version passed VLESS XHTTP after update with original UUIDs and subscription link"
+  NODE_OPTIONS='' pm2 restart panel-naive-mieru --update-env >/dev/null
+  login
   cp -a "$stage/original.json" "$live_config"
   systemctl restart xray
 )

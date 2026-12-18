@@ -19,7 +19,7 @@ ok(!script.includes('x25519') && !script.includes('PRIVATE_KEY') && !script.incl
   'binary update cannot rotate REALITY identity');
 ok(script.includes("'.components.vless.version = $version'") && script.includes("'.version = $version'"),
   'successful update synchronizes public metadata and component registry');
-ok(script.includes("die 'metadata update failed; previous binary and metadata restored'"),
+ok(script.includes("fail_and_restore 'metadata update failed'"),
   'metadata failure rolls the binary and metadata back together');
 ok(script.includes('INSTALLER="$SCRIPT_DIR/install_xray.sh"'),
   'pin lookup works in both source and deployed script directories');

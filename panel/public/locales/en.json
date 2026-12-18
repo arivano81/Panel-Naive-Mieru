@@ -29,6 +29,18 @@
     "administrator": "Administrator"
   },
   "updates": {
+    "applyXray": "Update Xray",
+    "confirmXray": "The xray.service unit restarts. VLESS REALITY and XHTTP clients will need to reconnect. The updater verifies SHA-256 and tests the existing configuration. If startup fails, it restores the previous binary.",
+    "xrayJob": {
+      "starting": "Preparing the Xray update to {{version}}.",
+      "running": "Updating Xray to {{version}}. REALITY and XHTTP clients may briefly lose their connections.",
+      "succeeded": "Xray was updated to {{version}}. The xray.service unit is running.",
+      "rolledBack": "Xray {{previous}} was restored. The xray.service unit is running.",
+      "failed": "The Xray update failed. See the journal for vertaflux-panel-update.service.",
+      "recoveryFailed": "Xray recovery failed. Check xray.service and the update journal over SSH.",
+      "interrupted": "The Xray update was interrupted. Check xray.service.",
+      "busy": "Another maintenance operation is running."
+    },
     "apply": "Update panel",
     "cancel": "Cancel",
     "target": "Target version {{version}}",

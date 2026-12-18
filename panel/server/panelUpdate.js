@@ -6,24 +6,26 @@ const { randomUUID } = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { compareVersions } = require('./updateCheck');
-const { fetchCatalog } = require('./updateInventory');
+const { fetchCatalog, xrayUpdateTarget } = require('./updateInventory');
 
 const exec = promisify(execFile);
 const DIRECTORY = '/var/lib/vertaflux/panel-update';
 const UNIT = 'vertaflux-panel-update.service';
 const COMMIT = /^[0-9a-f]{40}$/;
 const VERSION = /^\d{1,8}\.\d{1,8}\.\d{1,8}$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+const KINDS = new Set(['panel', 'xray']);
 const JOB_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const STATES = new Set(['starting', 'running', 'succeeded', 'rolledBack', 'failed', 'recoveryFailed', 'interrupted', 'busy']);
 const active = job => job?.status === 'starting' || job?.status === 'running';
 
 function readJob(directory) {
   try {
-    const { id, status, fromVersion, version, startedAt, finishedAt } =
+    const { id, kind = 'panel', status, fromVersion, version, startedAt, finishedAt } =
       JSON.parse(fs.readFileSync(path.join(directory, 'status.json'), 'utf8'));
     if (typeof id === 'string' && id.length === 36 && JOB_ID.test(id) &&
-        STATES.has(status) && VERSION.test(version) && VERSION.test(fromVersion)) {
-      return { id, status, fromVersion, version, startedAt, finishedAt };
+        KINDS.has(kind) && STATES.has(status) && VERSION.test(version) && VERSION.test(fromVersion)) {
+      return { id, kind, status, fromVersion, version, startedAt, finishedAt };
     }
   } catch {}
   return null;
@@ -44,7 +46,8 @@ function updateError(status, code, message) {
 function createPanelUpdater({
   directory = DIRECTORY, loadCatalog = fetchCatalog, command = exec, now = Date.now,
   token = process.env.PANEL_GITHUB_TOKEN || '',
-  supported = () => process.platform === 'linux' && process.getuid?.() === 0,
+  supported = kind => process.platform === 'linux' && process.getuid?.() === 0 &&
+    (kind !== 'xray' || process.arch === 'x64'),
 } = {}) {
   let launching = false;
 
@@ -71,9 +74,9 @@ function createPanelUpdater({
   return {
     busy: () => launching || active(readJob(directory)),
     status,
-    async start({ commit, currentVersion, canStart }) {
-      if (!supported())
-        throw updateError(503, 'updateUnsupported', 'Panel update requires a root-managed Linux installation');
+    async start({ kind = 'panel', commit, currentVersion, canStart }) {
+      if (!KINDS.has(kind) || !supported(kind))
+        throw updateError(503, 'updateUnsupported', 'This update is unavailable on the current system');
       if (typeof commit !== 'string' || !COMMIT.test(commit) || commit.length !== 40)
         throw updateError(400, 'updateTarget', 'Select a valid update target');
       if (launching || active(await status()) || launching)
@@ -81,8 +84,9 @@ function createPanelUpdater({
       launching = true;
       try {
         const catalog = await loadCatalog(token).catch(() => null);
-        const version = catalog?.panelVersion;
-        const fromVersion = currentVersion();
+        const target = kind === 'xray' ? xrayUpdateTarget(catalog) : { version: catalog?.panelVersion };
+        const version = target?.version;
+        const fromVersion = await currentVersion();
         if (!catalog || catalog.commit !== commit || !VERSION.test(version) ||
             !VERSION.test(fromVersion) || compareVersions(version, fromVersion) <= 0)
           throw updateError(409, 'updateTarget', 'The update target has changed; refresh the list');
@@ -90,8 +94,9 @@ function createPanelUpdater({
           throw updateError(409, 'updateBusy', 'A configuration operation is still running');
 
         fs.mkdirSync(directory, { mode: 0o700, recursive: true });
-        const job = { id: randomUUID(), status: 'starting', version, fromVersion, startedAt: now() };
-        writePrivate(directory, 'request.json', { id: job.id, commit, version, token });
+        const job = { id: randomUUID(), kind, status: 'starting', version, fromVersion, startedAt: now() };
+        writePrivate(directory, 'request.json', { id: job.id, commit, version,
+          token: kind === 'panel' ? token : '', sha256: target.sha256 });
         try {
           writePrivate(directory, 'status.json', job);
           await command('/usr/bin/systemd-run', [
@@ -123,14 +128,22 @@ async function runUpdate(id, directory = DIRECTORY, run = spawn, source = path.r
     finally { fs.rmSync(file, { force: true }); }
     if (request.id !== id || request.version !== job.version || !COMMIT.test(request.commit) ||
         request.commit.length !== 40) throw new Error('Invalid panel update request');
-    // The deployment replaces the installed updater while this copy is running.
-    fs.copyFileSync(source, updater, fs.constants.COPYFILE_EXCL);
+    let args;
+    if (job.kind === 'xray') {
+      if (typeof request.sha256 !== 'string' || request.sha256.length !== 64 || !SHA256.test(request.sha256))
+        throw new Error('Invalid Xray release checksum');
+      args = [path.resolve(__dirname, '../scripts/update_xray_binary.sh'), '--catalog',
+        `v${job.version}`, request.sha256, job.fromVersion];
+    } else {
+      // The deployment replaces the installed updater while this copy is running.
+      fs.copyFileSync(source, updater, fs.constants.COPYFILE_EXCL);
+      args = [updater, '--panel-only', '-y', '--panel-commit', request.commit, '--panel-version', request.version];
+    }
     writePrivate(directory, 'status.json', { ...job, status: 'running' });
     const code = await new Promise((resolve, reject) => {
-      const worker = run('/bin/bash', [
-        updater, '--panel-only', '-y',
-        '--panel-commit', request.commit, '--panel-version', request.version,
-      ], { cwd: '/', env: { ...process.env, PANEL_GITHUB_TOKEN: request.token || '' }, stdio: 'inherit' });
+      const worker = run('/bin/bash', args, {
+        cwd: '/', env: { ...process.env, PANEL_GITHUB_TOKEN: request.token || '' }, stdio: 'inherit',
+      });
       worker.once('error', reject);
       worker.once('close', resolve);
     });

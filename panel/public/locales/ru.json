@@ -29,6 +29,18 @@
     "administrator": "Администратор"
   },
   "updates": {
+    "applyXray": "Обновить Xray",
+    "confirmXray": "Перезапустится служба xray.service. Клиентам VLESS REALITY и XHTTP потребуется переподключиться. Перед запуском проверяются SHA-256 сборки и текущая конфигурация. При сбое запуска восстанавливается предыдущий бинарник.",
+    "xrayJob": {
+      "starting": "Подготовка обновления Xray до {{version}}.",
+      "running": "Обновление Xray до {{version}}. Клиенты REALITY и XHTTP могут временно потерять соединение.",
+      "succeeded": "Xray обновлён до {{version}}. Служба xray.service работает.",
+      "rolledBack": "Xray {{previous}} восстановлен. Служба xray.service работает.",
+      "failed": "Обновление Xray завершилось ошибкой. Подробности в журнале vertaflux-panel-update.service.",
+      "recoveryFailed": "Восстановление Xray завершилось ошибкой. Проверьте службу xray.service и журнал обновления через SSH.",
+      "interrupted": "Обновление Xray прервано. Проверьте состояние xray.service.",
+      "busy": "На сервере уже выполняется операция обслуживания."
+    },
     "apply": "Обновить панель",
     "cancel": "Отмена",
     "target": "Целевая версия {{version}}",

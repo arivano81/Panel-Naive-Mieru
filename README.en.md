@@ -6,7 +6,7 @@
 
 # VertaFlux
 
-**v1.23.10** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.11** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux server with green and blue network lines](docs/assets/vertaflux-cover.jpg)
 
@@ -29,7 +29,7 @@ Use [`arivano81/Panel-Naive-Mieru`](https://github.com/arivano81/Panel-Naive-Mie
 and updates.
 
 See the [Russian guide](README.md) for the architecture diagrams, DNS setup, and step-by-step
-administration instructions. This guide describes version 1.23.10 in `main`.
+administration instructions. This guide describes version 1.23.11 in `main`.
 
 Project additions include:
 
@@ -566,6 +566,12 @@ version is available and confirm it with the administrator password. A systemd j
 `--panel-only`, validates a snapshot, and records the result across the restart. If startup
 or verification fails, the updater restores the previous panel. Open **Updates** after signing in
 again to see the result. The SSH commands below remain available for manual recovery and updates.
+
+In the **Xray / VLESS** card, select **Update Xray** when the catalog offers a newer compatible
+build for your installed Xray. Confirm with the administrator password. The dialog identifies
+`xray.service` and the need for REALITY and XHTTP clients to reconnect. The updater verifies
+SHA-256 and tests the existing configuration before replacing the binary. On failure it restores
+the previous binary and metadata and checks that Xray starts.
 
 ```bash
 bash update.sh                   # Interactive update

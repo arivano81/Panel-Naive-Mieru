@@ -45,7 +45,7 @@ const crypto         = require('crypto');   // Bug 100: module-level require so 
 const os             = require('os');
 const { readPanelVersion: resolvePanelVersion } = require('./version');
 const { createUpdateChecker } = require('./updateCheck');
-const { createUpdateInventory } = require('./updateInventory');
+const { createUpdateInventory, readInstalledXray } = require('./updateInventory');
 const { createPanelUpdater } = require('./panelUpdate');
 const { maintenanceProtection } = require('./maintenance');
 const { writeUserExport, XLSX_TYPE } = require('./userExport');
@@ -2388,8 +2388,8 @@ app.use('/api/', (req, res, next) => {
   const writes = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
   const route = req.path.replace(/\/+$/, '').toLowerCase();
   if (!writes || (route !== '/login' && !req.session?.authenticated) ||
-      ['/logout', '/updates/panel'].includes(route)) return next();
-  if (panelUpdater.busy()) return res.status(423).json({ error: 'A panel update is running', code: 'updateBusy' });
+      ['/logout', '/updates/panel', '/updates/xray'].includes(route)) return next();
+  if (panelUpdater.busy()) return res.status(423).json({ error: 'An update is running', code: 'updateBusy' });
   activeAdminWrites++;
   res.once('close', () => { activeAdminWrites--; });
   next();
@@ -2461,21 +2461,25 @@ app.get('/api/updates/panel', requireAuth, async (_req, res) => {
   catch { res.status(503).json({ error: 'Panel update status unavailable' }); }
 });
 
-app.post('/api/updates/panel', requireAuth, backupSecretLimiter, async (req, res) => {
-  res.set('Cache-Control', 'no-store');
-  const password = req.body?.password;
-  if (typeof password !== 'string' || password.length > 1024 ||
-      !cfg.adminPassHash || !bcrypt.compareSync(password, cfg.adminPassHash))
-    return res.status(403).json({ error: 'Administrator password confirmation failed', code: 'updatePassword' });
-  try {
-    const job = await panelUpdater.start({ commit: req.body?.commit, currentVersion: readPanelVersion,
-      canStart: () => !activeAdminWrites && !_applyDrain && !exclusiveConfigOperation && !inflightCreates.size });
-    res.status(202).json({ job });
-  } catch (error) {
-    res.status(error.status || 503).json({ error: error.status ? error.message : 'Panel update could not be started',
-      code: error.code && error.status ? error.code : 'updateFailed' });
-  }
-});
+function startManagedUpdate(kind, currentVersion) {
+  return async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const password = req.body?.password;
+    if (typeof password !== 'string' || password.length > 1024 ||
+        !cfg.adminPassHash || !bcrypt.compareSync(password, cfg.adminPassHash))
+      return res.status(403).json({ error: 'Administrator password confirmation failed', code: 'updatePassword' });
+    try {
+      const job = await panelUpdater.start({ kind, commit: req.body?.commit, currentVersion,
+        canStart: () => !activeAdminWrites && !_applyDrain && !exclusiveConfigOperation && !inflightCreates.size });
+      res.status(202).json({ job });
+    } catch (error) {
+      res.status(error.status || 503).json({ error: error.status ? error.message : 'Update could not be started',
+        code: error.code && error.status ? error.code : 'updateFailed' });
+    }
+  };
+}
+app.post('/api/updates/panel', requireAuth, backupSecretLimiter, startManagedUpdate('panel', readPanelVersion));
+app.post('/api/updates/xray', requireAuth, backupSecretLimiter, startManagedUpdate('xray', readInstalledXray));
 
 app.post('/api/settings/tuning/preview', requireAuth, (req, res) => {
   try {

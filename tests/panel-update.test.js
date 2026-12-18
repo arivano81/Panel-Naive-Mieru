@@ -7,6 +7,8 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const { createPanelUpdater, runUpdate } = require('../panel/server/panelUpdate');
+const { xrayUpdateTarget } = require('../panel/server/updateInventory');
+const manifest = require('../supply-chain/components.json');
 
 const commit = 'a'.repeat(40);
 const options = { commit, currentVersion: () => '1.23.9', canStart: () => true };
@@ -64,6 +66,32 @@ test('rejects stale targets, non-upgrades and conflicting writes before creating
   await assert.rejects(updater.start({ ...options, currentVersion: () => '1.23.11' }), { code: 'updateTarget' });
   await assert.rejects(updater.start({ ...options, canStart: () => false }), { code: 'updateBusy' });
   assert.deepEqual(await fs.readdir(directory), []);
+});
+
+test('resolves the official Xray asset and starts it under the same exclusive job as panel updates', async t => {
+  const catalog = { commit, panelVersion: '1.23.11', components: manifest.components };
+  const pin = xrayUpdateTarget(catalog);
+  assert.ok(pin);
+  const { directory, updater } = await fixture(t, { loadCatalog: async () => catalog });
+  const target = { ...options, kind: 'xray', currentVersion: async () => '26.10.31' };
+  const started = await updater.start(target);
+  assert.equal(started.kind, 'xray');
+  await assert.rejects(updater.start(options), { code: 'updateBusy' });
+  await assert.rejects(updater.start(target), { code: 'updateBusy' });
+  await runUpdate(started.id, directory, (command, args, opts) => {
+    assert.equal(command, '/bin/bash');
+    assert.equal(path.basename(args[0]), 'update_xray_binary.sh');
+    assert.deepEqual(args.slice(1), ['--catalog', `v${pin.version}`, pin.sha256, '26.10.31']);
+    assert.equal(opts.env.PANEL_GITHUB_TOKEN, '');
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('close', 20));
+    return child;
+  });
+  assert.equal((await updater.status()).status, 'rolledBack');
+  await assert.rejects(updater.start({ ...target, currentVersion: () => pin.version }), { code: 'updateTarget' });
+  const untrusted = { ...catalog, components: catalog.components.map(item => item.name === 'xray-core' ?
+    { ...item, artifacts: item.artifacts.map(asset => ({ ...asset, url: 'https://example.test/xray.zip' })) } : item) };
+  assert.equal(xrayUpdateTarget(untrusted), null);
 });
 
 test('reports rollback and failed recovery as separate results', async t => {

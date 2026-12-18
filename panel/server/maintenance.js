@@ -4,6 +4,7 @@ const ALLOWED_MUTATIONS = new Set([
   '/api/login',
   '/api/maintenance',
   '/api/updates/panel',
+  '/api/updates/xray',
   '/api/logout',
   '/api/backup/export/encrypted',
   '/api/backup/inspect',

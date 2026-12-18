@@ -398,7 +398,8 @@ function handleDelegatedClick(e) {
 
     case 'show-updates':     navigateTo('updates'); break;
     case 'load-updates':     loadUpdates(true); break;
-    case 'confirm-panel-update': openPanelUpdate(); break;
+    case 'confirm-panel-update': openPanelUpdate('panel'); break;
+    case 'confirm-xray-update':  openPanelUpdate('xray'); break;
     case 'cancel-panel-update':  el('panel-update-dialog').close(); break;
 
     // ── Logs
@@ -535,19 +536,25 @@ function updateCard(component) {
       </dl>
       <p class="card-desc"><strong>${esc(t('updates.restartLabel'))}</strong> ${esc(t(`updates.restart.${restart}`))}</p>
       ${links.length ? `<div class="btn-row update-links">${links.join('')}</div>` : ''}
+      ${id === 'vless' && available?.managed && status === 'updateAvailable' ?
+        `<button id="updates-apply-xray" class="btn btn-primary btn-sm mt-4 hidden" type="button" data-action="confirm-xray-update">${esc(t('updates.applyXray'))}</button>` : ''}
     </div>
   </article>`;
 }
 
-let panelUpdateTarget, confirmedPanelUpdate, panelUpdateJob, panelUpdateTimer;
+let panelUpdateTarget, xrayUpdateOffer, confirmedPanelUpdate, panelUpdateJob, panelUpdateTimer;
 
 function renderPanelUpdate(job) {
   panelUpdateJob = job;
   const active = job?.status === 'starting' || job?.status === 'running';
   const label = el('updates-job');
   label.classList.toggle('hidden', !job);
-  if (job) label.textContent = t(`updates.job.${job.status}`, { version: job.version, previous: job.fromVersion });
+  if (job) {
+    const group = job.kind === 'xray' ? 'xrayJob' : 'job';
+    label.textContent = t(`updates.${group}.${job.status}`, { version: job.version, previous: job.fromVersion });
+  }
   el('updates-apply').classList.toggle('hidden', !panelUpdateTarget || active);
+  el('updates-apply-xray')?.classList.toggle('hidden', !xrayUpdateOffer || active);
   return active;
 }
 
@@ -571,9 +578,14 @@ async function monitorPanelUpdate() {
     panelUpdateTimer = setTimeout(monitorPanelUpdate, 2500);
 }
 
-function openPanelUpdate() {
-  if (!panelUpdateTarget) return;
-  confirmedPanelUpdate = panelUpdateTarget;
+function openPanelUpdate(kind) {
+  const target = kind === 'xray' ? xrayUpdateOffer : panelUpdateTarget;
+  if (!target) return;
+  confirmedPanelUpdate = { kind, ...target };
+  const title = t(kind === 'xray' ? 'updates.applyXray' : 'updates.apply');
+  el('panel-update-title').textContent = title;
+  el('panel-update-submit').textContent = title;
+  el('panel-update-impact').textContent = t(kind === 'xray' ? 'updates.confirmXray' : 'updates.confirm');
   el('panel-update-target').textContent = t('updates.target', { version: confirmedPanelUpdate.version });
   el('panel-update-error').textContent = '';
   el('panel-update-dialog').showModal();
@@ -591,7 +603,7 @@ async function submitPanelUpdate(event) {
   el('panel-update-password').value = '';
   sessionStorage.setItem('vertaflux-panel-update', '1');
   try {
-    const { job } = await api('POST', '/api/updates/panel',
+    const { job } = await api('POST', `/api/updates/${confirmedPanelUpdate.kind}`,
       { commit: confirmedPanelUpdate.commit, password }, { silent: true });
     el('panel-update-dialog').close();
     renderPanelUpdate(job);
@@ -626,8 +638,10 @@ async function loadUpdates(refresh = false) {
     list.innerHTML = components.map(updateCard).join('');
     const panel = components.find(component => component.id === 'panel');
     panelUpdateTarget = panel?.status === 'updateAvailable' ? panel.available : null;
+    const xray = components.find(component => component.id === 'vless');
+    xrayUpdateOffer = xray?.status === 'updateAvailable' && xray.available?.managed ? xray.available : null;
   } catch {
-    panelUpdateTarget = null;
+    panelUpdateTarget = xrayUpdateOffer = null;
     summary.textContent = t('updates.loadFailed');
     list.replaceChildren();
   } finally {

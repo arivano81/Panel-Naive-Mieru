@@ -17,7 +17,8 @@
   cleanup() {
     local status=$?
     if (( status )); then
-      cat "$stage/activation.log" "$stage/client.log" 2>/dev/null || true
+      cat "$stage/client.log" 2>/dev/null || true
+      journalctl -u vertaflux-panel-update.service -n 25 --no-pager || true
       journalctl -u xray -n 25 --no-pager || true
     fi
     rm -f -- "$allow_previous" "$dropin"
@@ -105,7 +106,8 @@ NODE
   web_update() {
     local expected="$1" job result status
     job=$(jq -nc --arg commit "$catalog_commit" --arg password "$admin_password" '{$commit,$password}' |
-      curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data @- +        "$api/api/updates/xray" | jq -er 'select(.job.kind == "xray").job.id')
+      curl -fsS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data @- \
+        "$api/api/updates/xray" | jq -er 'select(.job.kind == "xray").job.id')
     for _ in {1..120}; do
       result=$(curl -fsS -b "$work/cookies" "$api/api/updates/panel")
       status=$(jq -er --arg job "$job" 'select(.job.id == $job).job.status' <<< "$result")
@@ -118,7 +120,8 @@ NODE
     return 1
   }
   code=$(jq -nc --arg commit "$catalog_commit" --arg password "$admin_password" '{$commit,$password}' |
-    curl -sS -b "$work/cookies" -H 'Content-Type: application/json' --data @- -o /dev/null -w '%{http_code}' +      "$api/api/updates/xray")
+    curl -sS -b "$work/cookies" -H 'Content-Type: application/json' --data @- -o /dev/null -w '%{http_code}' \
+      "$api/api/updates/xray")
   [[ "$code" == 403 ]]
   xray_before=$(systemctl show xray -p MainPID --value)
   web_update rolledBack

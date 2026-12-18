@@ -76,7 +76,11 @@ EOF
     '{$commit, $panelVersion, components}' "$root/supply-chain/components.json" > "$stage/catalog.json"
   cat > "$stage/catalog-hook.cjs" <<'NODE'
 const catalog = require('./catalog.json');
-require('/opt/panel-naive-mieru/server/updateInventory.js').fetchCatalog = async () => catalog;
+const inventory = require('/opt/panel-naive-mieru/server/updateInventory.js');
+const createInventory = inventory.createUpdateInventory;
+const fetchCatalog = async () => catalog;
+inventory.fetchCatalog = fetchCatalog;
+inventory.createUpdateInventory = () => createInventory({ loadCatalog: fetchCatalog });
 NODE
   NODE_OPTIONS="--require=$stage/catalog-hook.cjs" pm2 restart panel-naive-mieru --update-env >/dev/null
   login
@@ -135,12 +139,14 @@ NODE
     return 1
   }
   check_state
-  curl -fsS -b "$work/cookies" "$api/api/updates" | jq -e '.components[] | select(.id == "caddyNaive") |
-    .available.managed and .status == "updateAvailable" and .installed.version == "v2.11.7-naive"' >/dev/null
+  echo 'Previous Caddy build serves authenticated CONNECT and HTTPS subscriptions'
+  curl -fsS -b "$work/cookies" "$api/api/updates" | jq -ec '.components[] | select(.id == "caddyNaive")' > "$stage/offer.json"
+  jq -e '.available.managed and .status == "updateAvailable" and .installed.version == "v2.11.7-naive"' \
+    "$stage/offer.json" >/dev/null || { cat "$stage/offer.json" >&2; exit 1; }
   code=$(jq -nc --arg commit "$catalog_commit" '{ $commit, password: "wrong-canary-password" }' |
     curl -sS -b "$work/cookies" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data @- \
       -o /dev/null -w '%{http_code}' "$api/api/updates/caddy")
-  [[ "$code" == 403 ]]
+  [[ "$code" == 403 ]] || { echo "Expected HTTP 403 for wrong update password, got $code" >&2; exit 1; }
   before=$(systemctl show caddy-naive -p MainPID --value)
   web_update rolledBack
   [[ $(systemctl show caddy-naive -p MainPID --value) != "$before" ]]

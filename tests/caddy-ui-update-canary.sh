@@ -9,6 +9,7 @@
   registry=/etc/vertaflux/components.json
   dropin=/run/systemd/system/caddy-naive.service.d/vertaflux-caddy-ui-canary.conf
   fixture_ip=198.51.100.70
+  subscription_host=sub.vertaflux.test
   cert=/usr/local/share/ca-certificates/vertaflux-canary.crt
   key=/etc/caddy-naive/vertaflux-caddy-ui-canary.key
   [[ ! -e "$dropin" && ! -e "$key" ]]
@@ -48,6 +49,10 @@
   forward_proxy {
     basic_auth canary fixture-caddy-password
   }
+}
+$subscription_host:$port {
+  bind 127.0.0.1
+  tls $cert $key
   reverse_proxy 127.0.0.1:3000
 }
 EOF
@@ -104,8 +109,8 @@ NODE
     sha256sum --quiet --check "$stage/config.sha256"
     identities "$db" | cmp - "$stage/identities"
     curl -fsS -b "$work/cookies" "$link_endpoint" | jq -er .link | cmp - "$stage/link"
-    curl -fsS --max-time 5 --noproxy '*' --cacert "$cert" --resolve "$domain:$port:127.0.0.1" \
-      "https://$domain:$port/sub/$token?client=karing" | jq -e 'any(.outbounds[]; .type == "naive")' >/dev/null
+    curl -fsS --max-time 5 --noproxy '*' --cacert "$cert" --resolve "$subscription_host:$port:127.0.0.1" \
+      "https://$subscription_host:$port/sub/$token?client=karing" | jq -e 'any(.outbounds[]; .type == "naive")' >/dev/null
     unit_identity mita hysteria-server xray pm2-root | cmp - "$stage/other-services"
     pm2 pid panel-naive-mieru | cmp - "$stage/panel-pid"
   }

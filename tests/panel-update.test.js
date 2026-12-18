@@ -10,6 +10,7 @@ const { createPanelUpdater, runUpdate } = require('../panel/server/panelUpdate')
 
 const commit = 'a'.repeat(40);
 const options = { commit, currentVersion: () => '1.23.9', canStart: () => true };
+const script = path.resolve(__dirname, '../update.sh');
 
 async function fixture(t, changes = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vertaflux-panel-update-'));
@@ -42,14 +43,16 @@ test('launches one fixed transient job and preserves status across a new panel p
 
   await runUpdate(started.id, directory, (command, args, opts) => {
     assert.equal(command, '/bin/bash');
+    assert.equal(args[0], path.join(directory, `update-${started.id}.sh`));
     assert.deepEqual(args.slice(1), ['--panel-only', '-y', '--panel-commit', commit, '--panel-version', '1.23.10']);
     assert.ok(!args.join(' ').includes('test-secret'));
     assert.equal(opts.env.PANEL_GITHUB_TOKEN, 'test-secret');
     const child = new EventEmitter();
     queueMicrotask(() => child.emit('close', 0));
     return child;
-  });
+  }, script);
   await assert.rejects(fs.stat(binary), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(path.join(directory, `update-${started.id}.sh`)), { code: 'ENOENT' });
   assert.equal((await reader.status()).status, 'succeeded');
   assert.equal(reader.busy(), false);
 });
@@ -71,7 +74,7 @@ test('reports rollback and failed recovery as separate results', async t => {
       const child = new EventEmitter();
       queueMicrotask(() => child.emit('close', code));
       return child;
-    });
+    }, script);
     assert.equal((await updater.status()).status, status);
     assert.equal(updater.busy(), false);
   }

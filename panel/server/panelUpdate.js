@@ -13,6 +13,7 @@ const DIRECTORY = '/var/lib/vertaflux/panel-update';
 const UNIT = 'vertaflux-panel-update.service';
 const COMMIT = /^[0-9a-f]{40}$/;
 const VERSION = /^\d{1,8}\.\d{1,8}\.\d{1,8}$/;
+const JOB_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const STATES = new Set(['starting', 'running', 'succeeded', 'rolledBack', 'failed', 'recoveryFailed', 'interrupted', 'busy']);
 const active = job => job?.status === 'starting' || job?.status === 'running';
 
@@ -20,7 +21,8 @@ function readJob(directory) {
   try {
     const { id, status, fromVersion, version, startedAt, finishedAt } =
       JSON.parse(fs.readFileSync(path.join(directory, 'status.json'), 'utf8'));
-    if (STATES.has(status) && VERSION.test(version) && VERSION.test(fromVersion)) {
+    if (typeof id === 'string' && id.length === 36 && JOB_ID.test(id) &&
+        STATES.has(status) && VERSION.test(version) && VERSION.test(fromVersion)) {
       return { id, status, fromVersion, version, startedAt, finishedAt };
     }
   } catch {}
@@ -51,14 +53,18 @@ function createPanelUpdater({
     if (!active(job) || launching || now() - job.startedAt < 30_000) return job;
     try {
       const { stdout } = await command('/usr/bin/systemctl',
-        ['show', '--property=ActiveState', '--value', UNIT], { timeout: 3000 });
+        ['show', '--property=ActiveState', '--value', UNIT],
+        { timeout: 3000, env: { ...process.env, LANG: 'C', LC_ALL: 'C' } });
       if (!['inactive', 'failed'].includes(stdout.trim())) return job;
-    } catch { return job; }
+    } catch (error) {
+      if (error.code !== 1 || !/not found|could not be found/.test(String(error.stderr))) return job;
+    }
     const current = readJob(directory);
     if (!active(current) || current.id !== job.id) return current;
     const stopped = { ...current, status: 'interrupted', finishedAt: now() };
     writePrivate(directory, 'status.json', stopped);
     fs.rmSync(path.join(directory, 'request.json'), { force: true });
+    fs.rmSync(path.join(directory, `update-${job.id}.sh`), { force: true });
     return stopped;
   }
 
@@ -105,21 +111,24 @@ function createPanelUpdater({
   };
 }
 
-async function runUpdate(id, directory = DIRECTORY, run = spawn) {
+async function runUpdate(id, directory = DIRECTORY, run = spawn, source = path.resolve(__dirname, '../update.sh')) {
   const job = readJob(directory);
   if (!job || job.id !== id || job.status !== 'starting') throw new Error('No matching panel update job');
   let result = 'failed';
   const file = path.join(directory, 'request.json');
+  const updater = path.join(directory, `update-${id}.sh`);
   try {
     let request;
     try { request = JSON.parse(fs.readFileSync(file, 'utf8')); }
     finally { fs.rmSync(file, { force: true }); }
     if (request.id !== id || request.version !== job.version || !COMMIT.test(request.commit) ||
         request.commit.length !== 40) throw new Error('Invalid panel update request');
+    // The deployment replaces the installed updater while this copy is running.
+    fs.copyFileSync(source, updater, fs.constants.COPYFILE_EXCL);
     writePrivate(directory, 'status.json', { ...job, status: 'running' });
     const code = await new Promise((resolve, reject) => {
       const worker = run('/bin/bash', [
-        path.resolve(__dirname, '../update.sh'), '--panel-only', '-y',
+        updater, '--panel-only', '-y',
         '--panel-commit', request.commit, '--panel-version', request.version,
       ], { cwd: '/', env: { ...process.env, PANEL_GITHUB_TOKEN: request.token || '' }, stdio: 'inherit' });
       worker.once('error', reject);
@@ -127,6 +136,7 @@ async function runUpdate(id, directory = DIRECTORY, run = spawn) {
     });
     result = ({ 0: 'succeeded', 2: 'recoveryFailed', 20: 'rolledBack', 75: 'busy' })[code] || 'failed';
   } finally {
+    fs.rmSync(updater, { force: true });
     writePrivate(directory, 'status.json', { ...job, status: result, finishedAt: Date.now() });
   }
 }

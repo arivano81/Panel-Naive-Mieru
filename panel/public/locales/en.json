@@ -29,6 +29,28 @@
     "administrator": "Administrator"
   },
   "updates": {
+    "apply": "Update panel",
+    "cancel": "Cancel",
+    "target": "Target version {{version}}",
+    "password": "Administrator password",
+    "confirm": "The panel creates a backup and restarts briefly. You may need to sign in again. If startup or verification fails, the updater restores the previous version.",
+    "job": {
+      "starting": "Preparing the update to {{version}}.",
+      "running": "Updating the panel to {{version}}. Sign in again after the restart if prompted.",
+      "succeeded": "The panel was updated to {{version}}. Accounts, UUIDs, subscription links and VPN processes were verified.",
+      "rolledBack": "Verification failed. The panel was restored to {{previous}}.",
+      "failed": "The update failed. See the server journal for vertaflux-panel-update.service.",
+      "recoveryFailed": "Automatic recovery failed. Check the update report over SSH.",
+      "interrupted": "The update was interrupted. Check panel status and the service journal over SSH.",
+      "busy": "Another maintenance operation is running."
+    },
+    "errors": {
+      "updateBusy": "Wait for the current operation to finish and try again.",
+      "updateTarget": "The target version has changed. Refresh the list and confirm the new target.",
+      "updateUnsupported": "Updates from the interface require a root-managed Linux installation.",
+      "updatePassword": "The administrator password was incorrect.",
+      "updateFailed": "Could not start the panel update."
+    },
     "open": "Open updates",
     "refresh": "Refresh list",
     "intro": "The catalog shows the builds pinned in VertaFlux main.",

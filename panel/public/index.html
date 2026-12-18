@@ -1505,11 +1505,33 @@
     <section id="page-updates" class="content-page" aria-labelledby="updates-title">
       <div class="page-header">
         <h3 id="updates-title" data-i18n="nav.updates">Updates</h3>
-        <button id="updates-refresh" class="btn btn-secondary btn-sm" type="button" data-action="load-updates" data-i18n="updates.refresh">Refresh list</button>
+        <div class="btn-row">
+          <button id="updates-refresh" class="btn btn-secondary btn-sm" type="button" data-action="load-updates" data-i18n="updates.refresh">Refresh list</button>
+          <button id="updates-apply" class="btn btn-primary btn-sm hidden" type="button" data-action="confirm-panel-update" data-i18n="updates.apply">Update panel</button>
+        </div>
       </div>
       <p class="card-desc" data-i18n="updates.intro">The catalog shows the builds pinned in VertaFlux main.</p>
       <p id="updates-summary" class="card-desc" role="status"></p>
+      <p id="updates-job" class="alert alert-info hidden" role="status"></p>
       <div id="updates-list" class="update-grid" aria-busy="false"></div>
+      <dialog class="modal users-import-dialog" id="panel-update-dialog" aria-labelledby="panel-update-title">
+        <form id="panel-update-form">
+          <div class="card-header" id="panel-update-title" data-i18n="updates.apply">Update panel</div>
+          <div class="card-body">
+            <p id="panel-update-target" class="card-desc"></p>
+            <p class="card-desc" data-i18n="updates.confirm">A snapshot is created before the panel restarts.</p>
+            <div class="form-group">
+              <label for="panel-update-password" data-i18n="updates.password">Administrator password</label>
+              <input id="panel-update-password" type="password" maxlength="1024" autocomplete="current-password" required>
+            </div>
+            <p id="panel-update-error" class="card-desc" role="alert"></p>
+            <div class="btn-row">
+              <button type="submit" id="panel-update-submit" class="btn btn-primary" data-i18n="updates.apply">Update panel</button>
+              <button type="button" id="panel-update-cancel" data-action="cancel-panel-update" class="btn btn-secondary" data-i18n="updates.cancel">Cancel</button>
+            </div>
+          </div>
+        </form>
+      </dialog>
     </section>
 
     <!-- ── CLIENT COMPATIBILITY ─────────────────────────────── -->

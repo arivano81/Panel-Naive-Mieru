@@ -46,6 +46,7 @@ const os             = require('os');
 const { readPanelVersion: resolvePanelVersion } = require('./version');
 const { createUpdateChecker } = require('./updateCheck');
 const { createUpdateInventory } = require('./updateInventory');
+const { createPanelUpdater } = require('./panelUpdate');
 const { maintenanceProtection } = require('./maintenance');
 const { writeUserExport, XLSX_TYPE } = require('./userExport');
 const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, publicRow,
@@ -228,6 +229,8 @@ const resolvedFakeSiteDir = cfg.fakeSiteDir  || FAKE_SITE_DIR;
 const openFluxService = createOpenFluxService();
 const checkForPanelUpdate = createUpdateChecker();
 const readUpdateInventory = createUpdateInventory();
+const panelUpdater = createPanelUpdater();
+let activeAdminWrites = 0;
 const ADMIN_AUDIT_LIMIT = 10000;
 
 // ── SQLite (better-sqlite3) ───────────────────────────────────────────────────
@@ -2381,6 +2384,16 @@ app.use('/api/', (req, res, next) => {
 });
 app.use('/api/', csrfProtection);
 app.use('/api/', maintenanceProtection(() => cfg.maintenanceMode === true));
+app.use('/api/', (req, res, next) => {
+  const writes = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+  const route = req.path.replace(/\/+$/, '').toLowerCase();
+  if (!writes || (route !== '/login' && !req.session?.authenticated) ||
+      ['/logout', '/updates/panel'].includes(route)) return next();
+  if (panelUpdater.busy()) return res.status(423).json({ error: 'A panel update is running', code: 'updateBusy' });
+  activeAdminWrites++;
+  res.once('close', () => { activeAdminWrites--; });
+  next();
+});
 app.use('/api/', async (req, res, next) => {
   // Direct operator changes use the same live files as the background worker.
   // Wait before mutation; ordinary user CRUD and all HTTP reads can keep running.
@@ -2436,10 +2449,32 @@ app.get('/api/update-check', requireAuth, async (_req, res) => {
   res.json(await checkForPanelUpdate(readPanelVersion()));
 });
 
-app.get('/api/updates', requireAuth, async (_req, res) => {
+app.get('/api/updates', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  try { res.json(await readUpdateInventory(readPanelVersion())); }
+  try { res.json(await readUpdateInventory(readPanelVersion(), { refresh: req.query.refresh === '1' })); }
   catch { res.status(503).json({ error: 'Update inventory unavailable' }); }
+});
+
+app.get('/api/updates/panel', requireAuth, async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json({ job: await panelUpdater.status() }); }
+  catch { res.status(503).json({ error: 'Panel update status unavailable' }); }
+});
+
+app.post('/api/updates/panel', requireAuth, backupSecretLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const password = req.body?.password;
+  if (typeof password !== 'string' || password.length > 1024 ||
+      !cfg.adminPassHash || !bcrypt.compareSync(password, cfg.adminPassHash))
+    return res.status(403).json({ error: 'Administrator password confirmation failed', code: 'updatePassword' });
+  try {
+    const job = await panelUpdater.start({ commit: req.body?.commit, currentVersion: readPanelVersion,
+      canStart: () => !activeAdminWrites && !_applyDrain && !exclusiveConfigOperation && !inflightCreates.size });
+    res.status(202).json({ job });
+  } catch (error) {
+    res.status(error.status || 503).json({ error: error.status ? error.message : 'Panel update could not be started',
+      code: error.code && error.status ? error.code : 'updateFailed' });
+  }
 });
 
 app.post('/api/settings/tuning/preview', requireAuth, (req, res) => {
@@ -7330,6 +7365,7 @@ wss.on('connection', ws => {
 // every protocol, password, UUID, subscription URL, and traffic history.
 let _suspendedAccessIds = new Set();
 function reconcileAccessPolicies(retryHy2 = false) {
+  if (panelUpdater.busy()) return;
   const allUsers = getAllUsers();
   const next = new Set(allUsers.filter(user => !userAccessActive(user)).map(user => user.id));
   const changed = next.size !== _suspendedAccessIds.size ||
@@ -7348,12 +7384,12 @@ cron.schedule('*/5 * * * *', () => reconcileAccessPolicies(true));
 
 // ── Traffic snapshot cron — every 60 s ───────────────────────────────────────
 cron.schedule('* * * * *', async () => {
-  if (!db || exclusiveConfigOperation) return;
+  if (!db || exclusiveConfigOperation || panelUpdater.busy()) return;
   try {
     // Snapshot Xray independently of dashboard visits. accumulateXrayStats()
     // detects service restarts and carries the completed generation forward.
     const [live, hy2] = await readUserTraffic();
-    if (exclusiveConfigOperation) return;
+    if (exclusiveConfigOperation || panelUpdater.busy()) return;
     // Bug 97: also fold in NaiveProxy traffic from the Caddy access log so
     //   naive-only users are persisted with non-zero usage.
     const naive = parseCaddyTraffic(LOG_CADDY);

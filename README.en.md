@@ -6,7 +6,7 @@
 
 # VertaFlux
 
-**v1.23.9** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.10** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux server with green and blue network lines](docs/assets/vertaflux-cover.jpg)
 
@@ -29,7 +29,7 @@ Use [`arivano81/Panel-Naive-Mieru`](https://github.com/arivano81/Panel-Naive-Mie
 and updates.
 
 See the [Russian guide](README.md) for the architecture diagrams, DNS setup, and step-by-step
-administration instructions. This guide describes version 1.23.9 in `main`.
+administration instructions. This guide describes version 1.23.10 in `main`.
 
 Project additions include:
 
@@ -561,7 +561,11 @@ Entry: hysteria-server ── iptables ──▶ redsocks ──▶ mieru-client
 Open **Updates** from the sidebar or **Settings → About**. The page lists installed versions and
 the versions pinned in `main`, OS and architecture compatibility, upstream sources, and the
 expected restart impact. Local inventory remains visible if GitHub is unavailable. Successful
-catalog checks are cached for six hours. Apply updates from SSH.
+catalog checks are cached for six hours. Select **Update panel** when a newer compatible
+version is available and confirm it with the administrator password. A systemd job runs
+`--panel-only`, validates a snapshot, and records the result across the restart. If startup
+or verification fails, the updater restores the previous panel. Open **Updates** after signing in
+again to see the result. The SSH commands below remain available for manual recovery and updates.
 
 ```bash
 bash update.sh                   # Interactive update

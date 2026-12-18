@@ -220,6 +220,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // ── Login form ────────────────────────────────────────────────
   document.getElementById('login-form').addEventListener('submit', handleLogin);
+  el('panel-update-form').addEventListener('submit', submitPanelUpdate);
+  el('panel-update-dialog').addEventListener('close', () => { el('panel-update-password').value = ''; });
+  el('panel-update-dialog').addEventListener('cancel', event => {
+    if (el('panel-update-submit').disabled) event.preventDefault();
+  });
 
   // ── Sidebar navigation ────────────────────────────────────────
   document.querySelectorAll('.nav-item').forEach(el => {
@@ -392,7 +397,9 @@ function handleDelegatedClick(e) {
     case 'refresh-stats':    refreshStats(); break;
 
     case 'show-updates':     navigateTo('updates'); break;
-    case 'load-updates':     loadUpdates(); break;
+    case 'load-updates':     loadUpdates(true); break;
+    case 'confirm-panel-update': openPanelUpdate(); break;
+    case 'cancel-panel-update':  el('panel-update-dialog').close(); break;
 
     // ── Logs
     case 'load-logs':        loadLogs(btn.dataset.logSvc); break;
@@ -473,7 +480,7 @@ function enterApp() {
   startPanelConnection();
 
   loadConfig().then(() => {
-    navigateTo('dashboard');
+    navigateTo(sessionStorage.getItem('vertaflux-panel-update') ? 'updates' : 'dashboard');
     showOnboarding();
   });
 }
@@ -532,26 +539,101 @@ function updateCard(component) {
   </article>`;
 }
 
-async function loadUpdates() {
+let panelUpdateTarget, confirmedPanelUpdate, panelUpdateJob, panelUpdateTimer;
+
+function renderPanelUpdate(job) {
+  panelUpdateJob = job;
+  const active = job?.status === 'starting' || job?.status === 'running';
+  const label = el('updates-job');
+  label.classList.toggle('hidden', !job);
+  if (job) label.textContent = t(`updates.job.${job.status}`, { version: job.version, previous: job.fromVersion });
+  el('updates-apply').classList.toggle('hidden', !panelUpdateTarget || active);
+  return active;
+}
+
+async function monitorPanelUpdate() {
+  clearTimeout(panelUpdateTimer);
+  let pending = !!sessionStorage.getItem('vertaflux-panel-update');
+  try {
+    const { job } = await api('GET', '/api/updates/panel', null, { silent: true });
+    const previous = panelUpdateJob?.status;
+    pending = renderPanelUpdate(job);
+    if (pending) sessionStorage.setItem('vertaflux-panel-update', '1');
+    else {
+      sessionStorage.removeItem('vertaflux-panel-update');
+      if (previous === 'running' || previous === 'starting') {
+        loadUpdates();
+        syncVersionDisplay();
+      }
+    }
+  } catch { /* The listener may be offline while PM2 starts the new code. */ }
+  if (pending && state.authenticated && state.currentPage === 'updates')
+    panelUpdateTimer = setTimeout(monitorPanelUpdate, 2500);
+}
+
+function openPanelUpdate() {
+  if (!panelUpdateTarget) return;
+  confirmedPanelUpdate = panelUpdateTarget;
+  el('panel-update-target').textContent = t('updates.target', { version: confirmedPanelUpdate.version });
+  el('panel-update-error').textContent = '';
+  el('panel-update-dialog').showModal();
+  el('panel-update-password').focus();
+}
+
+async function submitPanelUpdate(event) {
+  event.preventDefault();
+  const submit = el('panel-update-submit');
+  if (submit.disabled || !confirmedPanelUpdate) return;
+  submit.disabled = true;
+  const cancel = el('panel-update-cancel');
+  cancel.disabled = true;
+  const password = el('panel-update-password').value;
+  el('panel-update-password').value = '';
+  sessionStorage.setItem('vertaflux-panel-update', '1');
+  try {
+    const { job } = await api('POST', '/api/updates/panel',
+      { commit: confirmedPanelUpdate.commit, password }, { silent: true });
+    el('panel-update-dialog').close();
+    renderPanelUpdate(job);
+    monitorPanelUpdate();
+  } catch (error) {
+    if (error instanceof TypeError || !state.authenticated) {
+      el('panel-update-dialog').close();
+      monitorPanelUpdate();
+    } else {
+      sessionStorage.removeItem('vertaflux-panel-update');
+      const key = `updates.errors.${error.code || 'updateFailed'}`;
+      const message = t(key);
+      el('panel-update-error').textContent = message === key ? t('updates.errors.updateFailed') : message;
+      if (error.code === 'updateTarget') loadUpdates(true);
+    }
+  } finally { submit.disabled = false; cancel.disabled = false; }
+}
+
+async function loadUpdates(refresh = false) {
   const list = el('updates-list'), summary = el('updates-summary'), button = el('updates-refresh');
   if (button.disabled) return;
   button.disabled = true;
   list.setAttribute('aria-busy', 'true');
   summary.textContent = t('updates.loading');
   try {
-    const inventory = await api('GET', '/api/updates');
+    const inventory = await api('GET', refresh ? '/api/updates?refresh=1' : '/api/updates');
     const { environment, checkedAt, catalogAvailable, components } = inventory;
     const system = [environment.distribution, environment.release].filter(Boolean).join(' ') || environment.platform;
     const time = new Intl.DateTimeFormat(currentLang, { dateStyle: 'medium', timeStyle: 'short' }).format(checkedAt);
     summary.textContent = t(catalogAvailable ? 'updates.checked' : 'updates.catalogUnavailable',
       { system, arch: environment.arch, time });
     list.innerHTML = components.map(updateCard).join('');
+    const panel = components.find(component => component.id === 'panel');
+    panelUpdateTarget = panel?.status === 'updateAvailable' ? panel.available : null;
   } catch {
+    panelUpdateTarget = null;
     summary.textContent = t('updates.loadFailed');
     list.replaceChildren();
   } finally {
     list.setAttribute('aria-busy', 'false');
     button.disabled = false;
+    renderPanelUpdate(panelUpdateJob);
   }
 }
 
@@ -573,6 +655,7 @@ async function logout() {
 
 let certificateTimer;
 function navigateTo(page) {
+  if (page !== 'updates') clearTimeout(panelUpdateTimer);
   if (page !== 'monitoring') clearInterval(monitoringTimer);
   clearInterval(certificateTimer);
   state.currentPage = page;
@@ -597,7 +680,7 @@ function navigateTo(page) {
       break;
     case 'users':       loadUsers();       break;
     case 'settings':    loadSettings();    break;
-    case 'updates':     loadUpdates();     break;
+    case 'updates':     loadUpdates(); monitorPanelUpdate(); break;
     case 'openflux':    loadOpenFlux();    break;
     case 'federation':  loadFederation();  break;
     case 'monitoring':  loadMonitoring();  break;

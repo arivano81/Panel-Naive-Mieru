@@ -125,6 +125,8 @@ EXPOSE_DOMAIN=""
 PANEL_BA_PASS_FLAG=""
 WEB_BASE_PATH_FLAG=""
 ROLLBACK_TARGET="latest"
+PANEL_COMMIT=""
+PANEL_EXPECTED_VERSION=""
 
 # ── Parse args ────────────────────────────────────────────────────────────────
 parse_args() {
@@ -145,6 +147,8 @@ parse_args() {
         ;;
       --repair)    MODE="repair" ;;
       --panel-only) MODE="panel-only" ;;
+      --panel-commit) PANEL_COMMIT="${2:-}"; shift ;;
+      --panel-version) PANEL_EXPECTED_VERSION="${2:-}"; shift ;;
       --enroll-hy2) MODE="enroll-hy2" ;;
       --help|-h)   print_help; exit 0 ;;
       *) die "Unknown argument: $1  (use --help)" ;;
@@ -160,6 +164,11 @@ parse_args() {
   # `--repair` exited 1 silently while `--force -y` (MODE empty → test TRUE →
   # return 0) worked. Use an explicit `if` + trailing `return 0`.
   if [[ -z "$MODE" ]]; then MODE="update"; fi
+  if [[ -n "$PANEL_COMMIT" || -n "$PANEL_EXPECTED_VERSION" ]]; then
+    [[ "$MODE" == panel-only && "$PANEL_COMMIT" =~ ^[0-9a-f]{40}$ &&
+       "$PANEL_EXPECTED_VERSION" =~ ^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$ ]] ||
+      die "A pinned commit and version are required together in panel-only mode"
+  fi
   return 0
 }
 
@@ -1702,7 +1711,21 @@ update_panel() {
   local tmp; tmp=$(mktemp -d) || return 1
   local src="" token; token=$(github_read_token)
   local fetched=false
-  if git clone --depth 1 "${REPO_URL}.git" "$tmp" 2>/dev/null && [[ -d "$tmp/panel" ]]; then
+  if [[ -n "$PANEL_COMMIT" ]]; then
+    if ! git -C "$tmp" init -q ||
+       ! (export GIT_TERMINAL_PROMPT=0
+          if [[ -n "$token" ]]; then
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader
+            export GIT_CONFIG_VALUE_0="Authorization: Bearer $token"
+          fi
+          timeout 90 git -C "$tmp" fetch --quiet --no-tags --depth=1 "${REPO_URL}.git" "$PANEL_COMMIT") ||
+       [[ $(git -C "$tmp" rev-parse FETCH_HEAD) != "$PANEL_COMMIT" ]] ||
+       ! git -C "$tmp" checkout --quiet --detach "$PANEL_COMMIT"; then
+      log_error "Could not retrieve the confirmed panel commit"
+      rm -rf "$tmp"; return 1
+    fi
+    src="$tmp/panel"
+  elif git clone --depth 1 "${REPO_URL}.git" "$tmp" 2>/dev/null && [[ -d "$tmp/panel" ]]; then
     fetched=true
   elif [[ -n "$token" ]] && \
        GIT_CONFIG_COUNT=1 \
@@ -1712,7 +1735,9 @@ update_panel() {
        && [[ -d "$tmp/panel" ]]; then
     fetched=true
   fi
-  if $fetched; then
+  if [[ -n "$src" ]]; then
+    log_info "Fetched the confirmed panel commit"
+  elif $fetched; then
     src="$tmp/panel"
     log_info "Fetched latest panel from $REPO_URL (git)"
   elif [[ -n "$token" ]] \
@@ -1738,6 +1763,10 @@ update_panel() {
   local repo_root; repo_root="$(dirname "$src")"
   local release="$tmp/release" source_version f
   source_version=$(cat "$repo_root/VERSION") || { rm -rf "$tmp"; return 1; }
+  if [[ -n "$PANEL_EXPECTED_VERSION" && "$source_version" != "$PANEL_EXPECTED_VERSION" ]]; then
+    log_error "The source version differs from the confirmed version"
+    rm -rf "$tmp"; return 1
+  fi
   if ! [[ "$source_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
      ! mkdir "$release" ||
      ! cp -a "$src/." "$release/" ||
@@ -1799,7 +1828,7 @@ update_panel() {
   pm2 restart panel-naive-mieru --update-env 2>/dev/null \
     || pm2 start "$PANEL_DIR/server/index.js" --name panel-naive-mieru --time || return 1
   wait_for_panel || return 1
-  if [[ -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
+  if [[ -z "$PANEL_COMMIT" && -f /etc/hysteria/config.yaml && -x /usr/local/bin/hysteria ]]; then
     bash "$PANEL_DIR/scripts/hy2-traffic-stop.sh" || log_warn "Hy2: could not install the traffic checkpoint hook"
   fi
 
@@ -2702,13 +2731,18 @@ discard_previous_panel_dependencies() {
 }
 
 do_panel_only() {
-  resolve_target_version
+  if [[ -n "$PANEL_COMMIT" ]]; then
+    TARGET_VERSION="$PANEL_EXPECTED_VERSION"
+    version_gt "$TARGET_VERSION" "$(get_current_version)" || die "Confirmed version must be newer than the installed panel"
+  else
+    resolve_target_version
+  fi
   log_step "Updating panel only to v${TARGET_VERSION}"
   $DRY_RUN && { log_dry "Would update panel files and PM2 only; proxy services remain untouched"; return; }
   local before after backup previous PANEL_ACTIVATION_STARTED=false PANEL_PREVIOUS_DEPS=
   proxy_snapshot() {
     local unit file
-    for unit in caddy-naive mita hysteria-server xray 'openflux-exit@*.service'; do
+    for unit in caddy-naive mita hysteria-server xray mieru redsocks wg-quick@warp 'openflux-exit@*.service'; do
       systemctl show "$unit" --property=Id,LoadState,ActiveState,MainPID,InvocationID --no-pager 2>/dev/null || true
     done
     for file in "$CADDY_BIN" "$CADDY_FILE" /usr/bin/mita "$MITA_STATE_FILE" \
@@ -2720,20 +2754,48 @@ do_panel_only() {
   before=$(proxy_snapshot | sha256sum | awk '{print $1}')
   previous=$(get_current_version)
   backup=$(auto_backup | tail -n1) || die "Could not create pre-update snapshot"
+  local identities_before
+  panel_user_snapshot() {
+    {
+      sqlite3 -readonly -batch -bail -json "$1" \
+        'SELECT id, username, password, passHash, sub_token, vless_uuid FROM users ORDER BY id;' || return 1
+      jq -c '[.domain,.subBaseUrl,.serverIp]' "$2" || return 1
+    } | sha256sum
+  }
+  if [[ -n "$PANEL_COMMIT" ]]; then
+    identities_before=$(panel_user_snapshot "$backup/db.sqlite" "$backup/config.json") ||
+      die "Could not check the saved user identities"
+  fi
+  rollback_panel_update() {
+    local code=0
+    recover_failed_update "$backup" "$previous" panel "$1" || code=$?
+    if [[ -n "$PANEL_COMMIT" && "$code" == 1 ]]; then return 20; fi
+    return "$code"
+  }
   if ! update_panel; then
-    if $PANEL_ACTIVATION_STARTED; then recover_failed_update "$backup" "$previous" panel "panel activation"; return $?; fi
+    if $PANEL_ACTIVATION_STARTED; then rollback_panel_update "panel activation"; return $?; fi
     write_update_report "failed; panel source preparation" "$previous" "$backup"
     return 1
   fi
-  if [[ -f "$VERSION_FILE" ]]; then
-    sed -i "s|^panel_version=.*|panel_version=${TARGET_VERSION}|" "$VERSION_FILE" 2>/dev/null || \
-      echo "panel_version=${TARGET_VERSION}" >> "$VERSION_FILE"
+  if ! { if [[ -f "$VERSION_FILE" ]] && grep -q '^panel_version=' "$VERSION_FILE"; then
+    sed -i "s|^panel_version=.*|panel_version=${TARGET_VERSION}|" "$VERSION_FILE"
   else
-    echo "panel_version=${TARGET_VERSION}" > "$VERSION_FILE"
+    echo "panel_version=${TARGET_VERSION}" >> "$VERSION_FILE"
+  fi; }; then
+    rollback_panel_update "panel version metadata"; return $?
   fi
-  write_component_registry
   after=$(proxy_snapshot | sha256sum | awk '{print $1}')
-  [[ "$before" == "$after" ]] || die "a proxy service, executable or config changed during panel-only update"
+  if [[ "$before" != "$after" ]]; then
+    rollback_panel_update "VPN process or file verification"; return $?
+  fi
+  if [[ -n "$PANEL_COMMIT" ]] &&
+     { [[ $(get_current_version) != "$TARGET_VERSION" ]] ||
+       [[ $(panel_user_snapshot "$DB_PATH" "$PANEL_CONFIG") != "$identities_before" ]]; }; then
+    rollback_panel_update "panel version or user identity verification"; return $?
+  fi
+  if ! write_component_registry; then
+    rollback_panel_update "component inventory"; return $?
+  fi
   discard_previous_panel_dependencies
   write_update_report success "$previous" "$backup"
   log_info "Panel-only update complete; proxy processes, executables and configs unchanged ✓"
@@ -2888,6 +2950,19 @@ do_update() {
 main() {
   parse_args "$@"
   check_root
+  case "$MODE" in
+    status|doctor) ;;
+    *)
+      if [[ "${VERTAFLUX_MAINTENANCE_LOCKED:-0}" != 1 ]]; then
+        if [[ -f "${BASH_SOURCE[0]:-}" ]]; then
+          export VERTAFLUX_MAINTENANCE_LOCKED=1
+          exec flock -n -E 75 --close /run/lock/vertaflux-maintenance.lock /bin/bash "${BASH_SOURCE[0]}" "$@"
+        fi
+        exec 9>/run/lock/vertaflux-maintenance.lock
+        flock -n -E 75 9 || exit $?
+      fi
+      ;;
+  esac
   if [[ -f "$PANEL_CONFIG" ]] && command -v jq >/dev/null &&
      jq -e '.mieruAdoptionPending == true' "$PANEL_CONFIG" >/dev/null 2>&1; then
     case "$MODE" in

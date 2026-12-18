@@ -314,6 +314,8 @@ curl -fsS "$api/sub/$token?client=karing" | jq -e --arg uuid "$uuid" '
 ' >/dev/null
 echo "Panel-only $previous to $version: subscriptions, UUID, VPN process identities and configuration digests preserved"
 
+source "$root/tests/panel-ui-update-canary.sh"
+
 source "$root/tests/domain-change-canary.sh"
 
 # The old panel cannot apply a dual-file XHTTP change under umask 077. Test the

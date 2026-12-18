@@ -69,7 +69,7 @@ function supportStatus(environment, available, needsArtifact) {
 function componentPin(catalog, definition, environment) {
   if (!catalog) return null;
   if (!definition.pin) {
-    return { version: catalog.panelVersion, sourceUrl: PROJECT_URL,
+    return { version: catalog.panelVersion, commit: catalog.commit, sourceUrl: PROJECT_URL,
       changesUrl: `${PROJECT_URL}/blob/${catalog.commit}/CHANGELOG.md` };
   }
   const pin = catalog.components.find(item => item?.name === definition.pin);
@@ -145,8 +145,8 @@ function createUpdateInventory({
 } = {}) {
   let cached;
   let pending;
-  function refreshCatalog() {
-    if (cached && now() - cached.checkedAt < (cached.catalog ? 6 * 60 * 60_000 : 60_000))
+  function refreshCatalog(refresh) {
+    if (cached && now() - cached.checkedAt < (refresh ? 30_000 : cached.catalog ? 6 * 60 * 60_000 : 60_000))
       return cached;
     if (!pending) pending = Promise.resolve().then(() => loadCatalog(token))
       .catch(() => null)
@@ -155,9 +155,9 @@ function createUpdateInventory({
     return pending;
   }
 
-  return async panelVersion => {
+  return async (panelVersion, { refresh = false } = {}) => {
     const [{ catalog, checkedAt }, registry, environment] =
-      await Promise.all([refreshCatalog(), loadRegistry(), loadEnvironment()]);
+      await Promise.all([refreshCatalog(refresh), loadRegistry(), loadEnvironment()]);
     const components = await Promise.all(COMPONENTS.map(async definition => {
       const available = componentPin(catalog, definition, environment);
       const installed = definition.id === 'panel' ? { state: 'installed', version: versionOrNull(panelVersion) } :

@@ -59,6 +59,9 @@ ok(updateCheck.status === 0, 'read-only update availability regression suite pas
 const updateInventory = spawnSync(process.execPath, [path.join(__dirname, 'update-inventory.test.js')],
   { stdio: 'inherit' });
 ok(updateInventory.status === 0, 'read-only update inventory regression suite passes');
+const panelUpdate = spawnSync(process.execPath, [path.join(__dirname, 'panel-update.test.js')],
+  { stdio: 'inherit' });
+ok(panelUpdate.status === 0, 'managed panel update regression suite passes');
 const maintenance = spawnSync(process.execPath, [path.join(__dirname, 'maintenance-mode.test.js')],
   { stdio: 'inherit' });
 ok(maintenance.status === 0, 'maintenance mode regression suite passes');

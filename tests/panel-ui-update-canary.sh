@@ -133,3 +133,7 @@ for i in "${!routes[@]}"; do
   echo "Live ${routes[i]} stream survived web update rollback and successful activation"
 done
 git config --system --unset "url.file://$candidate.insteadOf"
+# The following reboot must start PM2 without the disposable catalog hook.
+NODE_OPTIONS='' pm2 restart panel-naive-mieru --update-env >/dev/null
+pm2 save >/dev/null
+login

@@ -6,25 +6,26 @@ const { randomUUID } = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { compareVersions } = require('./updateCheck');
-const { fetchCatalog, xrayUpdateTarget } = require('./updateInventory');
+const { fetchCatalog, xrayUpdateTarget, caddyUpdateTarget, isCaddyVersion, isSha256, compareComponentVersions } =
+  require('./updateInventory');
 
 const exec = promisify(execFile);
 const DIRECTORY = '/var/lib/vertaflux/panel-update';
 const UNIT = 'vertaflux-panel-update.service';
 const COMMIT = /^[0-9a-f]{40}$/;
 const VERSION = /^\d{1,8}\.\d{1,8}\.\d{1,8}$/;
-const SHA256 = /^[a-f0-9]{64}$/;
-const KINDS = new Set(['panel', 'xray']);
+const KINDS = new Set(['panel', 'xray', 'caddy']);
 const JOB_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const STATES = new Set(['starting', 'running', 'succeeded', 'rolledBack', 'failed', 'recoveryFailed', 'interrupted', 'busy']);
 const active = job => job?.status === 'starting' || job?.status === 'running';
+const validVersion = (kind, value) => kind === 'caddy' ? isCaddyVersion(value) : VERSION.test(value);
 
 function readJob(directory) {
   try {
     const { id, kind = 'panel', status, fromVersion, version, startedAt, finishedAt } =
       JSON.parse(fs.readFileSync(path.join(directory, 'status.json'), 'utf8'));
     if (typeof id === 'string' && id.length === 36 && JOB_ID.test(id) &&
-        KINDS.has(kind) && STATES.has(status) && VERSION.test(version) && VERSION.test(fromVersion)) {
+        KINDS.has(kind) && STATES.has(status) && validVersion(kind, version) && validVersion(kind, fromVersion)) {
       return { id, kind, status, fromVersion, version, startedAt, finishedAt };
     }
   } catch {}
@@ -47,7 +48,7 @@ function createPanelUpdater({
   directory = DIRECTORY, loadCatalog = fetchCatalog, command = exec, now = Date.now,
   token = process.env.PANEL_GITHUB_TOKEN || '',
   supported = kind => process.platform === 'linux' && process.getuid?.() === 0 &&
-    (kind !== 'xray' || process.arch === 'x64'),
+    (kind === 'panel' || process.arch === 'x64'),
 } = {}) {
   let launching = false;
 
@@ -84,11 +85,14 @@ function createPanelUpdater({
       launching = true;
       try {
         const catalog = await loadCatalog(token).catch(() => null);
-        const target = kind === 'xray' ? xrayUpdateTarget(catalog) : { version: catalog?.panelVersion };
+        const target = kind === 'caddy' ? caddyUpdateTarget(catalog) :
+          kind === 'xray' ? xrayUpdateTarget(catalog) : { version: catalog?.panelVersion };
         const version = target?.version;
-        const fromVersion = await currentVersion();
-        if (!catalog || catalog.commit !== commit || !VERSION.test(version) ||
-            !VERSION.test(fromVersion) || compareVersions(version, fromVersion) <= 0)
+        const installed = await currentVersion(catalog);
+        const fromVersion = kind === 'caddy' ? installed?.version : installed;
+        if (!catalog || catalog.commit !== commit || !validVersion(kind, version) || !validVersion(kind, fromVersion) ||
+            (kind === 'caddy' ? !isSha256(installed?.binarySha256) || !(compareComponentVersions(fromVersion, version) < 0) :
+              compareVersions(version, fromVersion) <= 0))
           throw updateError(409, 'updateTarget', 'The update target has changed; refresh the list');
         if (!canStart())
           throw updateError(409, 'updateBusy', 'A configuration operation is still running');
@@ -96,7 +100,8 @@ function createPanelUpdater({
         fs.mkdirSync(directory, { mode: 0o700, recursive: true });
         const job = { id: randomUUID(), kind, status: 'starting', version, fromVersion, startedAt: now() };
         writePrivate(directory, 'request.json', { id: job.id, commit, version,
-          token: kind === 'panel' ? token : '', sha256: target.sha256 });
+          token: kind === 'panel' ? token : '', sha256: target.sha256,
+          binarySha256: target.binarySha256, previousSha256: kind === 'caddy' ? installed.binarySha256 : undefined });
         try {
           writePrivate(directory, 'status.json', job);
           await command('/usr/bin/systemd-run', [
@@ -129,8 +134,13 @@ async function runUpdate(id, directory = DIRECTORY, run = spawn, source = path.r
     if (request.id !== id || request.version !== job.version || !COMMIT.test(request.commit) ||
         request.commit.length !== 40) throw new Error('Invalid panel update request');
     let args;
-    if (job.kind === 'xray') {
-      if (typeof request.sha256 !== 'string' || request.sha256.length !== 64 || !SHA256.test(request.sha256))
+    if (job.kind === 'caddy') {
+      if (![request.sha256, request.binarySha256, request.previousSha256].every(isSha256))
+        throw new Error('Invalid Caddy release checksum');
+      args = [path.resolve(__dirname, '../scripts/update_caddy_binary.sh'), '--catalog',
+        job.version, request.sha256, request.binarySha256, request.previousSha256];
+    } else if (job.kind === 'xray') {
+      if (!isSha256(request.sha256))
         throw new Error('Invalid Xray release checksum');
       args = [path.resolve(__dirname, '../scripts/update_xray_binary.sh'), '--catalog',
         `v${job.version}`, request.sha256, job.fromVersion];

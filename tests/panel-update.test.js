@@ -7,7 +7,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const { createPanelUpdater, runUpdate } = require('../panel/server/panelUpdate');
-const { xrayUpdateTarget } = require('../panel/server/updateInventory');
+const { xrayUpdateTarget, caddyUpdateTarget } = require('../panel/server/updateInventory');
 const manifest = require('../supply-chain/components.json');
 
 const commit = 'a'.repeat(40);
@@ -92,6 +92,32 @@ test('resolves the official Xray asset and starts it under the same exclusive jo
   const untrusted = { ...catalog, components: catalog.components.map(item => item.name === 'xray-core' ?
     { ...item, artifacts: item.artifacts.map(asset => ({ ...asset, url: 'https://example.test/xray.zip' })) } : item) };
   assert.equal(xrayUpdateTarget(untrusted), null);
+});
+
+test('requires a verified older Caddy build and passes fixed digests to the exclusive worker', async t => {
+  const catalog = { commit, components: manifest.components };
+  const pin = caddyUpdateTarget(catalog);
+  const previous = pin.knownBinaries[0];
+  const { directory, updater } = await fixture(t, { loadCatalog: async () => catalog });
+  const target = { ...options, kind: 'caddy' };
+  for (const installed of [{ version: previous.version }, { version: pin.version, binarySha256: pin.binarySha256 }])
+    await assert.rejects(updater.start({ ...target, currentVersion: () => installed }), { code: 'updateTarget' });
+  const started = await updater.start({ ...target, currentVersion: () => previous });
+  assert.equal(started.kind, 'caddy');
+  await assert.rejects(updater.start({ ...options, kind: 'xray' }), { code: 'updateBusy' });
+  await runUpdate(started.id, directory, (command, args, opts) => {
+    assert.equal(command, '/bin/bash');
+    assert.equal(path.basename(args[0]), 'update_caddy_binary.sh');
+    assert.deepEqual(args.slice(1), ['--catalog', pin.version, pin.sha256, pin.binarySha256, previous.binarySha256]);
+    assert.equal(opts.env.PANEL_GITHUB_TOKEN, '');
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('close', 20));
+    return child;
+  });
+  assert.equal((await updater.status()).status, 'rolledBack');
+  const untrusted = { ...catalog, components: catalog.components.map(item => item.name === 'caddy-forwardproxy-naive' ?
+    { ...item, artifacts: item.artifacts.map(asset => ({ ...asset, binarySha256: null })) } : item) };
+  assert.equal(caddyUpdateTarget(untrusted), null);
 });
 
 test('reports rollback and failed recovery as separate results', async t => {

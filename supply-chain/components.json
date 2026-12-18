@@ -10,11 +10,18 @@
       "sourceGo": "go1.26.9",
       "caddyCoreCommit": "72dd0fb067f6d7826c7f79907670ba4a713bfe37",
       "license": "NOASSERTION",
+      "knownBinaries": [
+        {
+          "version": "v2.11.7-naive",
+          "binarySha256": "dd37888d042504e4921069dcb12d4bf4695f1cc80952919312f0edeb04952960"
+        }
+      ],
       "artifacts": [
         {
           "arch": "linux-amd64",
           "url": "https://github.com/klzgrad/forwardproxy/releases/download/v2.11.7-naive2/caddy-forwardproxy-naive.tar.xz",
-          "sha256": "c273dc07dd79c5919f97639cbdcb559d40ce90475dbd8aac80641b0a8c8065ff"
+          "sha256": "c273dc07dd79c5919f97639cbdcb559d40ce90475dbd8aac80641b0a8c8065ff",
+          "binarySha256": "ee571de2ed6d68dd29c1f83e5dbc62d043982c65d73ea230b78389253743527c"
         }
       ]
     },

@@ -15,8 +15,34 @@ REGISTRY=/etc/vertaflux/components.json
 
 die() { echo "[CADDY UPDATE] ERROR: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die 'run as root'
+managed=false
+if [[ $# != 0 ]]; then
+  [[ $# == 5 && $1 == --catalog && $2 =~ ^v[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}-naive([1-9][0-9]{0,7})?$ &&
+     $3 =~ ^[a-f0-9]{64}$ && $4 =~ ^[a-f0-9]{64}$ && $5 =~ ^[a-f0-9]{64}$ ]] || die 'invalid catalog target'
+  managed=true
+  VERSION="$2"
+  SHA256="$3"
+  BINARY_SHA256="$4"
+  expected_installed="$5"
+  BASE_VERSION=${VERSION%%-naive*}
+  [[ $(uname -m) == x86_64 ]] || die 'the catalog Caddy build requires amd64'
+fi
+if [[ "${VERTAFLUX_MAINTENANCE_LOCKED:-0}" != 1 ]]; then
+  export VERTAFLUX_MAINTENANCE_LOCKED=1
+  exec flock -n -E 75 --close /run/lock/vertaflux-maintenance.lock /bin/bash "${BASH_SOURCE[0]}" "$@"
+fi
 [[ -x "$BIN" && -f "$CONFIG" ]] || die 'installed Caddy and Caddyfile are required'
 for command in curl sha256sum tar jq systemctl setcap ss; do command -v "$command" >/dev/null || die "missing $command"; done
+if $managed; then
+  printf '%s  %s\n' "$expected_installed" "$BIN" | sha256sum -c --status - ||
+    die 'the installed binary changed after confirmation'
+fi
+
+port=443
+if [[ -f /etc/vertaflux/config.json ]]; then
+  port=$(jq -er '.naivePort // 443' /etc/vertaflux/config.json) || die 'could not read the NaiveProxy port'
+fi
+[[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || die 'invalid NaiveProxy port'
 
 if printf '%s  %s\n' "$BINARY_SHA256" "$BIN" | sha256sum -c --status -; then
   echo "[CADDY UPDATE] Caddy $VERSION is already installed"
@@ -24,13 +50,10 @@ if printf '%s  %s\n' "$BINARY_SHA256" "$BIN" | sha256sum -c --status -; then
 fi
 
 WORK=$(mktemp -d)
-BACKUP="/etc/caddy-naive/backups/binary-$(date -u +%Y%m%dT%H%M%SZ)"
-trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$BACKUP"
-chmod 700 "$BACKUP"
+trap 'rm -rf "$WORK"; rm -f "${BIN}.new" "${REGISTRY}.caddy-new"' EXIT
 ARCHIVE="$WORK/caddy-forwardproxy-naive.tar.xz"
 URL="https://github.com/klzgrad/forwardproxy/releases/download/${VERSION}/caddy-forwardproxy-naive.tar.xz"
-curl -fL --retry 3 --connect-timeout 15 "$URL" -o "$ARCHIVE"
+curl -fL --retry 3 --connect-timeout 15 --max-time 120 "$URL" -o "$ARCHIVE"
 printf '%s  %s\n' "$SHA256" "$ARCHIVE" | sha256sum -c --status - \
   || die 'SHA-256 mismatch; running installation was not changed'
 tar -xJf "$ARCHIVE" -C "$WORK"
@@ -39,42 +62,66 @@ CANDIDATE=$(find "$WORK" -type f \( -name caddy -o -name caddy-naive -o -name ca
 chmod 755 "$CANDIDATE"
 printf '%s  %s\n' "$BINARY_SHA256" "$CANDIDATE" | sha256sum -c --status - \
   || die 'candidate executable SHA-256 mismatch'
-[[ "$("$CANDIDATE" version 2>/dev/null | sed -n '1p')" == *"${BASE_VERSION#v}"* ]] \
+[[ "$("$CANDIDATE" version 2>/dev/null | awk 'NR == 1 {print $1}')" == "$BASE_VERSION" ]] \
   || die 'candidate version mismatch'
 "$CANDIDATE" list-modules | grep -Fx 'http.handlers.forward_proxy' >/dev/null \
   || die 'candidate has no forward_proxy module'
 "$CANDIDATE" validate --config "$CONFIG" --adapter caddyfile >/dev/null \
   || die 'current production Caddyfile is incompatible with the candidate'
 
+mkdir -p /etc/caddy-naive/backups
+BACKUP=$(mktemp -d "/etc/caddy-naive/backups/binary-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
 cp -a "$BIN" "$BACKUP/caddy-naive"
 [[ ! -f "$REGISTRY" ]] || cp -a "$REGISTRY" "$BACKUP/components.json"
 if [[ -f "$REGISTRY" ]]; then
-  jq --arg version "$VERSION" '.components.caddyNaive.version = $version' "$REGISTRY" > "$WORK/components.json"
+  jq --arg version "$VERSION" --arg core "$BASE_VERSION" --arg sha "$BINARY_SHA256" \
+    '.components.caddyNaive |= (.version = $version | .binaryVersion = $core | .binarySha256 = $sha |
+      .releaseVerified = true)' "$REGISTRY" > "$WORK/components.json"
 fi
 
+restart_caddy() {
+  local pid listeners
+  systemctl restart caddy-naive || return 1
+  sleep 3
+  systemctl is-active --quiet caddy-naive || return 1
+  pid=$(systemctl show caddy-naive -p MainPID --value) || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  listeners=$(ss -H -ltnp "sport = :$port") || return 1
+  grep -F "pid=$pid," <<< "$listeners" >/dev/null
+}
+
 rollback() {
-  install -o root -g caddy -m 0755 "$BACKUP/caddy-naive" "$BIN"
-  setcap 'cap_net_bind_service=+ep' "$BIN"
-  [[ ! -f "$BACKUP/components.json" ]] || cp -a "$BACKUP/components.json" "$REGISTRY"
-  systemctl restart caddy-naive >/dev/null 2>&1 || true
+  install -o root -g caddy -m 0755 "$BACKUP/caddy-naive" "${BIN}.new" &&
+    setcap 'cap_net_bind_service=+ep' "${BIN}.new" && mv "${BIN}.new" "$BIN" || return 1
+  local metadata_ok=true
+  if [[ -f "$BACKUP/components.json" ]]; then
+    cp -a "$BACKUP/components.json" "${REGISTRY}.caddy-new" &&
+      mv "${REGISTRY}.caddy-new" "$REGISTRY" || metadata_ok=false
+  fi
+  systemctl reset-failed caddy-naive >/dev/null 2>&1 || true
+  restart_caddy && "$metadata_ok"
+}
+
+fail_and_restore() {
+  local reason="$1"
+  if ! rollback; then
+    echo "[CADDY UPDATE] ERROR: recovery failed; backup: $BACKUP" >&2
+    exit 2
+  fi
+  echo "[CADDY UPDATE] ERROR: $reason; previous binary restored" >&2
+  if $managed; then exit 20; fi
+  exit 1
 }
 
 install -o root -g caddy -m 0755 "$CANDIDATE" "${BIN}.new"
 setcap 'cap_net_bind_service=+ep' "${BIN}.new"
 mv "${BIN}.new" "$BIN"
-if ! systemctl restart caddy-naive || ! systemctl is-active --quiet caddy-naive; then
-  rollback
-  die 'candidate failed to start; previous binary restored'
+if ! restart_caddy; then
+  fail_and_restore 'candidate failed to start or listen on the configured port'
 fi
-sleep 3
-if [[ "$(systemctl show caddy-naive -p ActiveState --value)" != active ]] ||
-   ! ss -H -ltn 'sport = :443' | grep -q .; then
-  rollback
-  die 'candidate did not remain healthy; previous binary restored'
-fi
-if ! { [[ ! -f "$WORK/components.json" ]] || install -m 0644 "$WORK/components.json" "$REGISTRY"; }; then
-  rollback
-  die 'metadata update failed; previous binary and metadata restored'
+if [[ -f "$WORK/components.json" ]] &&
+   ! { install -m 0644 "$WORK/components.json" "${REGISTRY}.caddy-new" && mv "${REGISTRY}.caddy-new" "$REGISTRY"; }; then
+  fail_and_restore 'metadata update failed'
 fi
 
 echo "[CADDY UPDATE] Updated to $VERSION without changing the Caddyfile"

@@ -69,7 +69,8 @@ try {
       fs.readFileSync(path.join(root, file), 'utf8')).join('\n');
     if (!sources.includes(component.version)) pinsMatch = false;
     for (const artifact of component.artifacts)
-      if (!sources.includes(artifact.sha256)) pinsMatch = false;
+      if (!sources.includes(artifact.sha256) || (artifact.binarySha256 && !sources.includes(artifact.binarySha256)))
+        pinsMatch = false;
   }
   ok(pinsMatch, 'supply-chain manifest versions and checksums match production installers');
   ok(!JSON.stringify(manifest).includes('/latest/') &&

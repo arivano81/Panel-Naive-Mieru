@@ -15,6 +15,8 @@ ok(script.includes('cp -a "$BIN" "$BACKUP/caddy-naive"') && script.includes('rol
   'current binary is backed up and rollback is defined');
 ok(script.includes("setcap 'cap_net_bind_service=+ep'"), 'replacement and rollback retain privileged-port capability');
 ok(!/systemctl (restart|stop|start) (mita|hysteria-server|xray)/.test(script), 'update can address only Caddy');
-ok(script.includes("'.components.caddyNaive.version = $version'"), 'successful update synchronizes component metadata');
+ok(script.includes('.components.caddyNaive |=') && script.includes('.binarySha256 = $sha') &&
+  script.includes('.releaseVerified = true'),
+  'successful update records the verified bundle and executable digest');
 
 console.log(`\nResult: ${passed} passed`);

@@ -47,8 +47,16 @@ function writeRegistry(file, panelDir, panelVersion, repository, caddyPath, mita
     entry.version = entry.installed ? probeVersion(entry.path) : '';
   }
   caddyNaive.binaryVersion = caddyNaive.version;
-  caddyNaive.releaseVerified = verifiedRelease(caddyNaive, caddySha);
-  if (caddyNaive.releaseVerified) caddyNaive.version = caddyRelease;
+  const recordedCaddy = previous.components?.caddyNaive;
+  const caddyDigest = caddyNaive.installed ? createHash('sha256').update(fs.readFileSync(caddyPath)).digest('hex') : '';
+  const knownCaddy = Boolean(caddyDigest && caddyDigest === caddySha);
+  const recordedMatches = Boolean(caddyDigest && recordedCaddy?.releaseVerified &&
+    recordedCaddy.binarySha256 === caddyDigest && typeof recordedCaddy.version === 'string');
+  caddyNaive.releaseVerified = knownCaddy || recordedMatches;
+  if (caddyNaive.releaseVerified) {
+    caddyNaive.version = knownCaddy ? caddyRelease : recordedCaddy.version;
+    caddyNaive.binarySha256 = caddyDigest;
+  }
   const openfluxPins = fs.readFileSync(path.join(panelDir, 'scripts/install_openflux.sh'), 'utf8');
   const openfluxSha = openfluxPins.match(/^OPENFLUX_SHA256="([a-f0-9]{64})"/m)?.[1];
   openflux.releaseVerified = verifiedRelease(openflux, openfluxSha);

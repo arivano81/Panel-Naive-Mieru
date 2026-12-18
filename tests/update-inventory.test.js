@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled } =
+const { createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled, compareComponentVersions } =
   require('../panel/server/updateInventory');
 const manifest = require('../supply-chain/components.json');
 
@@ -129,6 +129,28 @@ test('absent executables do not inherit recorded versions and unidentified files
   assert.equal((await inspectInstalled(definition, registry, pin)).version, '2.3.0');
 });
 
+test('recognizes two Caddy builds with the same core from their executable digests', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vertaflux-caddy-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const binary = path.join(dir, 'caddy');
+  const definition = { id: 'caddyNaive', binary };
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const previous = { version: 'v2.11.7-naive', binarySha256: digest('old fixture') };
+  const modified = { ...catalog, components: catalog.components.map(item => item.name === 'caddy-forwardproxy-naive' ?
+    { ...item, knownBinaries: [previous], artifacts: item.artifacts.map(asset =>
+      ({ ...asset, binarySha256: digest('new fixture') })) } : item) };
+  const recorded = { installed: true, releaseVerified: true, version: previous.version,
+    binarySha256: previous.binarySha256, binaryVersion: 'v2.11.7' };
+  await fs.writeFile(binary, 'old fixture', { mode: 0o755 });
+  assert.equal((await inspectInstalled(definition, null, null, modified)).version, previous.version);
+  assert.equal(compareComponentVersions(previous.version, 'v2.11.7-naive1'), 0);
+  await fs.writeFile(binary, 'new fixture');
+  assert.equal((await inspectInstalled(definition, recorded, null, modified)).version, 'v2.11.7-naive2');
+  await fs.writeFile(binary, 'unrecognized fixture');
+  assert.deepEqual(await inspectInstalled(definition, recorded, null, modified),
+    { state: 'installed', version: 'v2.11.7', coreVersion: true });
+});
+
 test('update inventory is exposed only through an authenticated GET and both locales describe each operation', async () => {
   const server = await fs.readFile(path.join(__dirname, '../panel/server/index.js'), 'utf8');
   assert.match(server, /app\.get\('\/api\/updates', requireAuth,/);
@@ -136,6 +158,8 @@ test('update inventory is exposed only through an authenticated GET and both loc
   const items = (await fixture()('1.23.8')).components;
   for (const locale of ['ru', 'en']) {
     const phrases = require(`../panel/public/locales/${locale}.json`).updates;
+    for (const term of ['caddy-naive.service', 'NaiveProxy', 'XHTTP', 'HTTPS'])
+      assert.ok(phrases.confirmCaddy.includes(term));
     for (const { id } of items) {
       assert.ok(phrases.component[id], `missing ${locale} label for ${id}`);
       assert.ok(phrases.restart[id], `missing ${locale} restart guidance for ${id}`);

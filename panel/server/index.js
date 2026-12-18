@@ -45,7 +45,7 @@ const crypto         = require('crypto');   // Bug 100: module-level require so 
 const os             = require('os');
 const { readPanelVersion: resolvePanelVersion } = require('./version');
 const { createUpdateChecker } = require('./updateCheck');
-const { createUpdateInventory, readInstalledXray } = require('./updateInventory');
+const { createUpdateInventory, readInstalledXray, readInstalledCaddy } = require('./updateInventory');
 const { createPanelUpdater } = require('./panelUpdate');
 const { maintenanceProtection } = require('./maintenance');
 const { writeUserExport, XLSX_TYPE } = require('./userExport');
@@ -2388,7 +2388,7 @@ app.use('/api/', (req, res, next) => {
   const writes = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
   const route = req.path.replace(/\/+$/, '').toLowerCase();
   if (!writes || (route !== '/login' && !req.session?.authenticated) ||
-      ['/logout', '/updates/panel', '/updates/xray'].includes(route)) return next();
+      ['/logout', '/updates/panel', '/updates/xray', '/updates/caddy'].includes(route)) return next();
   if (panelUpdater.busy()) return res.status(423).json({ error: 'An update is running', code: 'updateBusy' });
   activeAdminWrites++;
   res.once('close', () => { activeAdminWrites--; });
@@ -2480,6 +2480,7 @@ function startManagedUpdate(kind, currentVersion) {
 }
 app.post('/api/updates/panel', requireAuth, backupSecretLimiter, startManagedUpdate('panel', readPanelVersion));
 app.post('/api/updates/xray', requireAuth, backupSecretLimiter, startManagedUpdate('xray', readInstalledXray));
+app.post('/api/updates/caddy', requireAuth, backupSecretLimiter, startManagedUpdate('caddy', readInstalledCaddy));
 
 app.post('/api/settings/tuning/preview', requireAuth, (req, res) => {
   try {

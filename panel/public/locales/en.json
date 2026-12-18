@@ -29,6 +29,18 @@
     "administrator": "Administrator"
   },
   "updates": {
+    "applyCaddy": "Update Caddy",
+    "confirmCaddy": "The caddy-naive.service unit restarts. Active NaiveProxy and VLESS XHTTP clients routed through Caddy may need to reconnect. If Caddy serves the panel and subscriptions over HTTPS, they will be briefly unavailable. The updater verifies both checksums and the current Caddyfile. It restores the previous build if startup fails.",
+    "caddyJob": {
+      "starting": "Preparing the Caddy update to {{version}}.",
+      "running": "Updating Caddy to {{version}}. HTTPS access may briefly drop.",
+      "succeeded": "Caddy was updated to {{version}}. The caddy-naive.service unit is accepting connections.",
+      "rolledBack": "Caddy {{previous}} was restored. The caddy-naive.service unit is accepting connections.",
+      "failed": "The Caddy update failed. See the journal for vertaflux-panel-update.service.",
+      "recoveryFailed": "Caddy recovery failed. Check caddy-naive.service and the update journal over SSH.",
+      "interrupted": "The Caddy update was interrupted. Check caddy-naive.service and the update journal over SSH.",
+      "busy": "Another maintenance operation is running."
+    },
     "applyXray": "Update Xray",
     "confirmXray": "The xray.service unit restarts. VLESS REALITY and XHTTP clients will need to reconnect. The updater verifies SHA-256 and tests the existing configuration. If startup fails, it restores the previous binary.",
     "xrayJob": {
@@ -103,7 +115,7 @@
     },
     "restart": {
       "panel": "The web panel restarts and may briefly be unavailable. Panel-only updates keep VPN connections active.",
-      "caddyNaive": "Caddy restarts. NaiveProxy, VLESS XHTTP and public panel access may be interrupted.",
+      "caddyNaive": "Caddy restarts. NaiveProxy, VLESS XHTTP through Caddy, and public HTTPS access to the panel and subscriptions may be interrupted.",
       "mieru": "Mita restarts. Mieru connections may be interrupted.",
       "mieruClient": "The client and relay restart. Traffic through this relay may be interrupted.",
       "hysteria2": "Hysteria2 restarts. Active clients need to reconnect.",

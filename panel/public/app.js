@@ -400,6 +400,7 @@ function handleDelegatedClick(e) {
     case 'load-updates':     loadUpdates(true); break;
     case 'confirm-panel-update': openPanelUpdate('panel'); break;
     case 'confirm-xray-update':  openPanelUpdate('xray'); break;
+    case 'confirm-caddy-update': openPanelUpdate('caddy'); break;
     case 'cancel-panel-update':  el('panel-update-dialog').close(); break;
 
     // ── Logs
@@ -523,6 +524,7 @@ function updateCard(component) {
     .filter(([url]) => url?.startsWith('https://github.com/'))
     .map(([url, label]) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(t(`updates.${label}`))}</a>`);
   const restart = installed.state === 'absent' ? 'notInstalled' : id;
+  const kind = componentUpdateKinds[id];
   return `<article class="card update-card">
     <header class="card-header">
       <h4>${esc(t(`updates.component.${id}`))}</h4>
@@ -536,13 +538,19 @@ function updateCard(component) {
       </dl>
       <p class="card-desc"><strong>${esc(t('updates.restartLabel'))}</strong> ${esc(t(`updates.restart.${restart}`))}</p>
       ${links.length ? `<div class="btn-row update-links">${links.join('')}</div>` : ''}
-      ${id === 'vless' && available?.managed && status === 'updateAvailable' ?
-        `<button id="updates-apply-xray" class="btn btn-primary btn-sm mt-4 hidden" type="button" data-action="confirm-xray-update">${esc(t('updates.applyXray'))}</button>` : ''}
+      ${kind && available?.managed && status === 'updateAvailable' ?
+        `<button id="updates-apply-${kind}" class="btn btn-primary btn-sm mt-4 hidden" type="button" data-action="confirm-${kind}-update">${esc(t(`updates.${updateLabels[kind].button}`))}</button>` : ''}
     </div>
   </article>`;
 }
 
-let panelUpdateTarget, xrayUpdateOffer, confirmedPanelUpdate, panelUpdateJob, panelUpdateTimer;
+const componentUpdateKinds = { vless: 'xray', caddyNaive: 'caddy' };
+const updateLabels = {
+  panel: { button: 'apply', confirm: 'confirm', job: 'job' },
+  xray: { button: 'applyXray', confirm: 'confirmXray', job: 'xrayJob' },
+  caddy: { button: 'applyCaddy', confirm: 'confirmCaddy', job: 'caddyJob' },
+};
+let updateOffers = {}, confirmedPanelUpdate, panelUpdateJob, panelUpdateTimer;
 
 function renderPanelUpdate(job) {
   panelUpdateJob = job;
@@ -550,11 +558,13 @@ function renderPanelUpdate(job) {
   const label = el('updates-job');
   label.classList.toggle('hidden', !job);
   if (job) {
-    const group = job.kind === 'xray' ? 'xrayJob' : 'job';
+    const group = updateLabels[job.kind]?.job || 'job';
     label.textContent = t(`updates.${group}.${job.status}`, { version: job.version, previous: job.fromVersion });
   }
-  el('updates-apply').classList.toggle('hidden', !panelUpdateTarget || active);
-  el('updates-apply-xray')?.classList.toggle('hidden', !xrayUpdateOffer || active);
+  el('updates-apply').classList.toggle('hidden', !updateOffers.panel || active);
+  for (const kind of Object.values(componentUpdateKinds)) {
+    el(`updates-apply-${kind}`)?.classList.toggle('hidden', !updateOffers[kind] || active);
+  }
   return active;
 }
 
@@ -579,13 +589,14 @@ async function monitorPanelUpdate() {
 }
 
 function openPanelUpdate(kind) {
-  const target = kind === 'xray' ? xrayUpdateOffer : panelUpdateTarget;
+  const target = updateOffers[kind];
   if (!target) return;
   confirmedPanelUpdate = { kind, ...target };
-  const title = t(kind === 'xray' ? 'updates.applyXray' : 'updates.apply');
+  const labels = updateLabels[kind];
+  const title = t(`updates.${labels.button}`);
   el('panel-update-title').textContent = title;
   el('panel-update-submit').textContent = title;
-  el('panel-update-impact').textContent = t(kind === 'xray' ? 'updates.confirmXray' : 'updates.confirm');
+  el('panel-update-impact').textContent = t(`updates.${labels.confirm}`);
   el('panel-update-target').textContent = t('updates.target', { version: confirmedPanelUpdate.version });
   el('panel-update-error').textContent = '';
   el('panel-update-dialog').showModal();
@@ -609,7 +620,7 @@ async function submitPanelUpdate(event) {
     renderPanelUpdate(job);
     monitorPanelUpdate();
   } catch (error) {
-    if (error instanceof TypeError || !state.authenticated) {
+    if (error instanceof TypeError || [502, 504].includes(error.status) || !state.authenticated) {
       el('panel-update-dialog').close();
       monitorPanelUpdate();
     } else {
@@ -636,12 +647,14 @@ async function loadUpdates(refresh = false) {
     summary.textContent = t(catalogAvailable ? 'updates.checked' : 'updates.catalogUnavailable',
       { system, arch: environment.arch, time });
     list.innerHTML = components.map(updateCard).join('');
-    const panel = components.find(component => component.id === 'panel');
-    panelUpdateTarget = panel?.status === 'updateAvailable' ? panel.available : null;
-    const xray = components.find(component => component.id === 'vless');
-    xrayUpdateOffer = xray?.status === 'updateAvailable' && xray.available?.managed ? xray.available : null;
+    updateOffers = {};
+    for (const { id, status, available } of components) {
+      const kind = id === 'panel' ? 'panel' : componentUpdateKinds[id];
+      if (kind && status === 'updateAvailable' && (kind === 'panel' || available?.managed))
+        updateOffers[kind] = available;
+    }
   } catch {
-    panelUpdateTarget = xrayUpdateOffer = null;
+    updateOffers = {};
     summary.textContent = t('updates.loadFailed');
     list.replaceChildren();
   } finally {
@@ -4339,6 +4352,7 @@ async function api(method, path, body, apiOpts = {}) {
     const errMsg = msg || `HTTP ${res.status}`;
     if (!apiOpts.silent) toast(errMsg, 'error');   // Bug 10: always show toast on error
     const error = new Error(errMsg);
+    error.status = res.status;
     if (typeof data?.code === 'string') error.code = data.code;
     if (error.code === 'HY2_TLS_DOMAIN_UNVERIFIED') error.tlsState = data.tlsState;
     throw error;

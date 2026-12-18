@@ -24,7 +24,8 @@ const COMPONENTS = [
 ];
 
 const COMPONENT_VERSION = /^(?:app\/)?v?\d{1,8}\.\d{1,8}\.\d{1,8}(?:-[a-z0-9][a-z0-9.-]{0,31})?$/i;
-const STABLE_VERSION = /^(?:app\/)?v?(\d+\.\d+\.\d+)(?:-naive(\d{1,8}))?$/;
+const STABLE_VERSION = /^(?:app\/)?v?(\d+\.\d+\.\d+)(?:(-naive)(\d{1,8})?)?$/;
+const CADDY_VERSION = /^v\d{1,8}\.\d{1,8}\.\d{1,8}-naive(?:[1-9]\d{0,7})?$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const GITHUB_PROJECT = /^https:\/\/github\.com\/[a-z\d_.-]+\/[a-z\d_.-]+$/i;
 
@@ -81,8 +82,15 @@ function componentPin(catalog, definition, environment) {
     typeof item.sha256 === 'string' && item.sha256.length === 64 && SHA256.test(item.sha256));
   const tag = versionOrNull(pin.sourceRef);
   return { version, commit: catalog.commit, sourceUrl: pin.source, sha256: artifact?.sha256 || null,
-    managed: definition.id === 'vless' && Boolean(xrayUpdateTarget(catalog)),
+    managed: (definition.id === 'vless' && Boolean(xrayUpdateTarget(catalog))) ||
+      (definition.id === 'caddyNaive' && Boolean(caddyUpdateTarget(catalog))),
     changesUrl: tag ? `${pin.source}/releases/tag/${tag.split('/').map(encodeURIComponent).join('/')}` : null };
+}
+
+function compareComponentVersions(installed, available) {
+  const left = installed?.match(STABLE_VERSION), right = available?.match(STABLE_VERSION);
+  if (!left || !right || Boolean(left[2]) !== Boolean(right[2])) return null;
+  return compareVersions(left[1], right[1]) || Number(left[3] || 1) - Number(right[3] || 1);
 }
 
 function updateStatus(installed, available, compatibility) {
@@ -90,9 +98,8 @@ function updateStatus(installed, available, compatibility) {
   if (!installed.version || !available) return 'unknown';
   if (installed.version.replace(/^(?:app\/)?v?/, '') === available.version.replace(/^(?:app\/)?v?/, '') &&
       !installed.coreVersion) return 'current';
-  const left = installed.version.match(STABLE_VERSION), right = available.version.match(STABLE_VERSION);
-  if (!left || !right || installed.coreVersion || Boolean(left[2]) !== Boolean(right[2])) return 'unknown';
-  const relation = compareVersions(left[1], right[1]) || Number(left[2] || 0) - Number(right[2] || 0);
+  if (installed.coreVersion) return 'unknown';
+  const relation = compareComponentVersions(installed.version, available.version);
   if (relation > 0) return 'ahead';
   if (relation < 0 && compatibility === 'supported') return 'updateAvailable';
   return relation === 0 ? 'current' : 'unknown';
@@ -111,7 +118,7 @@ async function digest(file) {
   return hash.digest('hex');
 }
 
-async function inspectInstalled(definition, recorded, available) {
+async function inspectInstalled(definition, recorded, available, catalog) {
   try {
     const stat = await fs.stat(definition.binary);
     if (!stat.isFile()) return { state: 'absent', version: null };
@@ -121,6 +128,17 @@ async function inspectInstalled(definition, recorded, available) {
   }
 
   let version = recorded?.installed === true ? versionOrNull(recorded.version) : null;
+  if (definition.id === 'caddyNaive') {
+    try {
+      const binarySha256 = await digest(definition.binary);
+      const target = caddyUpdateTarget(catalog);
+      const identified = [target, ...(target?.knownBinaries || [])].find(item => item?.binarySha256 === binarySha256);
+      if (identified) return { state: 'installed', version: identified.version, binarySha256, coreVersion: false };
+      if (recorded?.releaseVerified === true && recorded.binarySha256 === binarySha256 && isCaddyVersion(version))
+        return { state: 'installed', version, binarySha256, coreVersion: false };
+    } catch { /* An unreadable binary cannot be identified as a bundle. */ }
+    version = versionOrNull(recorded?.binaryVersion);
+  }
   if (!version) {
     try {
       if (definition.rawBinary && available?.sha256 && await digest(definition.binary) === available.sha256)
@@ -132,7 +150,7 @@ async function inspectInstalled(definition, recorded, available) {
       }
     } catch { /* An installed binary can have an unknown version. */ }
   }
-  const coreVersion = definition.id === 'caddyNaive' && !!version && !/-naive\d+$/.test(version);
+  const coreVersion = definition.id === 'caddyNaive' && !!version;
   return { state: 'installed', version, coreVersion };
 }
 
@@ -162,7 +180,7 @@ function createUpdateInventory({
     const components = await Promise.all(COMPONENTS.map(async definition => {
       const available = componentPin(catalog, definition, environment);
       const installed = definition.id === 'panel' ? { state: 'installed', version: versionOrNull(panelVersion) } :
-        await inspect(definition, registry[definition.id], available);
+        await inspect(definition, registry[definition.id], available, catalog);
       const compatibility = supportStatus(environment, available, Boolean(definition.pin));
       return { id: definition.id, installed, available, compatibility,
         status: updateStatus(installed, available, compatibility) };
@@ -187,4 +205,33 @@ async function readInstalledXray() {
   return result.version?.replace(/^v/, '');
 }
 
-module.exports = { createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled, xrayUpdateTarget, readInstalledXray };
+function isCaddyVersion(value) {
+  return typeof value === 'string' && value.trim() === value && CADDY_VERSION.test(value);
+}
+
+function isSha256(value) {
+  return typeof value === 'string' && value.length === 64 && SHA256.test(value);
+}
+
+function caddyUpdateTarget(catalog) {
+  const project = 'https://github.com/klzgrad/forwardproxy';
+  const pin = catalog?.components.find(item => item?.name === 'caddy-forwardproxy-naive');
+  if (!pin || pin.source !== project || !isCaddyVersion(pin.version) || pin.sourceRef !== pin.version) return null;
+  const url = `${project}/releases/download/${pin.version}/caddy-forwardproxy-naive.tar.xz`;
+  const asset = Array.isArray(pin.artifacts) && pin.artifacts.find(item => item?.arch === 'linux-amd64' && item.url === url);
+  if (!asset || !isSha256(asset.sha256) || !isSha256(asset.binarySha256)) return null;
+  const knownBinaries = Array.isArray(pin.knownBinaries) ? pin.knownBinaries.filter(item =>
+    isCaddyVersion(item?.version) && isSha256(item.binarySha256)) : [];
+  return { version: pin.version, sha256: asset.sha256, binarySha256: asset.binarySha256, knownBinaries };
+}
+
+async function readInstalledCaddy(catalog) {
+  const definition = COMPONENTS.find(component => component.id === 'caddyNaive');
+  const registry = await readRegistry();
+  return inspectInstalled(definition, registry.caddyNaive, null, catalog);
+}
+
+module.exports = {
+  createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled, xrayUpdateTarget, readInstalledXray,
+  caddyUpdateTarget, readInstalledCaddy, isCaddyVersion, isSha256, compareComponentVersions,
+};

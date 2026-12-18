@@ -6,7 +6,7 @@
 
 # VertaFlux
 
-**v1.23.11** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
+**v1.23.12** — Proxy server control panel for Debian or Ubuntu with NaiveProxy, Mieru, Hysteria2, and VLESS/Xray. Administrators can enable OpenFlux separately.
 
 ![VertaFlux server with green and blue network lines](docs/assets/vertaflux-cover.jpg)
 
@@ -29,7 +29,7 @@ Use [`arivano81/Panel-Naive-Mieru`](https://github.com/arivano81/Panel-Naive-Mie
 and updates.
 
 See the [Russian guide](README.md) for the architecture diagrams, DNS setup, and step-by-step
-administration instructions. This guide describes version 1.23.11 in `main`.
+administration instructions. This guide describes version 1.23.12 in `main`.
 
 Project additions include:
 
@@ -566,6 +566,14 @@ version is available and confirm it with the administrator password. A systemd j
 `--panel-only`, validates a snapshot, and records the result across the restart. If startup
 or verification fails, the updater restores the previous panel. Open **Updates** after signing in
 again to see the result. The SSH commands below remain available for manual recovery and updates.
+
+In the **Caddy / NaiveProxy** card, select **Update Caddy** when the catalog offers a newer
+official build. The panel identifies builds by executable SHA-256. Confirm with the administrator
+password at a suitable time. Restarting `caddy-naive.service` interrupts active NaiveProxy and
+VLESS XHTTP connections routed through Caddy. Public panel and subscription HTTPS endpoints
+served by Caddy may be briefly unavailable. The updater checks the archive and executable hashes
+and validates the existing Caddyfile. If startup fails, it restores the previous build and checks
+that the service listens on the configured port. The update page shows the result once HTTPS recovers.
 
 In the **Xray / VLESS** card, select **Update Xray** when the catalog offers a newer compatible
 build for your installed Xray. Confirm with the administrator password. The dialog identifies

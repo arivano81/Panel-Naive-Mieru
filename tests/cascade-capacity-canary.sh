@@ -110,7 +110,7 @@ assert_redsocks_startup() {
   pid=$(systemctl show redsocks -p MainPID --value)
   [[ $(awk '/^Max open files / { print $4 }' "/proc/$pid/limits") == "$descriptors" ]]
   for _ in {1..20}; do
-    if journalctl -b -u redsocks --no-pager -o cat | grep -F "started, conn_max=$capacity" >/dev/null; then
+    if journalctl -b -u redsocks "_PID=$pid" --no-pager -o cat | grep -Fx "redsocks started, conn_max=$capacity" >/dev/null; then
       echo "Verified running redsocks startup with conn_max=$capacity and soft nofile=$descriptors"
       return
     fi
@@ -136,10 +136,12 @@ unit_ids > "$work/units-before"
 jq -nc --arg password "$pass" '{profiles:[{profileName:"test",user:{name:"entry",$password},
   servers:[{ipAddress:"127.0.0.1",portBindings:[{port:19160,protocol:"TCP"}]}],mtu:1400,
   multiplexing:{level:"MULTIPLEXING_LOW"}}],activeProfile:"test",rpcPort:18965,socks5Port:19080}' > "$work/client.json"
-MIERU_CONFIG_JSON_FILE="$work/client.json" MIERU_CONFIG_FILE="$work/client.pb" mieru run > "$work/load-client.log" 2>&1 &
+MIERU_CONFIG_FILE="$work/client.pb" mieru apply config "$work/client.json"
+MIERU_CONFIG_FILE="$work/client.pb" mieru run > "$work/load-client.log" 2>&1 &
 processes+=("$!")
 for _ in {1..30}; do
   if [[ -n $(ss -H -ltn 'sport = :19080') ]]; then break; fi
+  kill -0 "${processes[-1]}"
   sleep 0.25
 done
 python3 "$root/tests/cascade-https-load.py" load "$cert" 1

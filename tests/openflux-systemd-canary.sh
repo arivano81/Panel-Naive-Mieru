@@ -119,6 +119,12 @@ test_reinstall_rollback() (
   printf '\n# Local drift for the rollback canary\n' >> "$CANARY_UNIT"
   if output=$(bash "$INSTALLER" 2>&1); then die 'replacement was allowed with an active profile'; fi
   grep -F 'stop all OpenFlux profiles before update' <<<"$output" >/dev/null
+  local root=$ROOT
+  source "$root/tests/managed-component-canary.sh"
+  if output=$(managed_component_update openflux openflux /usr/local/bin/openflux 2>&1); then
+    die 'the managed update accepted an active OpenFlux profile'
+  fi
+  grep -F 'stop active OpenFlux profiles' <<<"$output" >/dev/null
   [[ "$(systemctl show -p InvocationID --value "$unit")" == "$invocation" ]]
   bash "$LIFECYCLE" stop "$profile" >/dev/null
 
@@ -143,10 +149,13 @@ fi
 exec "$CANARY_SYSTEMCTL" "$@"
 SH
   chmod 0755 "$work/systemctl"
-  if PATH="$work:$PATH" bash "$INSTALLER"; then die 'installer ignored a failed daemon-reload'; fi
+  local status=0
+  PATH="$work:$PATH" managed_component_update openflux openflux /usr/local/bin/openflux || status=$?
+  [[ "$status" == 20 ]] || die 'managed update did not report restoration after a failed daemon-reload'
   [[ -f "$work/fault-triggered" ]] || die 'installer failed before replacing the files'
   sha256sum --quiet -c "$work/before.sha256"
   systemctl is-active --quiet "$unit" && die 'rollback started a stopped profile'
+  managed_component_update openflux openflux /usr/local/bin/openflux
   bash "$LIFECYCLE" start "$profile" >/dev/null
   assert_core_unchanged
   log 'reinstall rollback preserved the binary, unit, registry, profile and client bundle'

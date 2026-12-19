@@ -129,6 +129,15 @@ check_cascade_client_rollback() (
     sha256sum --quiet -c "$work/client-upgrade-configs"
     systemctl show mita caddy-naive pm2-root -p MainPID -p InvocationID | cmp - "$work/client-upgrade-services"
     echo "Cascade Mieru Client $version transferred traffic through Mita $target with the same profile"
+    if [[ "$version" == "$previous" && ! -f "$work/managed-mieru-verified" ]]; then
+      managed_component_update mieruClient mieru-client /usr/bin/mieru
+      check_client "$SOCKS5_PORT"
+      sha256sum --quiet -c "$work/client-upgrade-configs"
+      unit_identity=$(systemctl show mita caddy-naive pm2-root -p MainPID -p InvocationID)
+      printf '%s\n' "$unit_identity" | cmp - "$work/client-upgrade-services"
+      touch "$work/managed-mieru-verified"
+      echo 'Managed Mieru Client update preserved the existing cascade profile and connectivity'
+    fi
   done
   systemctl stop mieru
   echo 'Client package rollback preserved the profile and left Mita, Caddy and the panel running'
@@ -144,6 +153,7 @@ echo 'Original Mieru client works against Mita 3.34.0'
 
 "$mita" describe config >"$work/live.json"
 if $package_mode; then
+  source "$root/tests/managed-component-canary.sh"
   if ! bash "$root/install.sh" --preserve-mieru --non-interactive --lang en \
       --domain vpn.localhost --naive-port 19443 --mieru-start 10000 --mieru-end 10060 \
       --admin-pass ci-fixture-only-password >"$work/install.log" 2>&1; then
@@ -212,6 +222,12 @@ if $package_mode; then
   cp -p "$MITA_CONFIG_FILE" "$work/before-mita-upgrade.pb"
   "$mita" describe config | jq -S '{users, portBindings, dns}' > "$work/before-mita-upgrade.json"
   systemctl show caddy-naive pm2-root -p MainPID -p InvocationID > "$work/before-mita-upgrade-units"
+  managed_component_rollback mita mita /usr/bin/mita mita.service
+  check_client
+  managed_component_update mita mita /usr/bin/mita
+  check_client
+  "$mita" describe config | jq -S '{users, portBindings, dns}' | cmp - "$work/before-mita-upgrade.json"
+  echo 'Managed Mita update preserved the previous client and existing user credentials'
   (
     export VERTAFLUX_UPDATE_LIBRARY_ONLY=1
     source "$root/update.sh"

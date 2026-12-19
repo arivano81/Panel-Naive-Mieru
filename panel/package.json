@@ -1,6 +1,6 @@
 {
   "name": "panel-naive-mieru",
-  "version": "1.23.13",
+  "version": "1.23.14",
   "description": "VertaFlux universal proxy control panel",
   "main": "server/index.js",
   "scripts": {

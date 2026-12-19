@@ -29,6 +29,19 @@
     "administrator": "Administrator"
   },
   "updates": {
+    "applyComponent": "Update",
+    "confirmTitle": "Update {{component}}",
+    "confirmComponent": "The panel downloads the pinned build and verifies SHA-256. If startup fails, it restores the previous build.",
+    "componentJob": {
+      "starting": "Preparing to update {{component}} to {{version}}.",
+      "running": "Updating {{component}} to {{version}}.",
+      "succeeded": "{{component}} was updated to {{version}}.",
+      "rolledBack": "{{component}} was restored to {{previous}}.",
+      "failed": "{{component}} update failed. See the journal for vertaflux-panel-update.service.",
+      "recoveryFailed": "{{component}} recovery failed. Check the update journal over SSH.",
+      "interrupted": "{{component}} update was interrupted. Check the update journal over SSH.",
+      "busy": "Another maintenance operation is running."
+    },
     "applyCaddy": "Update Caddy",
     "confirmCaddy": "The caddy-naive.service unit restarts. Active NaiveProxy and VLESS XHTTP clients routed through Caddy may need to reconnect. If Caddy serves the panel and subscriptions over HTTPS, they will be briefly unavailable. The updater verifies both checksums and the current Caddyfile. It restores the previous build if startup fails.",
     "caddyJob": {
@@ -120,8 +133,8 @@
       "mieruClient": "The client and relay restart. Traffic through this relay may be interrupted.",
       "hysteria2": "Hysteria2 restarts. Active clients need to reconnect.",
       "vless": "Xray restarts. Active REALITY and XHTTP clients need to reconnect.",
-      "openflux": "Running OpenFlux profiles need a restart to use the new build.",
-      "wgcf": "Replacing wgcf requires no WireGuard restart. Applying a new WARP profile may interrupt routing.",
+      "openflux": "Stop active OpenFlux profiles before updating. Check the client bundle before starting a profile if its format changes.",
+      "wgcf": "The wgcf tool is updated. The active WireGuard route and WARP profile files stay in place.",
       "notInstalled": "A component that is absent has no process to restart."
     }
   },
@@ -262,6 +275,7 @@
     "mieruLinkCopied": "Mieru link copied to clipboard",
     "mieruDownloaded": "Mieru config downloaded",
     "mieruNativeJson": "Mieru JSON (all ports)",
+    "karingMieruPorts": "Karing · all Mieru ports",
     "universalDownloaded": "Universal config downloaded",
     "qrCode": "QR Code",
     "qrNote": "Scan QR code with client app (iOS: ShadowRocket, Karing)",

@@ -306,6 +306,7 @@ function handleDelegatedClick(e) {
     case 'dl-mieru-native':  downloadMieruConfig(true); break;
     case 'dl-universal-config': downloadUniversalConfig(); break;
     case 'dl-sub-link':      downloadSubLink(); break;
+    case 'dl-karing-sub-link': downloadSubLink('karing'); break;
     case 'show-sub-qr':      downloadSubLink('qr'); break;
     case 'rotate-sub-link':  downloadSubLink('rotate'); break;
 
@@ -398,9 +399,7 @@ function handleDelegatedClick(e) {
 
     case 'show-updates':     navigateTo('updates'); break;
     case 'load-updates':     loadUpdates(true); break;
-    case 'confirm-panel-update': openPanelUpdate('panel'); break;
-    case 'confirm-xray-update':  openPanelUpdate('xray'); break;
-    case 'confirm-caddy-update': openPanelUpdate('caddy'); break;
+    case 'confirm-managed-update': openPanelUpdate(btn.dataset.kind); break;
     case 'cancel-panel-update':  el('panel-update-dialog').close(); break;
 
     // ── Logs
@@ -538,13 +537,16 @@ function updateCard(component) {
       </dl>
       <p class="card-desc"><strong>${esc(t('updates.restartLabel'))}</strong> ${esc(t(`updates.restart.${restart}`))}</p>
       ${links.length ? `<div class="btn-row update-links">${links.join('')}</div>` : ''}
-      ${kind && available?.managed && status === 'updateAvailable' ?
-        `<button id="updates-apply-${kind}" class="btn btn-primary btn-sm mt-4 hidden" type="button" data-action="confirm-${kind}-update">${esc(t(`updates.${updateLabels[kind].button}`))}</button>` : ''}
+      ${kind && available && (id === 'panel' || available.managed) && status === 'updateAvailable' ?
+        `<button id="updates-apply-${kind}" class="btn btn-primary btn-sm mt-4 hidden" type="button" data-action="confirm-managed-update" data-kind="${kind}">${esc(t('updates.applyComponent'))}</button>` : ''}
     </div>
   </article>`;
 }
 
-const componentUpdateKinds = { vless: 'xray', caddyNaive: 'caddy' };
+const componentUpdateKinds = {
+  panel: 'panel', caddyNaive: 'caddy', mieru: 'mita', mieruClient: 'mieruClient',
+  hysteria2: 'hysteria2', vless: 'xray', openflux: 'openflux', wgcf: 'wgcf'
+};
 const updateLabels = {
   panel: { button: 'apply', confirm: 'confirm', job: 'job' },
   xray: { button: 'applyXray', confirm: 'confirmXray', job: 'xrayJob' },
@@ -558,10 +560,12 @@ function renderPanelUpdate(job) {
   const label = el('updates-job');
   label.classList.toggle('hidden', !job);
   if (job) {
-    const group = updateLabels[job.kind]?.job || 'job';
-    label.textContent = t(`updates.${group}.${job.status}`, { version: job.version, previous: job.fromVersion });
+    const group = updateLabels[job.kind]?.job || 'componentJob';
+    const id = Object.keys(componentUpdateKinds).find(id => componentUpdateKinds[id] === job.kind);
+    label.textContent = t(`updates.${group}.${job.status}`, {
+      component: t(`updates.component.${id}`), version: job.version, previous: job.fromVersion
+    });
   }
-  el('updates-apply').classList.toggle('hidden', !updateOffers.panel || active);
   for (const kind of Object.values(componentUpdateKinds)) {
     el(`updates-apply-${kind}`)?.classList.toggle('hidden', !updateOffers[kind] || active);
   }
@@ -593,10 +597,12 @@ function openPanelUpdate(kind) {
   if (!target) return;
   confirmedPanelUpdate = { kind, ...target };
   const labels = updateLabels[kind];
-  const title = t(`updates.${labels.button}`);
+  const id = Object.keys(componentUpdateKinds).find(id => componentUpdateKinds[id] === kind);
+  const title = t('updates.confirmTitle', { component: t(`updates.component.${id}`) });
   el('panel-update-title').textContent = title;
-  el('panel-update-submit').textContent = title;
-  el('panel-update-impact').textContent = t(`updates.${labels.confirm}`);
+  el('panel-update-submit').textContent = t('updates.applyComponent');
+  el('panel-update-impact').textContent = labels ? t(`updates.${labels.confirm}`) :
+    `${t(`updates.restart.${id}`)} ${t('updates.confirmComponent')}`;
   el('panel-update-target').textContent = t('updates.target', { version: confirmedPanelUpdate.version });
   el('panel-update-error').textContent = '';
   el('panel-update-dialog').showModal();
@@ -649,7 +655,7 @@ async function loadUpdates(refresh = false) {
     list.innerHTML = components.map(updateCard).join('');
     updateOffers = {};
     for (const { id, status, available } of components) {
-      const kind = id === 'panel' ? 'panel' : componentUpdateKinds[id];
+      const kind = componentUpdateKinds[id];
       if (kind && status === 'updateAvailable' && (kind === 'panel' || available?.managed))
         updateOffers[kind] = available;
     }
@@ -1712,6 +1718,7 @@ function openConfigDownload(id) {
   // installed on the server (state.hy2Installed refreshed elsewhere).
   const user = state.users.find(u => u.id === id);
   const uProtos = user ? (Array.isArray(user.protocols) ? user.protocols : safeParseJSON(user.protocols, [])) : [];
+  el('btn-karing-mieru-ports').classList.toggle('hidden', !uProtos.includes('mieru') || !!user?.mieruHashedPassword);
   el('btn-dl-mieru-native').classList.toggle('hidden', !uProtos.includes('mieru'));
   const hy2Btn = el('btn-dl-hy2-link');
   if (hy2Btn) hy2Btn.classList.toggle('hidden', !(state.hy2Installed && uProtos.includes('hy2')));
@@ -1989,8 +1996,14 @@ async function downloadSubLink(action = 'copy') {
   buttons.forEach(button => { button.disabled = true; });
   try {
     const url = '/api/users/' + encodeURIComponent(userId) + '/sub-link';
-    const { link } = rotate ? await api('POST', url + '/rotate') : await api('GET', url);
+    let { link } = rotate ? await api('POST', url + '/rotate') : await api('GET', url);
     if (activeSubscriptionRequest !== request || state.selectedUserId !== userId) return;
+    if (action === 'karing') {
+      const profile = new URL(link);
+      profile.searchParams.set('client', 'karing');
+      profile.searchParams.set('mieruPorts', 'all');
+      link = profile.href;
+    }
 
     el('sub-qr-container').classList.add('hidden');
     el('sub-qr-image').removeAttribute('src');

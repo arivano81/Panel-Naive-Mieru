@@ -117,6 +117,9 @@
       "sourceCommit": "de6bba7147dc965a1b8e4de113a709750697ccea",
       "sourceGo": "go1.27.0",
       "license": "NOASSERTION",
+      "knownBinaries": [
+        { "version": "2.3.0", "binarySha256": "01614e38c0eb5f3405232e71cfaf02d64d4809e4988ad8f5a8071af16d193405" }
+      ],
       "artifacts": [
         {
           "arch": "linux-amd64",
@@ -143,6 +146,9 @@
       "sourceCommit": "f492a1a33b7581ad8f88118f97e0b866adda3cdc",
       "sourceGo": "go1.26.6",
       "license": "GPL-3.0-or-later",
+      "knownBinaries": [
+        { "version": "0.0.5", "binarySha256": "8211dd5343dd4eac49fcd2838ffcb9e1912c14a0e878c735395967999b0573c5" }
+      ],
       "artifacts": [
         {
           "arch": "linux-amd64",

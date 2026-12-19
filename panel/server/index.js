@@ -45,7 +45,8 @@ const crypto         = require('crypto');   // Bug 100: module-level require so 
 const os             = require('os');
 const { readPanelVersion: resolvePanelVersion } = require('./version');
 const { createUpdateChecker } = require('./updateCheck');
-const { createUpdateInventory, readInstalledXray, readInstalledCaddy } = require('./updateInventory');
+const { createUpdateInventory, readInstalledXray, readInstalledCaddy, additionalUpdateKinds,
+  readAdditionalInstalled } = require('./updateInventory');
 const { createPanelUpdater } = require('./panelUpdate');
 const { maintenanceProtection } = require('./maintenance');
 const { writeUserExport, XLSX_TYPE } = require('./userExport');
@@ -66,7 +67,8 @@ const { BACKUP_FORMAT, BACKUP_SCHEMA, BACKUP_DOMAIN_MODES, validateBackup, resto
 const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAccess');
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts,
-  bindingIncludes, clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory } = require('./mieruBindings');
+  bindingIncludes, clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory,
+  karingMieruEndpoints } = require('./mieruBindings');
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
@@ -230,6 +232,7 @@ const openFluxService = createOpenFluxService();
 const checkForPanelUpdate = createUpdateChecker();
 const readUpdateInventory = createUpdateInventory();
 const panelUpdater = createPanelUpdater();
+const adminUpdatePaths = ['panel', 'xray', 'caddy', ...additionalUpdateKinds].map(kind => `/updates/${kind.toLowerCase()}`);
 let activeAdminWrites = 0;
 const ADMIN_AUDIT_LIMIT = 10000;
 
@@ -2388,7 +2391,7 @@ app.use('/api/', (req, res, next) => {
   const writes = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
   const route = req.path.replace(/\/+$/, '').toLowerCase();
   if (!writes || (route !== '/login' && !req.session?.authenticated) ||
-      ['/logout', '/updates/panel', '/updates/xray', '/updates/caddy'].includes(route)) return next();
+      route === '/logout' || adminUpdatePaths.includes(route)) return next();
   if (panelUpdater.busy()) return res.status(423).json({ error: 'An update is running', code: 'updateBusy' });
   activeAdminWrites++;
   res.once('close', () => { activeAdminWrites--; });
@@ -2481,6 +2484,10 @@ function startManagedUpdate(kind, currentVersion) {
 app.post('/api/updates/panel', requireAuth, backupSecretLimiter, startManagedUpdate('panel', readPanelVersion));
 app.post('/api/updates/xray', requireAuth, backupSecretLimiter, startManagedUpdate('xray', readInstalledXray));
 app.post('/api/updates/caddy', requireAuth, backupSecretLimiter, startManagedUpdate('caddy', readInstalledCaddy));
+for (const kind of additionalUpdateKinds) {
+  app.post(`/api/updates/${kind}`, requireAuth, backupSecretLimiter, startManagedUpdate(kind,
+    catalog => readAdditionalInstalled(kind, catalog)));
+}
 
 app.post('/api/settings/tuning/preview', requireAuth, (req, res) => {
   try {
@@ -5557,17 +5564,20 @@ function buildProxyOutbounds(user, opts = {}) {
     });
   }
   if (protos.includes('mieru') && !user.mieruHashedPassword) {
-    const tag = tagFor('mieru-out');
     const binding = clientMieruBinding(cfg, opts.port, opts.protocol);
-    selectTags.push(tag);
-    proxyOutbounds.push({
-      type: 'mieru', tag,
-      server: cfg.serverIp || cfg.domain,
-      server_port: binding.port,
-      transport: binding.protocol,
-      username: user.username, password,
-      multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH'
-    });
+    const endpoints = opts.allMieruPorts ? karingMieruEndpoints(cfg) :
+      [{ server_port: binding.port, transport: binding.protocol }];
+    for (const endpoint of endpoints) {
+      const tag = tagFor(endpoint.transport === binding.protocol ? 'mieru-out' : 'mieru-' + endpoint.transport.toLowerCase());
+      selectTags.push(tag);
+      proxyOutbounds.push({
+        type: 'mieru', tag,
+        server: cfg.serverIp || cfg.domain,
+        ...endpoint,
+        username: user.username, password,
+        multiplexing: cfg.mieruTuning?.multiplexing || 'MULTIPLEXING_HIGH'
+      });
+    }
   }
   if (protos.includes('hy2') && cfg.stack && cfg.stack.hy2) {
     const tag = tagFor('hy2-out');
@@ -5631,7 +5641,7 @@ function buildSingboxConfig(user, opts = {}) {
   // buildProxyOutbounds() helper (so the federation endpoint emits IDENTICAL
   // outbounds). No tagSuffix here ⇒ tags are byte-identical to old installs.
   const { proxyOutbounds, selectTags } = buildProxyOutbounds(user, {
-    password: opts.password, port: opts.port, protocol: opts.protocol
+    password: opts.password, port: opts.port, protocol: opts.protocol, allMieruPorts: opts.allMieruPorts
   });
 
   // Fallback: if the user somehow has no proxy protocols enabled, keep the
@@ -6490,7 +6500,8 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
 
   if (client === 'karing') {
     // sing-box JSON (Mieru works here as a JSON outbound).
-    const singbox = buildSingboxConfig(user, { port: req.query.port, protocol: req.query.protocol });
+    const singbox = buildSingboxConfig(user, { port: req.query.port, protocol: req.query.protocol,
+      allMieruPorts: req.query.mieruPorts === 'all' && req.query.port === undefined && req.query.protocol === undefined });
     // v1.9.8 FIX (federation into sing-box clients): fold in configs from peer
     // nodes for the SAME user (by email) as READY sing-box outbounds. Previously
     // we pulled the peer's URI list and translated each URI back into an

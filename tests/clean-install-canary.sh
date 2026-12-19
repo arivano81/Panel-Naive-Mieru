@@ -78,6 +78,16 @@ token=$(curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er '.to
 curl -fsS "$api/sub/$token?client=karing" | jq -e '
   any(.outbounds[]; .type == "naive") and any(.outbounds[]; .type == "mieru" and .server_port == 29120 and .transport == "TCP")
 ' >/dev/null
+curl -fsS "$api/sub/$token?client=karing&mieruPorts=all" | jq -e '
+  ([.outbounds[] | select(.type == "mieru") |
+    {transport, server_ports, hasSingle: has("server_port")}] ==
+    [{transport:"TCP",server_ports:["29120-29120","29124-29125"],hasSingle:false},
+     {transport:"UDP",server_ports:["29120-29120","29127-29127"],hasSingle:false}]) and
+  any(.outbounds[]; .type == "urltest" and (.outbounds | index("mieru-udp") != null))
+' >/dev/null
+curl -fsS "$api/sub/$token?client=karing&mieruPorts=all&port=29127&protocol=UDP" | jq -e '
+  [.outbounds[] | select(.type == "mieru") | [.server_port,.transport,has("server_ports")]] == [[29127,"UDP",false]]
+' >/dev/null
 curl -fsS -b "$work/cookies" "$api/api/users/$id/config/mieru?port=29127&protocol=UDP" | jq -e '
   any(.outbounds[]; .type == "mieru" and .server_port == 29127 and .transport == "UDP")
 ' >/dev/null

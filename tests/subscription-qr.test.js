@@ -36,7 +36,7 @@ const alerts = [];
 const state = { selectedUserId: 'fixture' };
 let respond = async method => ({ link: method === 'POST' ? replacement : link });
 let confirmation = true;
-const context = vm.createContext({ el: name => nodes[name], state,
+const context = vm.createContext({ el: name => nodes[name], state, URL,
   t: key => key, toast: (message, type) => alerts.push({ message, type }),
   copyToClipboard: value => copied.push(value),
   confirm: () => confirmation,
@@ -101,6 +101,11 @@ async function run() {
   assert.equal(nodes['sub-link-box'].textContent, link);
   assert(nodes['sub-qr-container'].classList.contains('hidden'));
   assert.equal(alerts.at(-1).message, 'config.qrUnavailable');
+  await context.downloadSubLink('karing');
+  const karing = new URL(copied.at(-1));
+  assert.equal(karing.pathname, new URL(link).pathname);
+  assert.equal(karing.searchParams.get('client'), 'karing');
+  assert.equal(karing.searchParams.get('mieruPorts'), 'all');
   console.log('Subscription QR uses the current URL and keeps copy, rotation and modal lifecycles independent');
 }
 

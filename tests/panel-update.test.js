@@ -7,7 +7,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const { createPanelUpdater, runUpdate } = require('../panel/server/panelUpdate');
-const { xrayUpdateTarget, caddyUpdateTarget } = require('../panel/server/updateInventory');
+const { xrayUpdateTarget, caddyUpdateTarget, additionalUpdateKinds, additionalUpdateTarget } = require('../panel/server/updateInventory');
 const manifest = require('../supply-chain/components.json');
 
 const commit = 'a'.repeat(40);
@@ -118,6 +118,30 @@ test('requires a verified older Caddy build and passes fixed digests to the excl
   const untrusted = { ...catalog, components: catalog.components.map(item => item.name === 'caddy-forwardproxy-naive' ?
     { ...item, artifacts: item.artifacts.map(asset => ({ ...asset, binarySha256: null })) } : item) };
   assert.equal(caddyUpdateTarget(untrusted), null);
+});
+
+test('every component selects its official pinned asset and runs the component worker', async t => {
+  const catalog = { commit, components: manifest.components };
+  for (const kind of additionalUpdateKinds) {
+    const pin = additionalUpdateTarget(catalog, kind);
+    assert.ok(pin, kind);
+    const { directory, updater } = await fixture(t, { loadCatalog: async () => catalog });
+    const previousSha256 = 'f'.repeat(64);
+    const job = await updater.start({ ...options, kind, currentVersion: async () =>
+      ({ version: '0.0.1', binarySha256: previousSha256 }) });
+    assert.equal(job.kind, kind);
+    await assert.rejects(updater.start(options), { code: 'updateBusy' });
+    await runUpdate(job.id, directory, (command, args, opts) => {
+      assert.equal(command, '/bin/bash');
+      assert.equal(path.basename(args[0]), 'update_vpn_component.sh');
+      assert.deepEqual(args.slice(1), [kind, pin.version, pin.sha256, previousSha256]);
+      assert.equal(opts.env.PANEL_GITHUB_TOKEN, '');
+      const child = new EventEmitter();
+      queueMicrotask(() => child.emit('close', 0));
+      return child;
+    });
+    assert.equal((await updater.status()).status, 'succeeded');
+  }
 });
 
 test('reports rollback and failed recovery as separate results', async t => {

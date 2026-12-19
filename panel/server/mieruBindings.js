@@ -129,5 +129,16 @@ function clientMieruBinding(config, requested, protocol) {
   return { port: selected.start <= port && port <= selected.end ? port : selected.start, protocol: selected.protocol };
 }
 
+function karingMieruEndpoints(config) {
+  const bindings = compactMieruBindings(mieruBindings(config));
+  return protocols.flatMap(transport => {
+    const ranges = bindings.filter(binding => binding.protocol === transport);
+    if (!ranges.length) return [];
+    if (ranges.length === 1 && ranges[0].start === ranges[0].end)
+      return [{ transport, server_port: ranges[0].start }];
+    return [{ transport, server_ports: ranges.map(({ start, end }) => `${start}-${end}`) }];
+  });
+}
+
 module.exports = { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts, bindingIncludes,
-  clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory };
+  clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory, karingMieruEndpoints };

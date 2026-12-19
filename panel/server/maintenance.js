@@ -1,11 +1,14 @@
 'use strict';
 
+const { additionalUpdateKinds } = require('./updateInventory');
+
 const ALLOWED_MUTATIONS = new Set([
   '/api/login',
   '/api/maintenance',
   '/api/updates/panel',
   '/api/updates/xray',
   '/api/updates/caddy',
+  ...additionalUpdateKinds.map(kind => `/api/updates/${kind}`),
   '/api/logout',
   '/api/backup/export/encrypted',
   '/api/backup/inspect',

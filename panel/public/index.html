@@ -475,6 +475,7 @@
               <div class="btn-row">
                 <button type="button" class="btn btn-primary" data-action="show-sub-qr" data-i18n="config.subLinkQr">Subscription QR</button>
                 <button type="button" class="btn btn-secondary" data-action="dl-sub-link" data-i18n="config.subLink">Copy subscription link</button>
+                <button type="button" class="btn btn-secondary hidden" id="btn-karing-mieru-ports" data-action="dl-karing-sub-link" data-i18n="config.karingMieruPorts">Karing · all Mieru ports</button>
                 <button type="button" class="btn btn-ghost" data-action="rotate-sub-link" data-i18n="config.subLinkRotate">Replace subscription link</button>
               </div>
               <div id="sub-link-box" class="code-box hidden"></div>
@@ -1507,7 +1508,6 @@
         <h3 id="updates-title" data-i18n="nav.updates">Updates</h3>
         <div class="btn-row">
           <button id="updates-refresh" class="btn btn-secondary btn-sm" type="button" data-action="load-updates" data-i18n="updates.refresh">Refresh list</button>
-          <button id="updates-apply" class="btn btn-primary btn-sm hidden" type="button" data-action="confirm-panel-update" data-i18n="updates.apply">Update panel</button>
         </div>
       </div>
       <p class="card-desc" data-i18n="updates.intro">The catalog shows the builds pinned in VertaFlux main.</p>

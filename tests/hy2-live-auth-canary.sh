@@ -287,7 +287,21 @@ NODE
   }
 
   # Keep the upgrade clients separate from the Karing probes on 19020–19022.
-  replace_hy2 "$candidate" 19031
+  source "$root/tests/managed-component-canary.sh"
+  managed_component_rollback hysteria2 hysteria2 "$hybin" hysteria-server.service
+  start_client live-b 19039 "$previous"
+  hy2_curl 19039 download -o "$work/hy2-managed-rollback-download"
+  [[ $(stat -c '%s' "$work/hy2-managed-rollback-download") == 2097152 ]]
+  managed_component_update hysteria2 hysteria2 "$hybin"
+  cmp "$candidate" "$hybin"
+  start_client live-b 19031 "$previous"
+  hy2_curl 19031 download -o "$work/hy2-managed-download"
+  [[ $(stat -c '%s' "$work/hy2-managed-download") == 2097152 ]]
+  assert_quota_rejected
+  cmp /etc/hysteria/config.yaml "$work/hy2-before-binary-update.yaml"
+  identities "$db" | cmp - "$work/hy2-before-binary-identities"
+  subscription_b | cmp - "$work/hy2-before-binary-link"
+  unit_identity caddy-naive mita xray pm2-root | cmp - "$work/hy2-before-binary-units"
   echo 'Hysteria2 binary upgrade: previous client transferred data with unchanged legacy ACL, subscription and quota enforcement'
   replace_hy2 "$previous" 19032
   echo 'Hysteria2 rollback: restored previous binary, counters and exhausted quota survived, other services kept their PIDs'

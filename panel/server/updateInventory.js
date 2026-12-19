@@ -28,6 +28,37 @@ const STABLE_VERSION = /^(?:app\/)?v?(\d+\.\d+\.\d+)(?:(-naive)(\d{1,8})?)?$/;
 const CADDY_VERSION = /^v\d{1,8}\.\d{1,8}\.\d{1,8}-naive(?:[1-9]\d{0,7})?$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const GITHUB_PROJECT = /^https:\/\/github\.com\/[a-z\d_.-]+\/[a-z\d_.-]+$/i;
+const ADDITIONAL_UPDATES = {
+  mita: ['mieru', 'enfein/mieru', v => `v${v}/mita_${v}_amd64.deb`],
+  mieruClient: ['mieruClient', 'enfein/mieru', v => `v${v}/mieru_${v}_amd64.deb`],
+  hysteria2: ['hysteria2', 'HyNetworks/hysteria', v => `app/v${v}/hysteria-linux-amd64`],
+  openflux: ['openflux', 'p1neappleXpress/OpenFlux', v => `v${v}/openflux-linux-amd64`],
+  wgcf: ['wgcf', 'ViRb3/wgcf', v => `v${v}/wgcf_${v}_linux_amd64`],
+};
+const STABLE_NUMBER = /^\d{1,8}\.\d{1,8}\.\d{1,8}$/;
+const additionalUpdateKinds = Object.keys(ADDITIONAL_UPDATES);
+
+function stableNumber(version) {
+  const number = versionOrNull(version)?.replace(/^(?:app\/)?v?/, '');
+  return STABLE_NUMBER.test(number) ? number : null;
+}
+
+function additionalUpdateTarget(catalog, kind) {
+  if (!Object.hasOwn(ADDITIONAL_UPDATES, kind)) return null;
+  const [id, source, release] = ADDITIONAL_UPDATES[kind];
+  const definition = COMPONENTS.find(component => component.id === id);
+  const pin = catalog?.components?.find(component => component?.name === definition.pin);
+  const version = stableNumber(pin?.version);
+  if (!version || pin.source !== `https://github.com/${source}`) return null;
+  const file = release(version);
+  const url = `${pin.source}/releases/download/${file}`;
+  const artifact = pin.artifacts?.find(item => item?.arch === 'linux-amd64' && item.url === url);
+  if (!isSha256(artifact?.sha256)) return null;
+  return { version, sha256: artifact.sha256,
+    knownBinaries: Array.isArray(pin.knownBinaries) ? pin.knownBinaries : [] };
+}
+
+const additionalKind = id => id === 'mieru' ? 'mita' : id;
 
 function versionOrNull(value) {
   const version = typeof value === 'string' ? value.trim() : '';
@@ -83,7 +114,8 @@ function componentPin(catalog, definition, environment) {
   const tag = versionOrNull(pin.sourceRef);
   return { version, commit: catalog.commit, sourceUrl: pin.source, sha256: artifact?.sha256 || null,
     managed: (definition.id === 'vless' && Boolean(xrayUpdateTarget(catalog))) ||
-      (definition.id === 'caddyNaive' && Boolean(caddyUpdateTarget(catalog))),
+      (definition.id === 'caddyNaive' && Boolean(caddyUpdateTarget(catalog))) ||
+      Boolean(additionalUpdateTarget(catalog, additionalKind(definition.id))),
     changesUrl: tag ? `${pin.source}/releases/tag/${tag.split('/').map(encodeURIComponent).join('/')}` : null };
 }
 
@@ -138,6 +170,15 @@ async function inspectInstalled(definition, recorded, available, catalog) {
         return { state: 'installed', version, binarySha256, coreVersion: false };
     } catch { /* An unreadable binary cannot be identified as a bundle. */ }
     version = versionOrNull(recorded?.binaryVersion);
+  } else if (['openflux', 'wgcf'].includes(definition.id) && catalog) {
+    try {
+      const actual = await digest(definition.binary);
+      const target = additionalUpdateTarget(catalog, definition.id);
+      if (target?.sha256 === actual) version = target.version;
+      else if (recorded?.binarySha256 !== actual || !recorded.releaseVerified) {
+        version = versionOrNull(target?.knownBinaries.find(item => item?.binarySha256 === actual)?.version);
+      }
+    } catch { version = null; }
   }
   if (!version) {
     try {
@@ -231,7 +272,21 @@ async function readInstalledCaddy(catalog) {
   return inspectInstalled(definition, registry.caddyNaive, null, catalog);
 }
 
+async function readAdditionalInstalled(kind, catalog) {
+  const definition = COMPONENTS.find(component => component.id === ADDITIONAL_UPDATES[kind][0]);
+  const registry = await readRegistry();
+  const checksum = await digest(definition.binary).catch(() => null);
+  if (!checksum) return null;
+  // The executable takes precedence whenever it reports a live version.
+  const recorded = definition.versionCommand ? null : registry[definition.id];
+  const installed = await inspectInstalled(definition, recorded, null, catalog);
+  if (installed.state !== 'installed' || !stableNumber(installed.version) ||
+      checksum !== await digest(definition.binary).catch(() => null)) return null;
+  return { version: stableNumber(installed.version), binarySha256: checksum };
+}
+
 module.exports = {
   createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled, xrayUpdateTarget, readInstalledXray,
   caddyUpdateTarget, readInstalledCaddy, isCaddyVersion, isSha256, compareComponentVersions,
+  additionalUpdateKinds, additionalUpdateTarget, readAdditionalInstalled,
 };

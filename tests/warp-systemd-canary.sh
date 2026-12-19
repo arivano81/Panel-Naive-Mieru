@@ -13,7 +13,8 @@ apt-get install -y --no-install-recommends wireguard-tools openresolv iptables o
 umask 077
 work=$(mktemp -d)
 namespace=vertaflux-warp-peer
-script=$(cd "$(dirname "${BASH_SOURCE[0]}")/../panel/scripts" && pwd)/warp_egress.sh
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+script="$root/panel/scripts/warp_egress.sh"
 export WARP_ENDPOINT_PORTS=2408 WARP_PERSIST=1
 source <(sed '/^ACTION=/,$d' "$script")
 WARP_SELF="$script"
@@ -165,6 +166,14 @@ cmp "$work/profile-2.3.1" "$WGCF_PROFILE"
 build_wg_conf
 warp_up > "$work/rollback.log"
 grep -F 'WARP_RESULT=ok egressIP=198.18.7.1' "$work/rollback.log"
+source "$root/tests/managed-component-canary.sh"
+systemctl show wg-quick@warp -p InvocationID > "$work/wgcf-units"
+sha256sum "$WGCF_ACCOUNT" "$WGCF_PROFILE" "$WG_CONF" > "$work/wgcf-configs"
+managed_component_update wgcf wgcf /usr/local/bin/wgcf
+sha256sum --quiet --check "$work/wgcf-configs"
+systemctl show wg-quick@warp -p InvocationID | cmp - "$work/wgcf-units"
+[[ "$(warp_healthcheck "$WG_IFACE")" == 198.18.7.1 ]]
+echo 'Managed wgcf update preserved WireGuard profile, route and connectivity'
 warp_down
 assert_native_routing
 echo "wgcf profile compatibility, WireGuard traffic and rollback verified"

@@ -43,6 +43,7 @@ echo "01614e38c0eb5f3405232e71cfaf02d64d4809e4988ad8f5a8071af16d193405  $previou
 chmod +x "$previous"
 ensure_packages
 echo "$(wgcf_sha256 "$(wgcf_arch)")  /usr/local/bin/wgcf" | sha256sum -c -
+cp /usr/local/bin/wgcf "$work/wgcf-candidate"
 
 wg genkey > "$work/client.key"
 wg genkey > "$work/peer.key"
@@ -169,7 +170,23 @@ grep -F 'WARP_RESULT=ok egressIP=198.18.7.1' "$work/rollback.log"
 source "$root/tests/managed-component-canary.sh"
 systemctl show wg-quick@warp -p InvocationID > "$work/wgcf-units"
 sha256sum "$WGCF_ACCOUNT" "$WGCF_PROFILE" "$WG_CONF" > "$work/wgcf-configs"
-managed_component_update wgcf wgcf /usr/local/bin/wgcf
+# The synthetic WireGuard peer has no internet access. Serve the pinned asset
+# fetched above while leaving the running tunnel in place.
+mkdir "$work/download"
+cat > "$work/download/curl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${@: -3:1}" == "$WGCF_FIXTURE_URL" && "${@: -2:1}" == -o ]]; then
+  cp -- "$WGCF_FIXTURE_BINARY" "${@: -1}"
+else
+  exec /usr/bin/curl "$@"
+fi
+SH
+chmod 0755 "$work/download/curl"
+WGCF_FIXTURE_URL=$(jq -er '.components[] | select(.name == "wgcf").artifacts[] | select(.arch == "linux-amd64").url' \
+  "$root/supply-chain/components.json")
+export WGCF_FIXTURE_URL WGCF_FIXTURE_BINARY="$work/wgcf-candidate"
+PATH="$work/download:$PATH" managed_component_update wgcf wgcf /usr/local/bin/wgcf
 sha256sum --quiet --check "$work/wgcf-configs"
 systemctl show wg-quick@warp -p InvocationID | cmp - "$work/wgcf-units"
 [[ "$(warp_healthcheck "$WG_IFACE")" == 198.18.7.1 ]]

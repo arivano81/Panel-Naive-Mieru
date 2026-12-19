@@ -86,7 +86,7 @@ if [[ "$kind" == wgcf ]]; then
   "$candidate" --help >/dev/null
   account=/etc/vertaflux/warp/wgcf-account.toml
   if [[ -s "$account" ]]; then
-    "$candidate" --config "$account" generate --profile "$work/wgcf.conf" >/dev/null 2>&1 ||
+    timeout 25 "$candidate" --config "$account" generate --profile "$work/wgcf.conf" >/dev/null 2>&1 ||
       die 'candidate could not read the existing WARP account'
     [[ -s "$work/wgcf.conf" ]] || die 'candidate did not generate a WireGuard profile'
   fi

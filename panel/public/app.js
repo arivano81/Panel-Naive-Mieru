@@ -2462,7 +2462,7 @@ async function analyzeCaddyTuning() {
     renderCaddyTuning(result.settings);
     const report = el('caddy-tuning-report');
     if (report) { report.textContent = (result.reasons || []).map(x => `• ${x}`).join('\n'); report.classList.remove('hidden'); }
-    showMsg('caddy-tuning-msg', 'Рекомендация рассчитана без изменения системы.', true);
+    showMsg('caddy-tuning-msg', t('settings.tuningMeasured'), true);
   } catch (error) { showMsg('caddy-tuning-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
@@ -2475,7 +2475,7 @@ async function applyCaddyTuning() {
   try {
     const result = await api('POST', '/api/settings/naive/tuning', settings);
     renderCaddyTuning(result.tuning);
-    showMsg('caddy-tuning-msg', 'Настройки применены; остальные VPN-службы не перезапускались.', true);
+    showMsg('caddy-tuning-msg', t('settings.tuningApplied'), true);
   } catch (error) { showMsg('caddy-tuning-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
@@ -2924,7 +2924,7 @@ function readXrayTuningForm() {
 async function analyzeXrayTuning() {
   const btn = el('btn-analyze-xray-tuning');
   setBtnBusy(btn, true);
-  showMsg('xray-tuning-msg', 'Считываем параметры VPS без изменения системы…', true);
+  showMsg('xray-tuning-msg', t('settings.tuningMeasuring'), true);
   try {
     const result = await api('GET', '/api/settings/vless/tuning/recommendation');
     renderXrayTuning(result.settings);
@@ -2938,7 +2938,7 @@ async function analyzeXrayTuning() {
         '', ...(result.reasons || []).map(reason => `• ${reason}`)].join('\n');
       report.classList.remove('hidden');
     }
-    showMsg('xray-tuning-msg', 'Рекомендация рассчитана. Проверьте значения и примените вручную.', true);
+    showMsg('xray-tuning-msg', t('settings.tuningMeasured'), true);
   } catch (error) { showMsg('xray-tuning-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
@@ -2949,12 +2949,11 @@ async function applyXrayTuning() {
   catch (error) { return showMsg('xray-tuning-msg', error.message, false); }
   const btn = el('btn-apply-xray-tuning');
   setBtnBusy(btn, true);
-  showMsg('xray-tuning-msg', 'Валидация и транзакционное применение…', true);
+  showMsg('xray-tuning-msg', t('settings.tuningApplying'), true);
   try {
     const result = await api('POST', '/api/settings/vless/tuning', settings);
     renderXrayTuning(result.tuning);
     showMsg('xray-tuning-msg', t(result.xrayRestarted ? 'settings.xrayRestarted' : 'settings.xrayAlreadyApplied'), true);
-    toast('Оптимизация Xray применена', 'success');
   } catch (error) { showMsg('xray-tuning-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
@@ -2963,46 +2962,45 @@ async function installVless() {
   const port = parseInt(el('s-vless-port')?.value, 10);
   const serverName = el('s-vless-server-name')?.value.trim();
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
-    return showMsg('vless-install-msg', 'Неверный TCP-порт (1024–65535)', false);
-  if (!serverName) return showMsg('vless-install-msg', 'Укажите REALITY server name', false);
-  if (!confirm('Установить отдельный сервис Xray/VLESS REALITY? Основной стек изменён не будет.')) return;
+    return showMsg('vless-install-msg', t('settings.invalidVlessPort'), false);
+  if (!serverName) return showMsg('vless-install-msg', t('settings.realityNameMissing'), false);
+  if (!confirm(t('settings.realityInstallConfirm'))) return;
   const btn = el('btn-install-vless');
   setBtnBusy(btn, true);
-  showMsg('vless-install-msg', 'Установка и проверка Xray…', true);
+  showMsg('vless-install-msg', t('settings.xrayInstalling'), true);
   try {
     await api('POST', '/api/settings/vless/install', { port, serverName });
     const v = await api('GET', '/api/settings/vless');
     state.vlessInstalled = !!v.installed;
     renderVlessCard(v);
     applyVlessGate();
-    toast('VLESS REALITY установлен', 'success');
+    toast(t('settings.realityInstalled'), 'success');
   } catch (error) { showMsg('vless-install-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
 
 async function rebuildVless() {
-  showMsg('vless-rebuild-msg', 'Проверка конфигурации Xray…', true);
+  showMsg('vless-rebuild-msg', t('settings.xrayChecking'), true);
   try {
     await api('POST', '/api/settings/vless/rebuild', {});
     const v = await api('GET', '/api/settings/vless');
     renderVlessCard(v);
-    showMsg('vless-rebuild-msg', 'Конфигурация проверена и применена', true);
+    showMsg('vless-rebuild-msg', t('settings.xrayConfigurationApplied'), true);
   } catch (error) { showMsg('vless-rebuild-msg', error.message, false); }
 }
 
 async function changeVlessTarget() {
   const serverName = state.config?.domain || '';
-  if (!serverName) return showMsg('vless-target-msg', 'Основной домен не настроен', false);
+  if (!serverName) return showMsg('vless-target-msg', t('settings.mainDomainMissing'), false);
   if (!confirm(`Сменить REALITY target на ${serverName}:443? Xray кратко перезапустится; NaiveProxy затронут не будет. Клиентам VLESS понадобятся обновлённые ссылки.`)) return;
   const btn = el('btn-change-vless-target');
   setBtnBusy(btn, true);
-  showMsg('vless-target-msg', 'Проверка DNS/TLS и изолированное применение…', true);
+  showMsg('vless-target-msg', t('settings.realityApplying'), true);
   try {
     const result = await api('POST', '/api/settings/vless/reality-target', { serverName });
     const v = await api('GET', '/api/settings/vless');
     renderVlessCard(v);
     showMsg('vless-target-msg', `REALITY target: ${result.target}. Ключи сохранены, NaiveProxy не перезапускался.`, true);
-    toast('REALITY target безопасно обновлён', 'success');
   } catch (error) { showMsg('vless-target-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
@@ -3030,18 +3028,17 @@ async function saveVlessXhttp() {
   if (!enabled && state.vlessRealityEnabled === false)
     return showMsg('vless-xhttp-msg', t('settings.xhttpNeedsReality'), false);
   if (enabled && (!host || !Number.isInteger(port) || port < 1024 || port > 65535))
-    return showMsg('vless-xhttp-msg', 'Проверьте домен и loopback-порт', false);
-  if (!confirm(enabled ? 'Включить VLESS XHTTP и применить конфигурации Xray+Caddy?'
-    : 'Выключить VLESS XHTTP и удалить его маршрут из Xray+Caddy?')) return;
+    return showMsg('vless-xhttp-msg', t('settings.xhttpInvalid'), false);
+  if (!confirm(enabled ? t('settings.xhttpEnableConfirm')
+    : t('settings.xhttpDisableConfirm'))) return;
   const btn = el('btn-save-vless-xhttp');
   setBtnBusy(btn, true);
-  showMsg('vless-xhttp-msg', 'Проверка и транзакционное применение…', true);
+  showMsg('vless-xhttp-msg', t('settings.tuningApplying'), true);
   try {
     const result = await api('POST', '/api/settings/vless/xhttp', { enabled, host, path, port });
     const v = await api('GET', '/api/settings/vless');
     renderVlessCard(v);
-    showMsg('vless-xhttp-msg', result.enabled ? 'XHTTP включён' : 'XHTTP выключен', true);
-    toast(result.enabled ? 'VLESS XHTTP включён' : 'VLESS XHTTP выключен', 'success');
+    showMsg('vless-xhttp-msg', t(result.enabled ? 'settings.xhttpEnabled' : 'settings.xhttpDisabled'), true);
   } catch (error) { showMsg('vless-xhttp-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
@@ -3357,7 +3354,7 @@ async function analyzeHy2Tuning() {
   const btn = el('btn-analyze-hy2-tuning'); setBtnBusy(btn, true);
   try { const r = await api('GET', '/api/settings/hy2/tuning/recommendation'); renderHy2Tuning(r.settings);
     const report = el('hy2-tuning-report'); if (report) { report.textContent = (r.reasons || []).map(x => `• ${x}`).join('\n'); report.classList.remove('hidden'); }
-    showMsg('hy2-tuning-msg', 'Рекомендация рассчитана без изменения системы.', true);
+    showMsg('hy2-tuning-msg', t('settings.tuningMeasured'), true);
   } catch (e) { showMsg('hy2-tuning-msg', e.message, false); } finally { setBtnBusy(btn, false); }
 }
 
@@ -3367,7 +3364,7 @@ async function applyHy2Tuning() {
   catch (error) { return showMsg('hy2-tuning-msg', error.message, false); }
   const btn = el('btn-apply-hy2-tuning'); setBtnBusy(btn, true);
   try { const r = await api('POST', '/api/settings/hy2/tuning', settings); renderHy2Tuning(r.tuning);
-    showMsg('hy2-tuning-msg', 'Настройки применены; остальные VPN-службы не перезапускались.', true);
+    showMsg('hy2-tuning-msg', t('settings.tuningApplied'), true);
   } catch (e) { showMsg('hy2-tuning-msg', e.message, false); } finally { setBtnBusy(btn, false); }
 }
 
@@ -3454,7 +3451,7 @@ async function analyzeMieruTuning() {
     renderMieruTuning(result.settings);
     const report = el('mieru-tuning-report');
     if (report) { report.textContent = (result.reasons || []).map(x => `• ${x}`).join('\n'); report.classList.remove('hidden'); }
-    showMsg('mieru-tuning-msg', 'Рекомендация рассчитана без изменения системы.', true);
+    showMsg('mieru-tuning-msg', t('settings.tuningMeasured'), true);
   } catch (error) { showMsg('mieru-tuning-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
@@ -3471,7 +3468,7 @@ async function applyMieruTuning() {
   try {
     const result = await api('POST', '/api/settings/mieru/tuning', settings);
     renderMieruTuning(result.tuning);
-    showMsg('mieru-tuning-msg', 'Настройки применены; остальные VPN-службы не перезапускались.', true);
+    showMsg('mieru-tuning-msg', t('settings.tuningApplied'), true);
   } catch (error) { showMsg('mieru-tuning-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }

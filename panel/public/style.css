@@ -688,6 +688,8 @@ img { max-width: 100%; display: block; }
 }
 .settings-details[open] > summary, .service-actions[open] > summary { margin-bottom: 12px; }
 .service-actions .btn-row { flex-wrap: wrap; }
+.stat-actions > [hidden] { display: none; }
+summary.card-header { display: list-item; list-style-position: inside; cursor: pointer; }
 #backup-restore-preview { white-space: pre-line; }
 #openflux-auth-dialog { width: min(460px, calc(100vw - 32px)); }
 

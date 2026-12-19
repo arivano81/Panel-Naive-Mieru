@@ -841,15 +841,15 @@
         <div class="card" id="card-vless">
           <div class="card-header">VLESS REALITY (Xray)</div>
           <div class="card-body">
-            <p class="card-desc">Изолированный дополнительный протокол. Основные NaiveProxy, Mieru и Hysteria2 продолжают работать независимо.</p>
+            <p class="card-desc" data-i18n="settings.vlessIntro">Изолированный дополнительный протокол. Основные NaiveProxy, Mieru и Hysteria2 продолжают работать независимо.</p>
             <div id="vless-not-installed">
-              <div class="alert alert-warning"><strong>ℹ</strong> Xray ещё не установлен.</div>
+              <div class="alert alert-warning"><strong>ℹ</strong> <span data-i18n="settings.xrayNotInstalled">Xray ещё не установлен.</span></div>
               <div class="form-row">
-                <div class="form-group"><label for="s-vless-port">TCP-порт</label><input type="number" id="s-vless-port" min="1024" max="65535" value="8443" /></div>
-                <div class="form-group"><label for="s-vless-server-name">REALITY server name</label><input type="text" id="s-vless-server-name" readonly /></div>
+                <div class="form-group"><label for="s-vless-port" data-i18n="settings.namedVlessPort">TCP-порт</label><input type="number" id="s-vless-port" min="1024" max="65535" value="8443" /></div>
+                <div class="form-group"><label for="s-vless-server-name" data-i18n="settings.realityName">REALITY server name</label><input type="text" id="s-vless-server-name" readonly /></div>
               </div>
-              <div class="alert alert-warning"><strong>⚠</strong> Установка добавляет отдельный сервис xray. Приватный ключ остаётся только на сервере.</div>
-              <button class="btn btn-primary mt-2" data-action="install-vless" id="btn-install-vless">Установить VLESS REALITY</button>
+              <div class="alert alert-warning"><strong>⚠</strong> <span data-i18n="settings.vlessInstallNote">Установка добавляет отдельный сервис xray. Приватный ключ остаётся только на сервере.</span></div>
+              <button class="btn btn-primary mt-2" data-action="install-vless" id="btn-install-vless" data-i18n="settings.realityInstall">Установить VLESS REALITY</button>
               <div id="vless-install-msg" class="msg-inline hidden"></div>
             </div>
             <div id="vless-installed" class="hidden">
@@ -859,9 +859,9 @@
               <button type="button" class="btn btn-secondary" id="btn-toggle-vless-reality" data-action="toggle-vless-reality" data-i18n="settings.realityPause">Pause REALITY</button>
               <div id="vless-reality-profile-msg" class="msg-inline hidden" role="status"></div>
 
-              <div class="alert alert-warning"><strong>ℹ</strong> REALITY использует только основной домен этого сервера. Смена цели сохраняет ключи и UUID, перезапускает только Xray и не затрагивает NaiveProxy.</div>
-              <button class="btn btn-secondary mt-2" data-action="change-vless-target" id="btn-change-vless-target">Использовать основной домен</button>
-              <button class="btn btn-secondary mt-2" data-action="rebuild-vless">Проверить и пересобрать конфигурацию</button>
+              <div class="alert alert-warning"><strong>ℹ</strong> <span data-i18n="settings.realityTargetNote">REALITY использует только основной домен этого сервера. Смена цели сохраняет ключи и UUID, перезапускает только Xray и не затрагивает NaiveProxy.</span></div>
+              <button class="btn btn-secondary mt-2" data-action="change-vless-target" id="btn-change-vless-target" data-i18n="settings.realityUseMainDomain">Использовать основной домен</button>
+              <button class="btn btn-secondary mt-2" data-action="rebuild-vless" data-i18n="settings.xrayRebuild">Проверить и пересобрать конфигурацию</button>
               <div id="vless-target-msg" class="msg-inline hidden"></div>
               <div id="vless-rebuild-msg" class="msg-inline hidden"></div>
               <div class="form-group">
@@ -879,38 +879,38 @@
               <div id="xray-log-msg" class="msg-inline hidden" role="status"></div>
 
               <hr />
-              <h3>Оптимизация Xray/VLESS</h3>
-              <p class="card-desc">Анализ работает только на чтение. Применение валидирует конфигурацию, перезапускает только Xray и автоматически откатывается при ошибке.</p>
+              <h3 data-i18n="settings.xrayTuningTitle">Оптимизация Xray/VLESS</h3>
+              <p class="card-desc" data-i18n="settings.xrayTuningDesc">Анализ работает только на чтение. Применение валидирует конфигурацию, перезапускает только Xray и автоматически откатывается при ошибке.</p>
               <div class="form-row">
-                <div class="form-group"><label for="s-xray-profile">Профиль</label><select id="s-xray-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="latency">Latency</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
-                <div class="form-group"><label for="s-xray-congestion">TCP congestion control</label><select id="s-xray-congestion"><option value="">System default</option><option value="bbr">BBR</option><option value="cubic">Cubic</option></select></div>
+                <div class="form-group"><label for="s-xray-profile" data-i18n="settings.naiveTuningProfile">Профиль</label><select id="s-xray-profile"><option value="conservative" data-i18n="tuning.conservative">Conservative</option><option value="balanced" data-i18n="tuning.balanced">Balanced</option><option value="latency" data-i18n="tuning.latency">Latency</option><option value="throughput" data-i18n="tuning.throughput">Throughput</option><option value="custom" data-i18n="tuning.custom">Custom</option></select></div>
+                <div class="form-group"><label for="s-xray-congestion" data-i18n="settings.tcpCongestion">TCP congestion control</label><select id="s-xray-congestion"><option value="" data-i18n="settings.systemDefault">System default</option><option value="bbr">BBR</option><option value="cubic">Cubic</option></select></div>
               </div>
               <div class="form-row">
-                <div class="form-group"><label for="s-xray-keepalive-idle">Keepalive idle, sec</label><input id="s-xray-keepalive-idle" type="number" min="30" max="7200" /></div>
-                <div class="form-group"><label for="s-xray-keepalive-interval">Keepalive interval, sec (0 = system)</label><input id="s-xray-keepalive-interval" type="number" min="0" max="600" /></div>
+                <div class="form-group"><label for="s-xray-keepalive-idle" data-i18n="settings.keepaliveIdle">Keepalive idle, sec</label><input id="s-xray-keepalive-idle" type="number" min="30" max="7200" /></div>
+                <div class="form-group"><label for="s-xray-keepalive-interval" data-i18n="settings.keepaliveInterval">Keepalive interval, sec (0 = system)</label><input id="s-xray-keepalive-interval" type="number" min="0" max="600" /></div>
               </div>
               <div class="form-row">
-                <div class="form-group"><label for="s-xray-user-timeout">TCP user timeout, ms (0 = system)</label><input id="s-xray-user-timeout" type="number" min="0" max="300000" /></div>
-                <div class="form-group"><label for="s-xray-domain-strategy">Outbound domain strategy</label><select id="s-xray-domain-strategy"><option>AsIs</option><option>UseIP</option><option>UseIPv4</option><option>UseIPv6</option><option>UseIPv4v6</option><option>UseIPv6v4</option></select></div>
+                <div class="form-group"><label for="s-xray-user-timeout" data-i18n="settings.tcpUserTimeout">TCP user timeout, ms (0 = system)</label><input id="s-xray-user-timeout" type="number" min="0" max="300000" /></div>
+                <div class="form-group"><label for="s-xray-domain-strategy" data-i18n="settings.outboundDomainStrategy">Outbound domain strategy</label><select id="s-xray-domain-strategy"><option>AsIs</option><option>UseIP</option><option>UseIPv4</option><option>UseIPv6</option><option>UseIPv4v6</option><option>UseIPv6v4</option></select></div>
               </div>
               <label class="checkbox"><input id="s-xray-tfo" type="checkbox" /> <span>TCP Fast Open</span></label>
-              <label class="checkbox"><input id="s-xray-sniffing" type="checkbox" /> <span>Protocol sniffing (route-only)</span></label>
+              <label class="checkbox"><input id="s-xray-sniffing" type="checkbox" /> <span data-i18n="settings.sniffingRouteOnly">Protocol sniffing (route-only)</span></label>
               <div class="btn-row mt-2">
-                <button class="btn btn-secondary" data-action="analyze-xray-tuning" id="btn-analyze-xray-tuning">Измерить и предложить</button>
-                <button class="btn btn-primary" data-action="apply-xray-tuning" id="btn-apply-xray-tuning">Проверить и применить</button>
+                <button class="btn btn-secondary" data-action="analyze-xray-tuning" id="btn-analyze-xray-tuning" data-i18n="settings.tuningAnalyze">Измерить и предложить</button>
+                <button class="btn btn-primary" data-action="apply-xray-tuning" id="btn-apply-xray-tuning" data-i18n="settings.tuningApply">Проверить и применить</button>
               </div>
               <div id="xray-tuning-msg" class="msg-inline hidden"></div>
               <pre id="xray-tuning-report" class="mini-log hidden"></pre>
               <hr />
-              <h3>VLESS XHTTP через Caddy</h3>
+              <h3 data-i18n="settings.xhttpTitle">VLESS XHTTP через Caddy</h3>
               <p class="card-desc" data-i18n="settings.xhttpDescription">XHTTP uses TLS on its configured domain. If applying changes fails, Xray and Caddy roll back together.</p>
               <div class="form-row">
-                <div class="form-group"><label for="s-vless-xhttp-host">Домен TLS</label><input type="text" id="s-vless-xhttp-host" placeholder="vpn.example.com" /></div>
-                <div class="form-group"><label for="s-vless-xhttp-port">Loopback-порт</label><input type="number" id="s-vless-xhttp-port" min="1024" max="65535" value="10443" /></div>
+                <div class="form-group"><label for="s-vless-xhttp-host" data-i18n="settings.tlsDomain">Домен TLS</label><input type="text" id="s-vless-xhttp-host" placeholder="vpn.example.com" /></div>
+                <div class="form-group"><label for="s-vless-xhttp-port" data-i18n="settings.loopbackPort">Loopback-порт</label><input type="number" id="s-vless-xhttp-port" min="1024" max="65535" value="10443" /></div>
               </div>
-              <div class="form-group"><label for="s-vless-xhttp-path">Секретный path</label><input type="text" id="s-vless-xhttp-path" data-i18n-ph="settings.xhttpPathPlaceholder" placeholder="Uses the saved path or generates a new one" /></div>
-              <label class="checkbox"><input type="checkbox" id="s-vless-xhttp-enabled" /> <span>Включить XHTTP</span></label>
-              <button class="btn btn-primary mt-2" data-action="save-vless-xhttp" id="btn-save-vless-xhttp">Применить XHTTP</button>
+              <div class="form-group"><label for="s-vless-xhttp-path" data-i18n="settings.xhttpPath">Секретный path</label><input type="text" id="s-vless-xhttp-path" data-i18n-ph="settings.xhttpPathPlaceholder" placeholder="Uses the saved path or generates a new one" /></div>
+              <label class="checkbox"><input type="checkbox" id="s-vless-xhttp-enabled" /> <span data-i18n="settings.xhttpEnable">Включить XHTTP</span></label>
+              <button class="btn btn-primary mt-2" data-action="save-vless-xhttp" id="btn-save-vless-xhttp" data-i18n="settings.xhttpApply">Применить XHTTP</button>
               <div id="vless-xhttp-msg" class="msg-inline hidden"></div>
               <hr />
               <h3 data-i18n="settings.namedVlessTitle">Именованные профили VLESS</h3>
@@ -994,19 +994,19 @@
               </details>
               <div id="hy2-port-msg" class="msg-inline hidden"></div>
               <hr />
-              <h3>Оптимизация Hysteria2</h3>
-              <p class="card-desc">Анализ ничего не меняет. Применение затрагивает только hysteria-server и откатывается при ошибке.</p>
+              <h3 data-i18n="settings.hy2TuningTitle">Оптимизация Hysteria2</h3>
+              <p class="card-desc" data-i18n="settings.hy2TuningDesc">Анализ ничего не меняет. Применение затрагивает только hysteria-server и откатывается при ошибке.</p>
               <div class="form-row">
-                <div class="form-group"><label for="s-hy2-profile">Профиль</label><select id="s-hy2-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="latency">Latency</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
-                <div class="form-group"><label for="s-hy2-congestion">Congestion</label><select id="s-hy2-congestion"><option value="bbr">BBR</option><option value="reno">Reno</option></select></div>
+                <div class="form-group"><label for="s-hy2-profile" data-i18n="settings.naiveTuningProfile">Профиль</label><select id="s-hy2-profile"><option value="conservative" data-i18n="tuning.conservative">Conservative</option><option value="balanced" data-i18n="tuning.balanced">Balanced</option><option value="latency" data-i18n="tuning.latency">Latency</option><option value="throughput" data-i18n="tuning.throughput">Throughput</option><option value="custom" data-i18n="tuning.custom">Custom</option></select></div>
+                <div class="form-group"><label for="s-hy2-congestion" data-i18n="settings.hy2Congestion">Congestion</label><select id="s-hy2-congestion"><option value="bbr">BBR</option><option value="reno">Reno</option></select></div>
               </div>
               <div class="form-row">
-                <div class="form-group"><label for="s-hy2-quic-idle">QUIC idle, сек.</label><input id="s-hy2-quic-idle" type="number" min="5" max="300" /></div>
-                <div class="form-group"><label for="s-hy2-udp-idle">UDP idle, сек.</label><input id="s-hy2-udp-idle" type="number" min="10" max="600" /></div>
-                <div class="form-group"><label for="s-hy2-streams">Входящие потоки</label><input id="s-hy2-streams" type="number" min="64" max="8192" /></div>
+                <div class="form-group"><label for="s-hy2-quic-idle" data-i18n="settings.hy2QuicIdle">QUIC idle, сек.</label><input id="s-hy2-quic-idle" type="number" min="5" max="300" /></div>
+                <div class="form-group"><label for="s-hy2-udp-idle" data-i18n="settings.hy2UdpIdle">UDP idle, сек.</label><input id="s-hy2-udp-idle" type="number" min="10" max="600" /></div>
+                <div class="form-group"><label for="s-hy2-streams" data-i18n="settings.hy2Streams">Входящие потоки</label><input id="s-hy2-streams" type="number" min="64" max="8192" /></div>
               </div>
-              <label class="checkbox"><input id="s-hy2-disable-pmtud" type="checkbox" /> <span>Отключить Path MTU Discovery</span></label>
-              <div class="btn-row mt-2"><button class="btn btn-secondary" data-action="analyze-hy2-tuning" id="btn-analyze-hy2-tuning">Измерить и предложить</button><button class="btn btn-primary" data-action="apply-hy2-tuning" id="btn-apply-hy2-tuning">Проверить и применить</button></div>
+              <label class="checkbox"><input id="s-hy2-disable-pmtud" type="checkbox" /> <span data-i18n="settings.hy2DisablePmtud">Отключить Path MTU Discovery</span></label>
+              <div class="btn-row mt-2"><button class="btn btn-secondary" data-action="analyze-hy2-tuning" id="btn-analyze-hy2-tuning" data-i18n="settings.tuningAnalyze">Измерить и предложить</button><button class="btn btn-primary" data-action="apply-hy2-tuning" id="btn-apply-hy2-tuning" data-i18n="settings.tuningApply">Проверить и применить</button></div>
               <div id="hy2-tuning-msg" class="msg-inline hidden"></div><pre id="hy2-tuning-report" class="mini-log hidden"></pre>
             </div>
           </div>
@@ -1038,7 +1038,7 @@
               <input type="number" id="s-mtu" min="1280" max="1400" value="1400" />
             </div>
             <div class="form-row">
-              <div class="form-group"><label for="s-mieru-profile" data-i18n="settings.mieruProfile">Профиль Mieru</label><select id="s-mieru-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
+              <div class="form-group"><label for="s-mieru-profile" data-i18n="settings.mieruProfile">Профиль Mieru</label><select id="s-mieru-profile"><option value="conservative" data-i18n="tuning.conservative">Conservative</option><option value="balanced" data-i18n="tuning.balanced">Balanced</option><option value="throughput" data-i18n="tuning.throughput">Throughput</option><option value="custom" data-i18n="tuning.custom">Custom</option></select></div>
               <div class="form-group"><label for="s-mieru-multiplexing" data-i18n="settings.mieruMultiplexing">Multiplexing клиентов</label><select id="s-mieru-multiplexing"><option value="MULTIPLEXING_LOW">Low</option><option value="MULTIPLEXING_MIDDLE">Middle</option><option value="MULTIPLEXING_HIGH">High</option></select></div>
               <div class="form-group"><label for="s-mieru-transport" data-i18n="settings.mieruTransport">Транспорт Mieru</label><select id="s-mieru-transport"><option value="TCP">TCP</option><option value="TCP_UDP">TCP + UDP</option></select></div>
             </div>
@@ -1150,7 +1150,7 @@
           <details class="settings-details">
           <summary class="card-header" data-i18n="settings.languageTitle">Server language</summary>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.languageDesc">Select web-panel language. Choice is saved in browser.</p>
+            <p class="card-desc" data-i18n="settings.languageDesc">The header language switch applies to this browser.</p>
             <div class="form-group">
               <label for="s-language-select" data-i18n="settings.languageTitle">Server language</label>
               <select id="s-language-select">

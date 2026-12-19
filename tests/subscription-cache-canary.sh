@@ -32,7 +32,14 @@
   fi
   happ_tag=$(header "$work/sub-happ.hdr" ETag)
   [[ $(request force-happ "$ua" "$sub?client=happ" "$happ_tag") == 304 ]]
-  [[ $(request force-json 'Happ/3.0' "$sub?format=singbox" "$tag") == 304 ]]
+  [[ $(request force-karing 'Happ/3.0' "$sub?client=karing" "$tag") == 304 ]]
+  [[ $(request force-json 'Happ/3.0' "$sub?format=singbox" "$tag") == 200 ]]
+  jq -e 'any(.outbounds[]; .type == "mieru" and has("server_port") and (has("server_ports") | not))' \
+    "$work/sub-force-json.body" >/dev/null
+  single_tag=$(header "$work/sub-force-json.hdr" ETag)
+  [[ -n $single_tag && "$single_tag" != "$tag" ]]
+  [[ $(request ranged-after-refresh "$ua" "$sub" "$single_tag") == 200 ]]
+  cmp "$work/sub-cold.json" "$work/sub-ranged-after-refresh.body"
   [[ $(request missing "$ua" "$api/sub/invalid-canary-token" "$tag") == 404 ]]
   [[ $(header "$work/sub-missing.hdr" Cache-Control) == 'no-store' ]]
   set_quota() {

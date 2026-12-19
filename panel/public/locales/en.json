@@ -30,6 +30,8 @@
   },
   "updates": {
     "applyComponent": "Update",
+    "applyNamed": "Update {{component}}",
+    "buildNotManaged": "The catalog has no build the panel can install automatically for this version.",
     "confirmTitle": "Update {{component}}",
     "confirmComponent": "The panel downloads the pinned build and verifies SHA-256. If startup fails, it restores the previous build.",
     "componentJob": {

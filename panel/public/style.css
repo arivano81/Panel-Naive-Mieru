@@ -834,7 +834,8 @@ select option { background: var(--bg-card); color: var(--text); }
 }
 .update-versions dt { color: var(--text-secondary); }
 .update-versions dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
-.update-links { font-size: 12px; }
+.update-actions { align-items: center; }
+.update-actions a { font-size: 12px; }
 
 .users-toolbar { max-width: 100%; }
 .users-toolbar .btn { max-width: 100%; min-height: 36px; white-space: normal; }

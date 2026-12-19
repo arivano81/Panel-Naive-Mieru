@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { createHash } = require('node:crypto');
 const { createUpdateInventory, fetchCatalog, readServerPlatform, inspectInstalled, compareComponentVersions } =
   require('../panel/server/updateInventory');
@@ -165,4 +166,62 @@ test('update inventory is exposed only through an authenticated GET and both loc
       assert.ok(phrases.restart[id], `missing ${locale} restart guidance for ${id}`);
     }
   }
+});
+
+test('available managed components have their own visible action and confirmation', async () => {
+  const inventory = await fixture({
+    loadRegistry: async () => ({
+      mieru: { state: 'installed', version: '3.38.0' },
+      hysteria2: { state: 'installed', version: 'v2.12.3' },
+    }),
+  })('1.23.9');
+  const caddy = inventory.components.find(item => item.id === 'caddyNaive');
+  caddy.installed = { state: 'installed', version: 'v2.11.7-naive1' };
+  caddy.status = 'updateAvailable';
+  caddy.available.managed = false;
+  const translations = require('../panel/public/locales/ru.json').updates;
+  const elements = new Map([
+    ['updates-refresh', { disabled: false }],
+    ['updates-list', { setAttribute() {} }],
+    ['updates-summary', {}],
+    ['updates-job', { classList: { toggle() {} } }],
+    ['panel-update-title', {}], ['panel-update-submit', {}], ['panel-update-impact', {}],
+    ['panel-update-target', {}], ['panel-update-error', {}],
+    ['panel-update-password', { value: 'old', focus() {} }],
+    ['panel-update-dialog', { showModal() { this.open = true; } }],
+  ]);
+  const source = await fs.readFile(path.join(__dirname, '../panel/public/app.js'), 'utf8');
+  const context = vm.createContext({
+    el: id => elements.get(id),
+    t: (key, vars = {}) => {
+      const value = key.split('.').slice(1).reduce((item, part) => item?.[part], translations);
+      return (value || key).replace(/\{\{(\w+)\}\}/g, (_, name) => vars[name] ?? '');
+    },
+    esc: String,
+    currentLang: 'ru',
+    api: async (method, endpoint) => {
+      assert.equal(method, 'GET', 'opening confirmation never starts the update');
+      assert.equal(endpoint, '/api/updates');
+      return inventory;
+    },
+  });
+  vm.runInContext(source.slice(source.indexOf('function updateCard('), source.indexOf('async function logout(')), context);
+  await context.loadUpdates();
+  const html = elements.get('updates-list').innerHTML;
+  for (const kind of ['mita', 'hysteria2']) {
+    assert.match(html, new RegExp(`<button id="updates-apply-${kind}" class="btn btn-primary btn-sm"`));
+    elements.set(`updates-apply-${kind}`, { disabled: false });
+  }
+  assert.doesNotMatch(html, /updates-apply-(caddy|panel|mieruClient)/);
+  assert.ok(html.includes(translations.buildNotManaged));
+  context.renderPanelUpdate({ kind: 'mita', version: '3.40.0', status: 'running' });
+  assert.equal(elements.get('updates-apply-hysteria2').disabled, true);
+  context.openPanelUpdate('hysteria2');
+  assert.equal(elements.get('panel-update-dialog').open, undefined);
+  context.renderPanelUpdate({ kind: 'mita', version: '3.40.0', status: 'succeeded' });
+  context.openPanelUpdate('hysteria2');
+  assert.equal(elements.get('panel-update-dialog').open, true);
+  assert.match(elements.get('panel-update-title').textContent, /Hysteria2/);
+  assert.match(elements.get('panel-update-target').textContent, /2\.14\.0/);
+  assert.equal(elements.get('panel-update-password').value, '');
 });

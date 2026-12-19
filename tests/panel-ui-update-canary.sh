@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Sourced by the disposable guest traffic canary after its SSH updater check.
 [[ ${VERTAFLUX_DISPOSABLE_GUEST:-} == 1 && $EUID == 0 ]]
+curl -fsS -D "$work/panel-index-headers" "$api/" > "$work/panel-index"
+grep -qi '^Cache-Control: no-store' "$work/panel-index-headers"
+app_asset=$(sed -n 's/.*src="\(app\.js?v=[0-9a-f]\{16\}\)".*/\1/p' "$work/panel-index")
+[[ -n "$app_asset" ]]
+curl -fsS "$api/$app_asset" | cmp - /opt/panel-naive-mieru/public/app.js
+
 candidate="$work/panel-candidate"
 mkdir "$candidate"
 cp -a "$root/panel" "$root/update.sh" "$root/install.sh" "$root/uninstall.sh" "$root/CHANGELOG.md" "$candidate/"

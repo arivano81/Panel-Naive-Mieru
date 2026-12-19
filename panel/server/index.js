@@ -2414,9 +2414,19 @@ app.use('/api/', async (req, res, next) => {
 app.use('/api/', operationBackupMiddleware(writeSafetyBackup));
 
 // Static files
+const publicDirectory = path.join(__dirname, '../public');
+const panelIndex = fs.readFileSync(path.join(publicDirectory, 'index.html'), 'utf8')
+  .replace(/(src|href)="(app\.js|style\.css)"/g, (_attribute, attribute, file) => {
+    const revision = crypto.createHash('sha256').update(fs.readFileSync(path.join(publicDirectory, file))).digest('hex').slice(0, 16);
+    return `${attribute}="${file}?v=${revision}"`;
+  });
+function sendPanelIndex(_req, res) {
+  res.set('Cache-Control', 'no-store').type('html').send(panelIndex);
+}
 const qrBrowserScript = require.resolve('qrcode-generator');
 app.get('/assets/qrcode.js', (_req, res) => res.sendFile(qrBrowserScript));
-app.use(express.static(path.join(__dirname, '../public')));
+app.get(['/', '/index.html'], sendPanelIndex);
+app.use(express.static(publicDirectory, { index: false }));
 
 // ── Auth middleware ───────────────────────────────────────────────────────────
 function requireAuth(req, res, next) {
@@ -7462,7 +7472,7 @@ cron.schedule('* * * * *', async () => {
 
 // ── SPA catch-all ─────────────────────────────────────────────────────────────
 app.use('/sub', (_req, res) => res.status(404).type('text/plain').send('Not found'));
-app.get('*', (_req, res) => res.sendFile(path.join(__dirname, '../public/index.html')));
+app.get('*', sendPanelIndex);
 
 // ── Global error handler (Bug 149) ───────────────────────────────────────────
 // Last-resort safety net: any error thrown synchronously inside a route (e.g. a

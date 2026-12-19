@@ -54,7 +54,7 @@ let locale = {};
 
 async function loadLocale(lang) {
   try {
-    const res = await fetch(apiUrl(`/locales/${lang}.json`));
+    const res = await fetch(apiUrl(`/locales/${lang}.json`), { cache: 'no-cache' });
     if (!res.ok) throw new Error('locale not found');
     locale = await res.json();
   } catch {
@@ -524,6 +524,10 @@ function updateCard(component) {
     .map(([url, label]) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(t(`updates.${label}`))}</a>`);
   const restart = installed.state === 'absent' ? 'notInstalled' : id;
   const kind = componentUpdateKinds[id];
+  const canUpdate = Boolean(updateOffers[kind]);
+  const label = t(id === 'panel' ? 'updates.apply' : 'updates.applyNamed', {
+    component: t(`updates.component.${id}`)
+  });
   return `<article class="card update-card">
     <header class="card-header">
       <h4>${esc(t(`updates.component.${id}`))}</h4>
@@ -536,9 +540,12 @@ function updateCard(component) {
         <div><dt>${esc(t('updates.compatibility'))}</dt><dd><span class="badge badge-${compatibilityColors[compatibility] || 'gray'}">${esc(t(`updates.support.${compatibility}`))}</span></dd></div>
       </dl>
       <p class="card-desc"><strong>${esc(t('updates.restartLabel'))}</strong> ${esc(t(`updates.restart.${restart}`))}</p>
-      ${links.length ? `<div class="btn-row update-links">${links.join('')}</div>` : ''}
-      ${kind && available && (id === 'panel' || available.managed) && status === 'updateAvailable' ?
-        `<button id="updates-apply-${kind}" class="btn btn-primary btn-sm mt-4 hidden" type="button" data-action="confirm-managed-update" data-kind="${kind}">${esc(t('updates.applyComponent'))}</button>` : ''}
+      ${canUpdate || links.length ? `<div class="btn-row update-actions">
+        ${canUpdate ? `<button id="updates-apply-${kind}" class="btn btn-primary btn-sm" type="button" data-action="confirm-managed-update" data-kind="${kind}">${esc(label)}</button>` : ''}
+        ${links.join('')}
+      </div>` : ''}
+      ${status === 'updateAvailable' && !canUpdate ?
+        `<p class="card-desc">${esc(t('updates.buildNotManaged'))}</p>` : ''}
     </div>
   </article>`;
 }
@@ -548,9 +555,9 @@ const componentUpdateKinds = {
   hysteria2: 'hysteria2', vless: 'xray', openflux: 'openflux', wgcf: 'wgcf'
 };
 const updateLabels = {
-  panel: { button: 'apply', confirm: 'confirm', job: 'job' },
-  xray: { button: 'applyXray', confirm: 'confirmXray', job: 'xrayJob' },
-  caddy: { button: 'applyCaddy', confirm: 'confirmCaddy', job: 'caddyJob' },
+  panel: { confirm: 'confirm', job: 'job' },
+  xray: { confirm: 'confirmXray', job: 'xrayJob' },
+  caddy: { confirm: 'confirmCaddy', job: 'caddyJob' },
 };
 let updateOffers = {}, confirmedPanelUpdate, panelUpdateJob, panelUpdateTimer;
 
@@ -567,7 +574,8 @@ function renderPanelUpdate(job) {
     });
   }
   for (const kind of Object.values(componentUpdateKinds)) {
-    el(`updates-apply-${kind}`)?.classList.toggle('hidden', !updateOffers[kind] || active);
+    const button = el(`updates-apply-${kind}`);
+    if (button) button.disabled = active;
   }
   return active;
 }
@@ -594,7 +602,7 @@ async function monitorPanelUpdate() {
 
 function openPanelUpdate(kind) {
   const target = updateOffers[kind];
-  if (!target) return;
+  if (!target || el(`updates-apply-${kind}`)?.disabled) return;
   confirmedPanelUpdate = { kind, ...target };
   const labels = updateLabels[kind];
   const id = Object.keys(componentUpdateKinds).find(id => componentUpdateKinds[id] === kind);
@@ -605,6 +613,7 @@ function openPanelUpdate(kind) {
     `${t(`updates.restart.${id}`)} ${t('updates.confirmComponent')}`;
   el('panel-update-target').textContent = t('updates.target', { version: confirmedPanelUpdate.version });
   el('panel-update-error').textContent = '';
+  el('panel-update-password').value = '';
   el('panel-update-dialog').showModal();
   el('panel-update-password').focus();
 }
@@ -652,13 +661,13 @@ async function loadUpdates(refresh = false) {
     const time = new Intl.DateTimeFormat(currentLang, { dateStyle: 'medium', timeStyle: 'short' }).format(checkedAt);
     summary.textContent = t(catalogAvailable ? 'updates.checked' : 'updates.catalogUnavailable',
       { system, arch: environment.arch, time });
-    list.innerHTML = components.map(updateCard).join('');
     updateOffers = {};
     for (const { id, status, available } of components) {
       const kind = componentUpdateKinds[id];
-      if (kind && status === 'updateAvailable' && (kind === 'panel' || available?.managed))
+      if (kind && available && status === 'updateAvailable' && (kind === 'panel' || available.managed))
         updateOffers[kind] = available;
     }
+    list.innerHTML = components.map(updateCard).join('');
   } catch {
     updateOffers = {};
     summary.textContent = t('updates.loadFailed');

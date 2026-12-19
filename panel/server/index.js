@@ -68,7 +68,7 @@ const { measuredUsageMB, userAccessState, userAccessActive } = require('./userAc
 const { adoptedMitaState, equivalentMitaConfig, mitaWriteVerb } = require('./mieruAdoption');
 const { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts,
   bindingIncludes, clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory,
-  karingMieruEndpoints } = require('./mieruBindings');
+  karingMieruEndpoints, configuredMieruBindings } = require('./mieruBindings');
 const { buildMitaUsers, mitaLocalAccessChanged } = require('./mieruUsers');
 const { ENCRYPTED_BACKUP_FORMAT, LEGACY_ENCRYPTED_BACKUP_FORMAT, encryptBackup, decryptBackup } = require('./backupCrypto');
 const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
@@ -5098,7 +5098,7 @@ function buildMierusLink({ username, password, host, ports, transport, multiplex
   const userinfo = `${enc(username)}:${enc(password)}`;
   const parts = [`profile=default`];
   for (const p of ports) {
-    parts.push(`port=${enc(String(p.port ?? p))}`);
+    parts.push(`port=${enc(String(p.portRange ?? p.port ?? p))}`);
     parts.push(`protocol=${enc(p.protocol || transport || 'TCP')}`);
   }
   if (multiplexing) parts.push(`multiplexing=${enc(multiplexing)}`);
@@ -5116,10 +5116,11 @@ app.get('/api/users/:id/config/mieru-link', requireAuth, (req, res) => {
     return res.status(409).json({ error: 'Use the existing Mieru client profile' });
   const password = req.query.password || user.password || 'YOUR_PASSWORD';
 
-  const wantRange = String(req.query.range || '') === '1';
-  const ports = wantRange
-    ? bindingPorts(mieruBindings(cfg)).filter(binding => Object.hasOwn(cfg, 'mieruPortBindings') || binding.protocol === 'TCP')
-    : [clientMieruBinding(cfg, req.query.port, req.query.protocol)];
+  const range = req.query.range;
+  const ports = range === 'compact' ? configuredMieruBindings(cfg) :
+    range === '1' ? bindingPorts(mieruBindings(cfg))
+      .filter(binding => Object.hasOwn(cfg, 'mieruPortBindings') || binding.protocol === 'TCP') :
+      [clientMieruBinding(cfg, req.query.port, req.query.protocol)];
 
   const link = buildMierusLink({
     username: user.username,
@@ -5823,6 +5824,14 @@ function detectSubClient(req) {
   return 'shadowrocket';
 }
 
+function subscriptionUsesMieruRanges(req) {
+  const { port, protocol, mieruPorts, client } = req.query;
+  if (port !== undefined || protocol !== undefined || mieruPorts === 'single') return false;
+  if (mieruPorts === 'all') return true;
+  const forced = String(client || '').trim().toLowerCase();
+  return forced ? forced === 'karing' : String(req.get('User-Agent') || '').toLowerCase().includes('karing');
+}
+
 // Build the Subscription-Userinfo header value from the user's quota/usage/expiry.
 function buildSubUserinfo(user) {
   const MB = 1024 * 1024;
@@ -6501,7 +6510,7 @@ app.get('/sub/:token', subLimiter, async (req, res) => {
   if (client === 'karing') {
     // sing-box JSON (Mieru works here as a JSON outbound).
     const singbox = buildSingboxConfig(user, { port: req.query.port, protocol: req.query.protocol,
-      allMieruPorts: req.query.mieruPorts === 'all' && req.query.port === undefined && req.query.protocol === undefined });
+      allMieruPorts: subscriptionUsesMieruRanges(req) });
     // v1.9.8 FIX (federation into sing-box clients): fold in configs from peer
     // nodes for the SAME user (by email) as READY sing-box outbounds. Previously
     // we pulled the peer's URI list and translated each URI back into an

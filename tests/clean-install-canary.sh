@@ -75,10 +75,10 @@ if ! systemctl is-active --quiet mita ||
   exit 1
 fi
 token=$(curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er '.token')
-curl -fsS "$api/sub/$token?client=karing" | jq -e '
+curl -fsS "$api/sub/$token?client=karing&mieruPorts=single" | jq -e '
   any(.outbounds[]; .type == "naive") and any(.outbounds[]; .type == "mieru" and .server_port == 29120 and .transport == "TCP")
 ' >/dev/null
-curl -fsS "$api/sub/$token?client=karing&mieruPorts=all" | jq -e '
+curl -fsS -A 'Karing/1.2.26.2934' "$api/sub/$token" | jq -e '
   ([.outbounds[] | select(.type == "mieru") |
     {transport, server_ports, hasSingle: has("server_port")}] ==
     [{transport:"TCP",server_ports:["29120-29120","29124-29125"],hasSingle:false},
@@ -93,6 +93,8 @@ curl -fsS -b "$work/cookies" "$api/api/users/$id/config/mieru?port=29127&protoco
 ' >/dev/null
 curl -fsS -b "$work/cookies" "$api/api/users/$id/config/mieru-link?range=1" | jq -er .link |
   grep -qF 'port=29120&protocol=TCP&port=29124&protocol=TCP&port=29125&protocol=TCP&port=29120&protocol=UDP&port=29127&protocol=UDP'
+curl -fsS -b "$work/cookies" "$api/api/users/$id/config/mieru-link?range=compact" | jq -er .link |
+  grep -qF 'port=29120&protocol=TCP&port=29124-29125&protocol=TCP&port=29120&protocol=UDP&port=29127&protocol=UDP'
 curl -fsS -b "$work/cookies" "$api/api/users/$id/sub-link" | jq -er .link > "$work/before-link"
 systemctl show caddy-naive xray hysteria-server -p MainPID -p InvocationID > "$work/other-services"
 change_ports() {
@@ -107,6 +109,11 @@ status=$(change_ports "$next")
 if [[ $status != 200 ]]; then jq '{error,rolledBack}' "$work/ports-response" >&2; exit 1; fi
 [[ $(ss -H -ltn 'sport = :29120') == '' && $(ss -H -lun 'sport = :29120') == '' ]]
 [[ -n $(ss -H -ltn 'sport = :29124') && -n $(ss -H -lun 'sport = :29128') ]]
+curl -fsS -A 'Karing/1.2.26.2934' "$api/sub/$token" | jq -e '
+  any(.outbounds[]; .type == "mieru" and .transport == "TCP" and .server_port == 29124) and
+  any(.outbounds[]; .type == "mieru" and .transport == "UDP" and .server_ports == ["29127-29128"])
+' >/dev/null
+echo 'Refreshing the same Karing subscription URL returns the updated TCP/UDP bindings'
 systemctl show mita -p MainPID -p InvocationID > "$work/mita-noop"
 [[ $(change_ports "$next") == 200 ]]
 jq -e '.changed == false' "$work/ports-response" >/dev/null

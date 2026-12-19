@@ -46,7 +46,7 @@ function extractFn(src, name) {
 
 const NAMES = ['buildMierusLink', 'buildHy2Link', 'buildNaiveLink',
                'buildShadowrocketHttpsLink',
-               'buildUserUris', 'buildSingboxConfig', 'detectSubClient',
+               'buildUserUris', 'buildSingboxConfig', 'detectSubClient', 'subscriptionUsesMieruRanges',
                'buildSubUserinfo', 'subBaseUrl', 'userSubscriptionLink',
                // v1.9.2: buildSingboxConfig now folds the user's enabled bonus
                // links into the sing-box JSON, so its dependency chain
@@ -109,6 +109,15 @@ vm.createContext(sandbox);
   if (m) vm.runInContext(m[0], sandbox);
 }
 for (const n of NAMES) vm.runInContext(extractFn(serverSrc, n), sandbox);
+{
+  const ranges = (ua, query = {}) => sandbox.subscriptionUsesMieruRanges({ get: () => ua, query });
+  ok(ranges('Karing/1.2') && ranges('curl/8', { client: 'karing' }),
+    'existing Karing subscriptions use configured ranges by default');
+  ok(!ranges('NekoBox/1') && !ranges('Karing/1', { client: 'singbox' }) && ranges('sing-box/1', { mieruPorts: 'all' }),
+    'other clients retain the single-port default and can request ranges');
+  ok(!ranges('Karing/1', { mieruPorts: 'single' }) && !ranges('Karing/1', { port: '29130' }) &&
+     !ranges('Karing/1', { protocol: 'UDP', mieruPorts: 'all' }), 'requests for a single endpoint keep their settings');
+}
 
 const mkUser = (protocols, extra = {}) => ({
   username: 'ivan', password: 'siyIjCBwaUr08dxS',

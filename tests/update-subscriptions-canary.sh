@@ -142,7 +142,7 @@ capture() {
     printf '%s\n' "$link" >"$dir/$name.link"
     curl -fsS "$api/sub/$token" | base64 -d >"$dir/$name.uris"
     grep -qF "vless://$uuid@" "$dir/$name.uris"
-    curl -fsS "$api/sub/$token?client=karing" | jq -S . >"$dir/$name.sing-box"
+    curl -fsS "$api/sub/$token?client=karing&mieruPorts=single" | jq -S . >"$dir/$name.sing-box"
     jq -e --arg uuid "$uuid" 'any(.outbounds[]; .type == "vless" and .uuid == $uuid)' \
       "$dir/$name.sing-box" >/dev/null
   done <"$dir/identities"

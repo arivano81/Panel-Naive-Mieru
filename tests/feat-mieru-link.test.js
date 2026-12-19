@@ -121,6 +121,12 @@ ok(protos2.every(p => p === 'TCP'), 'every port paired with TCP protocol');
 // Interleave check: the raw query must be port=..&protocol=..&port=..&protocol=..
 ok(/port=2000&protocol=TCP&port=2001&protocol=TCP&port=2002&protocol=TCP/.test(link2),
    'port/protocol are interleaved (paired), not grouped');
+const compactLink = new URL(buildMierusLink({
+  username: 'fixture', password: 'fixture-secret', host: '192.0.2.1',
+  ports: [{ portRange: '2012-2022', protocol: 'TCP' }, { port: 2921, protocol: 'UDP' }],
+}));
+assert.deepEqual(compactLink.searchParams.getAll('port'), ['2012-2022', '2921']);
+assert.deepEqual(compactLink.searchParams.getAll('protocol'), ['TCP', 'UDP']);
 
 // ── Percent-encoding: passwords with @ : / & ? must not break the link ───────
 const link3 = buildMierusLink({

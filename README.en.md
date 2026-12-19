@@ -1,6 +1,6 @@
 # VertaFlux
 
-[Русский](README.md) · [Version 1.23.14](VERSION) · [Changelog](CHANGELOG.md)
+[Русский](README.md) · [Version 1.23.15](VERSION) · [Changelog](CHANGELOG.md)
 
 ![VertaFlux](docs/assets/vertaflux-cover.jpg)
 

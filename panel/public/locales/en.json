@@ -259,7 +259,7 @@
     "downloadTitle": "Download Client Config",
     "downloadNote": "The user's stored password is embedded automatically. Copy the link or download a config file.",
     "mieruPortLabel": "Mieru port (for JSON configs)",
-    "mieruPortHint": "Leave blank to use an available port selected by the panel.",
+    "mieruPortHint": "With no port or transport selected, the mierus:// link includes all configured ports and the standard JSON uses the default port.",
     "mieruAutoTransport": "Automatic transport",
     "mieruPortOutOfRange": "Port must be within the Mieru range",
     "passwordNote": "Enter the user's plain-text password to embed in the config file.",

@@ -141,4 +141,5 @@ function karingMieruEndpoints(config) {
 }
 
 module.exports = { normalizeMieruBindings, mieruBindings, compactMieruBindings, bindingPorts, bindingIncludes,
-  clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory, karingMieruEndpoints };
+  clientMieruBinding, buildNativeMieruConfig, summarizeMieruPorts, mitaSocketInventory, karingMieruEndpoints,
+  configuredMieruBindings };

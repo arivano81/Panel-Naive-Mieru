@@ -128,11 +128,14 @@ primary-service isolation canary on Debian 13 CI.
 
 ### Users and client delivery
 
-Mieru ports and transports are set server-wide. Standard subscriptions publish one port and
-transport. Use **Karing · all Mieru ports** on the user's card to publish the configured ranges
-in `server_ports`, with separate TCP and UDP outbounds when both are enabled. The native
-Mieru JSON stores the same bindings in `portBindings` for the official Mieru client.
-Choosing one port when downloading changes only that export.
+Mieru ports and transports are set server-wide. Refresh an existing subscription in Karing
+to receive the configured `server_ports`, with separate TCP and UDP outbounds when both are
+enabled. The **Karing · all Mieru ports** button explicitly requests the same format.
+Add `mieruPorts=single` to request a single port for an older client.
+
+With no port or transport selected, the `mierus://` link includes pairs such as
+`port=2012-2022&protocol=TCP` for standalone import. Native Mieru JSON stores the bindings
+in `portBindings`. Choosing one port when downloading changes only that export.
 
 Select **Export users** to download an XLSX file with account status, protocols,
 quotas, usage, and clickable subscription links. The export requires administrator

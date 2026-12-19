@@ -1874,7 +1874,7 @@ async function downloadMieruLink() {
     const q = mieruPortQuery();
     if (q === null) return;              // invalid port — abort (toast already shown)
     const data = await api('GET',
-      `/api/users/${state.selectedUserId}/config/mieru-link${q}`);
+      `/api/users/${state.selectedUserId}/config/mieru-link${q || '?range=compact'}`);
 
     el('naive-link-box').textContent = data.link;
     el('naive-link-box').classList.remove('hidden');

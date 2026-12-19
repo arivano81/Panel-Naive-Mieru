@@ -69,7 +69,7 @@ sudo bash install.sh
 ## Документация
 
 - [Руководство администратора](docs/admin-guide.md)
-- [Диагностика и восстановление доступа](docs/troubleshooting.md) · [Ошибка REALITY в Karing](docs/troubleshooting.md#karing-и-vless-reality)
+- [Диагностика и восстановление доступа через recover_access.sh](docs/troubleshooting.md) · [Ошибка REALITY в Karing](docs/troubleshooting.md#karing-и-vless-reality)
 - [Переход со старой панели Mieru](docs/legacy-mieru-migration.md)
 - [Ревизия функций и проверок](docs/feature-review.md)
 - [SECURITY.md](SECURITY.md) · [План развития](ROADMAP.md) · [Лицензия MIT](LICENSE)

@@ -62,7 +62,7 @@ OpenFlux profiles before updating OpenFlux.
 ## Documentation
 
 - [Administration guide](docs/admin-guide.en.md)
-- [Troubleshooting and access recovery](docs/troubleshooting.md#english) · [Karing REALITY error](docs/troubleshooting.md#karing-and-vless-reality)
+- [Troubleshooting and access recovery with recover_access.sh](docs/troubleshooting.md#english) · [Karing REALITY error](docs/troubleshooting.md#karing-and-vless-reality)
 - [Feature review and test coverage in Russian](docs/feature-review.md)
 - [Security policy](SECURITY.md) · [Roadmap](ROADMAP.md) · [MIT license](LICENSE)
 

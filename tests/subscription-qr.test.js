@@ -38,7 +38,7 @@ let respond = async method => ({ link: method === 'POST' ? replacement : link })
 let confirmation = true;
 const context = vm.createContext({ el: name => nodes[name], state, URL,
   t: key => key, toast: (message, type) => alerts.push({ message, type }),
-  copyToClipboard: value => copied.push(value),
+  copyWithFeedback: value => { copied.push(value); return true; },
   confirm: () => confirmation,
   document: { querySelectorAll: () => buttons },
   api: (method, endpoint) => { requests.push([method, endpoint]); return respond(method); },
@@ -51,7 +51,7 @@ function functionBlock(start, end) {
 vm.runInContext([
   functionBlock('function qrImageSource(', 'async function downloadMieruConfig('),
   functionBlock('let activeSubscriptionRequest;', '// SERVER SETTINGS'),
-  functionBlock('function closeConfigModal()', '// Fetch + render the naive link'),
+  functionBlock('function closeConfigModal()', 'function downloadNaiveLink()'),
 ].join('\n'), context);
 
 async function run() {

@@ -668,6 +668,28 @@ img { max-width: 100%; display: block; }
 .btn-sm    { padding: 5px 12px; font-size: 12px; }
 .btn-xs    { padding: 3px 8px;  font-size: 11px; }
 .btn-group { display: flex; gap: 4px; }
+.log-sources { flex-wrap: wrap; min-width: 0; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.settings-details { border-top: 1px solid var(--border); padding-block: 12px; }
+.settings-details > summary, .service-actions > summary {
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.settings-details[open] > summary, .service-actions[open] > summary { margin-bottom: 12px; }
+.service-actions .btn-row { flex-wrap: wrap; }
+#backup-restore-preview { white-space: pre-line; }
+#openflux-auth-dialog { width: min(460px, calc(100vw - 32px)); }
 
 /* ── Forms ───────────────────────────────────────────────────── */
 .form-group  { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }

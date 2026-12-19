@@ -46,7 +46,8 @@ ok(server.includes('totpLastCounter') && server.includes("code: 'TOTP_REQUIRED'"
   'login requires the optional factor and persists replay protection');
 ok(/totpSecret, totpLastCounter, \.\.\.safe/.test(server),
   'configuration APIs omit the secret and replay counter');
-ok(html.includes('id="login-totp-group"') && html.includes('id="card-totp"') &&
+const loginForm = html.match(/<form\b[^>]*id="login-form"[^>]*>[\s\S]*?<\/form>/)?.[0];
+ok(loginForm?.includes('id="login-totp-group"') && html.includes('id="card-totp"') &&
    ui.includes("case 'totp-enable'") && ui.includes("case 'totp-disable'"),
   'login and settings UI expose the complete opt-in lifecycle');
 ok(recovery.includes('cfg.totpEnabled = false') && recovery.includes('X-CSRF-Token: $CSRF_TOKEN'),

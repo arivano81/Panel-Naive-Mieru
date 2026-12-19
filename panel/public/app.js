@@ -89,6 +89,13 @@ function applyI18n() {
     const translated = t(key);
     if (translated !== key) el.placeholder = translated;
   });
+  for (const [attribute, name] of [['data-i18n-label', 'aria-label'], ['data-i18n-title', 'title']]) {
+    document.querySelectorAll(`[${attribute}]`).forEach(node => {
+      const key = node.getAttribute(attribute);
+      const text = t(key);
+      if (text !== key) node.setAttribute(name, text);
+    });
+  }
   document.documentElement.lang = currentLang;
   const label = currentLang.toUpperCase();
   ['login-lang-btn', 'topbar-lang-btn'].forEach(id => {
@@ -136,7 +143,12 @@ function toggleTheme() {
 
 let currentLang = 'ru';
 
-async function setLang(lang) {
+function savedBrowserLanguage() {
+  const saved = localStorage.getItem('vertaflux-lang') || localStorage.getItem('rixxx-lang');
+  return SUPPORTED_LANGS.includes(saved) ? saved : null;
+}
+
+async function setLang(lang, persist = true) {
   if (!SUPPORTED_LANGS.includes(lang)) lang = 'ru';
   currentLang = lang;
   await loadLocale(lang);
@@ -147,7 +159,7 @@ async function setLang(lang) {
     if (titleEl) titleEl.textContent = titles[state.currentPage] || state.currentPage;
     navigateTo(state.currentPage);
   }
-  localStorage.setItem('vertaflux-lang', lang);
+  if (persist) localStorage.setItem('vertaflux-lang', lang);
 }
 
 async function cycleLang() {
@@ -197,10 +209,8 @@ let currentLogService = 'caddy';
 document.addEventListener('DOMContentLoaded', async () => {
   // Restore persisted preferences FIRST
   const savedTheme = localStorage.getItem('vertaflux-theme') || localStorage.getItem('rixxx-theme') || 'dark';
-  const savedLang  = localStorage.getItem('vertaflux-lang') || localStorage.getItem('rixxx-lang') || 'ru';
-
   applyTheme(savedTheme);
-  await setLang(savedLang);
+  await setLang(savedBrowserLanguage() || 'ru', false);
 
   // ── Delegated click handler (Bug 1) ──────────────────────────
   document.addEventListener('click', handleDelegatedClick);
@@ -216,6 +226,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('backup-file-input')?.addEventListener('change', (e) => {
     const f = e.target.files && e.target.files[0];
     if (f) backupImportFile(f);
+  });
+  el('backup-restore-mode').addEventListener('change', renderBackupRestorePreview);
+  el('backup-unlock-passphrase').addEventListener('input', () => {
+    if (backupRestore) backupRestore.preview = null;
+    renderBackupRestorePreview();
   });
 
   // ── Login form ────────────────────────────────────────────────
@@ -366,17 +381,14 @@ function handleDelegatedClick(e) {
     case 'openflux-logs':        loadOpenFluxLogs(btn.dataset.id); break;
     case 'openflux-bundle':      downloadOpenFluxBundle(btn.dataset.id); break;
     case 'openflux-rotate':      rotateOpenFluxKey(btn.dataset.id); break;
-    case 'change-traffic-pattern': changeTrafficPattern(); break;
     case 'analyze-mieru-tuning': analyzeMieruTuning(); break;
     case 'apply-mieru-tuning': applyMieruTuning(); break;
-    case 'change-udp-mode':      changeUdpMode(); break;
     case 'change-language':      changeLanguage(); break;
     case 'change-password':      changePassword(); break;
     case 'toggle-maintenance':   toggleMaintenance(); break;
     case 'totp-setup':          setupTotp(); break;
     case 'totp-enable':         enableTotp(); break;
     case 'totp-disable':        disableTotp(); break;
-    case 'change-probe-secret':  changeProbeSecret(); break;
     case 'apply-probe-mode':     applyProbeMode(); break;
     case 'change-cascade':       changeCascade(); break;
     case 'cascade-status':       checkCascadeStatus(); break;
@@ -393,11 +405,12 @@ function handleDelegatedClick(e) {
     // ── v1.6.0: backup / restore
     case 'backup-export':        backupExport(); break;
     case 'backup-import-pick':   el('backup-file-input').click(); break;
+    case 'backup-restore-preview': previewBackupRestore(); break;
+    case 'backup-restore-commit': restoreSelectedBackup(); break;
 
     // ── Monitoring
     case 'refresh-stats':    refreshStats(); break;
 
-    case 'show-updates':     navigateTo('updates'); break;
     case 'load-updates':     loadUpdates(true); break;
     case 'confirm-managed-update': openPanelUpdate(btn.dataset.kind); break;
     case 'cancel-panel-update':  el('panel-update-dialog').close(); break;
@@ -411,9 +424,6 @@ function handleDelegatedClick(e) {
     case 'export-diagnostics': exportDiagnostics(); break;
     case 'diagnose-user': diagnoseUserConnection(); break;
 
-    // ── Login / topbar lang + theme (also wired via data-action on the buttons)
-    case 'lang':             cycleLang(); break;
-    case 'theme':            toggleTheme(); break;
   }
 }
 
@@ -455,9 +465,11 @@ async function handleLogin(e) {
     if (ex.code === 'TOTP_REQUIRED') {
       el('login-totp-group').classList.remove('hidden');
       el('login-totp').required = true;
+      el('login-totp').value = '';
       el('login-totp').focus();
     }
-    err.textContent = ex.message || t('login.invalidCreds');
+    err.textContent = ex.code === 'TOTP_REQUIRED' ? t('login.totpRequired') :
+      ex.message === 'Invalid credentials' ? t('login.invalidCreds') : ex.message || t('login.invalidCreds');
     err.classList.remove('hidden');
   } finally {
     btn.disabled = false;
@@ -466,6 +478,9 @@ async function handleLogin(e) {
 }
 
 function enterApp() {
+  el('login-totp').value = '';
+  el('login-totp').required = false;
+  el('login-totp-group').classList.add('hidden');
   document.getElementById('page-login').classList.remove('active');
   document.getElementById('app').classList.remove('hidden');
 
@@ -473,43 +488,26 @@ function enterApp() {
   document.getElementById('sidebar-uname').textContent = uname;
   document.getElementById('sidebar-avatar').textContent = uname[0].toUpperCase();
 
-  // Bug A (v1.3.2): pull the real version once on login and write it to all
-  // three displays (sidebar / topbar / settings), so it's correct even if the
-  // user never opens the dashboard tab.
   syncVersionDisplay();
-  checkPanelUpdate();
   startPanelConnection();
 
-  loadConfig().then(() => {
+  loadConfig().then(async () => {
+    const serverLanguage = state.config.language;
+    if (!savedBrowserLanguage() && SUPPORTED_LANGS.includes(serverLanguage) && serverLanguage !== currentLang)
+      await setLang(serverLanguage, false);
     navigateTo(sessionStorage.getItem('vertaflux-panel-update') ? 'updates' : 'dashboard');
     showOnboarding();
   });
 }
 
-// Bug A (v1.3.2): single helper that fetches the panel version and updates all
-// three places where it is shown (sidebar label, topbar badge, settings about).
-// Falls back silently on error (keeps the hardcoded default in index.html).
 async function syncVersionDisplay() {
   try {
-    const status = await api('GET', '/api/status');
-    const verStr = `v${status?.panel?.version || '1.2.4'}`;
-    ['about-version', 'sidebar-version', 'topbar-version'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = verStr;
-    });
-  } catch (_) { /* keep hardcoded fallback shown in index.html */ }
-}
-
-async function checkPanelUpdate() {
-  const target = document.getElementById('update-status');
-  if (!target) return;
-  try {
-    const result = await api('GET', '/api/update-check');
-    if (result.updateAvailable) {
-      target.textContent = t('settings.updateAvailable', { version: result.latestVersion });
-    } else if (result.checked) target.textContent = t('settings.upToDate');
-    else target.textContent = t(`settings.updateCheck_${result.reason === 'token-required' ? 'token' : 'failed'}`);
-  } catch { target.textContent = t('settings.updateCheck_failed'); }
+    const status = await api('GET', '/api/status', null, { silent: true });
+    const version = status?.panel?.version;
+    el('topbar-version').textContent = version ? `v${version}` : t('settings.versionUnavailable');
+  } catch {
+    el('topbar-version').textContent = t('settings.versionUnavailable');
+  }
 }
 
 function updateCard(component) {
@@ -710,7 +708,10 @@ function navigateTo(page) {
   });
 
   const titles = buildTitles();
-  document.getElementById('topbar-title').textContent = titles[page] || page;
+  const title = titles[page] || page;
+  el('topbar-title').textContent = title;
+  const heading = el(`page-${page}`)?.querySelector('.page-header h3');
+  heading?.classList.toggle('visually-hidden', heading.textContent.trim() === title);
 
   switch (page) {
     case 'dashboard':
@@ -760,14 +761,7 @@ async function loadConfig() {
   try {
     state.config = await api('GET', '/api/config');
     renderMaintenance(state.config.maintenanceMode === true);
-    // Bug A (v1.3.2): update all three version displays, not just the topbar.
-    {
-      const verStr = `v${state.config.version || '1.2.4'}`;
-      ['about-version', 'sidebar-version', 'topbar-version'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = verStr;
-      });
-    }
+    if (state.config.version) el('topbar-version').textContent = `v${state.config.version}`;
   } catch {}
 }
 
@@ -779,9 +773,13 @@ function showOnboarding() {
   if (state.config.onboardingComplete !== false) return;
   const value = (id, text) => { const node = el(id); if (node) node.textContent = text || '—'; };
   value('onboarding-domain', state.config.domain);
-  value('onboarding-panel-domain', state.config.panelDomain
-    ? `https://${state.config.panelDomain}` : t('onboarding.notConfigured'));
-  value('onboarding-sub-domain', state.config.subBaseUrl || t('onboarding.notConfigured'));
+  const { exposePanel, panelDomain, panelPort, webBasePath, domain, subBaseUrl, serverIp } = state.config;
+  const localPort = Number(panelPort) || 3000;
+  const accessPath = String(webBasePath || '').replace(/^\/+|\/+$/g, '');
+  value('onboarding-panel-domain', exposePanel && panelDomain && accessPath
+    ? `https://${panelDomain}/${accessPath}/`
+    : 'ssh -L ' + localPort + ':127.0.0.1:' + localPort + ' user@' + (serverIp || domain || 'vpn.example.com'));
+  value('onboarding-sub-domain', subBaseUrl || (domain ? `https://${domain}` : t('onboarding.notConfigured')));
   value('onboarding-access', state.config.exposePanel
     ? t('onboarding.enabled') : t('onboarding.disabled'));
   value('onboarding-totp', state.config.totpEnabled
@@ -858,6 +856,10 @@ async function loadDashboard() {
       if (vless.installed) el('d-xray-status').innerHTML = badge(vless.active,
         t('dashboard.active'), t('dashboard.inactive'));
     }
+    renderServiceActions('naive', status.services.naive.active);
+    renderServiceActions('mita', status.services.mieru.active);
+    renderServiceActions('hy2', hy2.active);
+    renderServiceActions('xray', vless.active);
     el('d-user-count').textContent = status.panel.userCount;
     el('d-domain').textContent     = status.domain || '—';
 
@@ -887,14 +889,7 @@ async function loadDashboard() {
       [t('dashboard.mieruVersion'), status.services.mieru.version || '—'],
     ]);
 
-    // Bug A (v1.3.2): keep all three version displays in sync from the dashboard.
-    {
-      const verStr = `v${status.panel.version || '1.2.4'}`;
-      ['about-version', 'sidebar-version', 'topbar-version'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = verStr;
-      });
-    }
+    if (status.panel.version) el('topbar-version').textContent = `v${status.panel.version}`;
   } catch (err) {
     console.error('Dashboard error:', err);
   }
@@ -1577,7 +1572,7 @@ async function pollApplyStatus(res) {
   if (!res || res.servicesReloading !== true) {
     // Legacy synchronous shape (older server): honour it directly.
     if (res && res.servicesReloaded === false)
-      toast(t('users.serviceReloadWarning') || 'Service reload failed — check logs', 'error');
+      toast(t('users.serviceReloadWarning'), 'error');
     return;
   }
   for (let i = 0; i < 15; i++) {              // up to ~30s of polling
@@ -1589,7 +1584,7 @@ async function pollApplyStatus(res) {
         const why = st.xrayError ? ('Xray: ' + st.xrayError)
                   : st.hy2Error ? ('Hy2: ' + st.hy2Error)
                   : st.caddyError ? ('Caddy: ' + st.caddyError)
-                  : (t('users.serviceReloadWarning') || 'Service reload failed — check logs');
+                  : (t('users.serviceReloadWarning'));
         toast(why, 'error');
       }
       loadUsers();   // refresh traffic/last-active once services settled
@@ -1704,6 +1699,8 @@ function openConfigDownload(id) {
   el('qr-container').classList.add('hidden');
   el('protocol-qr-image').removeAttribute('src');
   clearSubscriptionDisplay();
+  el('config-exports').open = false;
+  el('config-link-management').open = false;
   el('config-modal').classList.remove('hidden');
   // P3 (selectable mieru port): prefill the port selector from server config.
   const start = parseInt(state.config?.mieruPortStart, 10) || 2012;
@@ -1727,8 +1724,13 @@ function openConfigDownload(id) {
   // installed on the server (state.hy2Installed refreshed elsewhere).
   const user = state.users.find(u => u.id === id);
   const uProtos = user ? (Array.isArray(user.protocols) ? user.protocols : safeParseJSON(user.protocols, [])) : [];
-  el('btn-karing-mieru-ports').classList.toggle('hidden', !uProtos.includes('mieru') || !!user?.mieruHashedPassword);
-  el('btn-dl-mieru-native').classList.toggle('hidden', !uProtos.includes('mieru'));
+  const legacyMieru = uProtos.includes('mieru') && user?.mieruLegacyCredentials === true;
+  const canExportMieru = uProtos.includes('mieru') && !legacyMieru;
+  el('btn-dl-naive-link').classList.toggle('hidden', !uProtos.includes('naive'));
+  el('config-legacy-mieru').classList.toggle('hidden', !legacyMieru);
+  el('config-mieru-ports').classList.toggle('hidden', !canExportMieru);
+  for (const id of ['btn-karing-mieru-ports', 'btn-dl-mieru-native', 'btn-dl-mieru-link', 'btn-dl-mieru-config'])
+    el(id).classList.toggle('hidden', !canExportMieru);
   const hy2Btn = el('btn-dl-hy2-link');
   if (hy2Btn) hy2Btn.classList.toggle('hidden', !(state.hy2Installed && uProtos.includes('hy2')));
   const vlessBtn = el('btn-dl-vless-link');
@@ -1738,10 +1740,6 @@ function openConfigDownload(id) {
   if (xhttpBtn) xhttpBtn.classList.toggle('hidden',
     !(state.vlessInstalled && state.vlessXhttpEnabled && uProtos.includes('vless') &&
       (user.vlessProfiles == null || (user.vlessProfiles.profiles || user.vlessProfiles).includes('xhttp'))));
-  // P3: no password prompt — the server uses the user's stored password.
-  // Auto-load the naive link + QR right away.
-  loadNaiveLink();
-  // v1.9.0: load THIS user's personal bonus links into the modal block.
   loadBonusLinks();
 }
 
@@ -1753,15 +1751,17 @@ function openConfigDownload(id) {
 let bonusLinksDraft = [];
 
 async function loadBonusLinks() {
+  const userId = state.selectedUserId;
   bonusLinksDraft = [];
   const input = el('bonus-link-input');
   if (input) input.value = '';
-  try {
-    const data = await api('GET',
-      `/api/users/${state.selectedUserId}/bonus-links`);
-    bonusLinksDraft = Array.isArray(data.links) ? data.links : [];
-  } catch { /* leave empty; a fresh/mem user simply has none */ }
   renderBonusLinks();
+  try {
+    const data = await api('GET', `/api/users/${encodeURIComponent(userId)}/bonus-links`);
+    if (userId !== state.selectedUserId) return;
+    bonusLinksDraft = Array.isArray(data.links) ? data.links : [];
+    renderBonusLinks();
+  } catch { /* The empty state is already visible. */ }
 }
 
 function renderBonusLinks() {
@@ -1848,86 +1848,45 @@ function mieruPortQuery() {
 
 function closeConfigModal() {
   clearSubscriptionDisplay();
+  state.selectedUserId = null;
   el('config-modal').classList.add('hidden');
 }
 
-// Fetch + render the naive link/QR (no copy/toast) — used on modal open.
-async function loadNaiveLink() {
-  try {
-    const data = await api('GET',
-      `/api/users/${state.selectedUserId}/config/naive`);
-    el('naive-link-box').textContent = data.link;
-    el('naive-link-box').classList.remove('hidden');
-    generateQR(data.link);
-  } catch (err) { toast(err.message, 'error'); }
+function downloadNaiveLink() {
+  return copyProtocolLink('naive', 'config.naiveCopied');
 }
 
-async function downloadNaiveLink() {
-  try {
-    const data = await api('GET',
-      `/api/users/${state.selectedUserId}/config/naive`);
-
-    el('naive-link-box').textContent = data.link;
-    el('naive-link-box').classList.remove('hidden');
-    copyToClipboard(data.link);
-    toast(t('config.naiveCopied'), 'success');
-    generateQR(data.link);
-  } catch (err) { toast(err.message, 'error'); }
+function downloadMieruLink() {
+  const query = mieruPortQuery();
+  if (query === null) return;
+  return copyProtocolLink('mieru-link' + (query || '?range=compact'), 'config.mieruLinkCopied');
 }
 
-// Mieru share-link (mierus://) — copy-paste form for routers (Keenetic/OpenWRT).
-// Additive: reuses the shared link box + QR, exactly like the Naive link. The
-// existing Mieru JSON download is untouched.
-async function downloadMieruLink() {
-  try {
-    const q = mieruPortQuery();
-    if (q === null) return;              // invalid port — abort (toast already shown)
-    const data = await api('GET',
-      `/api/users/${state.selectedUserId}/config/mieru-link${q || '?range=compact'}`);
-
-    el('naive-link-box').textContent = data.link;
-    el('naive-link-box').classList.remove('hidden');
-    copyToClipboard(data.link);
-    toast(t('config.mieruLinkCopied'), 'success');
-    generateQR(data.link);
-  } catch (err) { toast(err.message, 'error'); }
+function downloadHy2Link() {
+  return copyProtocolLink('hy2', 'config.hy2LinkCopied');
 }
 
-// Hy2 share-link (hysteria2://) — copy-paste form for NekoBox/Karing/Shadowrocket.
-// Additive: reuses the shared link box + QR, exactly like Naive/Mieru links.
-async function downloadHy2Link() {
-  try {
-    const data = await api('GET',
-      `/api/users/${state.selectedUserId}/config/hy2`);
-
-    el('naive-link-box').textContent = data.link;
-    el('naive-link-box').classList.remove('hidden');
-    copyToClipboard(data.link);
-    toast(t('config.hy2LinkCopied') || 'Hy2 link copied', 'success');
-    generateQR(data.link);
-  } catch (err) { toast(err.message, 'error'); }
+function downloadVlessLink() {
+  return copyProtocolLink('vless', 'config.realityCopied');
 }
 
-async function downloadVlessLink() {
-  try {
-    const data = await api('GET', `/api/users/${state.selectedUserId}/config/vless`);
-    el('naive-link-box').textContent = data.link;
-    el('naive-link-box').classList.remove('hidden');
-    copyToClipboard(data.link);
-    toast('VLESS REALITY link copied', 'success');
-    generateQR(data.link);
-  } catch (err) { toast(err.message, 'error'); }
+function downloadVlessXhttpLink() {
+  return copyProtocolLink('vless-xhttp', 'config.xhttpCopied');
 }
 
-async function downloadVlessXhttpLink() {
+async function copyProtocolLink(path, successKey) {
+  const id = state.selectedUserId;
+  if (!id) return;
   try {
-    const data = await api('GET', `/api/users/${state.selectedUserId}/config/vless-xhttp`);
+    const data = await api('GET', `/api/users/${encodeURIComponent(id)}/config/${path}`, null, { silent: true });
+    if (id !== state.selectedUserId) return;
     el('naive-link-box').textContent = data.link;
     el('naive-link-box').classList.remove('hidden');
-    copyToClipboard(data.link);
-    toast('VLESS XHTTP link copied', 'success');
     generateQR(data.link);
-  } catch (err) { toast(err.message, 'error'); }
+    await copyWithFeedback(data.link, successKey);
+  } catch (error) {
+    if (id === state.selectedUserId) toast(error.message, 'error');
+  }
 }
 
 function qrImageSource(text) {
@@ -1988,7 +1947,7 @@ let activeSubscriptionRequest;
 
 function clearSubscriptionDisplay() {
   activeSubscriptionRequest = null;
-  document.querySelectorAll('#subscription-actions button').forEach(button => { button.disabled = false; });
+  document.querySelectorAll('#subscription-actions button, #btn-karing-mieru-ports, [data-action="rotate-sub-link"]').forEach(button => { button.disabled = false; });
   el('sub-link-box').textContent = '';
   el('sub-link-box').classList.add('hidden');
   el('sub-qr-image').removeAttribute('src');
@@ -2001,11 +1960,11 @@ async function downloadSubLink(action = 'copy') {
   if (!userId || activeSubscriptionRequest || (rotate && !confirm(t('config.subLinkRotateConfirm')))) return;
   const request = {};
   activeSubscriptionRequest = request;
-  const buttons = document.querySelectorAll('#subscription-actions button');
+  const buttons = document.querySelectorAll('#subscription-actions button, #btn-karing-mieru-ports, [data-action="rotate-sub-link"]');
   buttons.forEach(button => { button.disabled = true; });
   try {
     const url = '/api/users/' + encodeURIComponent(userId) + '/sub-link';
-    let { link } = rotate ? await api('POST', url + '/rotate') : await api('GET', url);
+    let { link } = rotate ? await api('POST', url + '/rotate', null, { silent: true }) : await api('GET', url);
     if (activeSubscriptionRequest !== request || state.selectedUserId !== userId) return;
     if (action === 'karing') {
       const profile = new URL(link);
@@ -2019,8 +1978,9 @@ async function downloadSubLink(action = 'copy') {
     el('sub-link-box').textContent = link;
     el('sub-link-box').classList.remove('hidden');
     if (action !== 'qr') {
-      copyToClipboard(link);
-      toast(t(rotate ? 'config.subLinkRotated' : 'config.subLinkCopied'), 'success');
+      const copied = await copyWithFeedback(link, rotate ? 'config.subLinkRotated' : 'config.subLinkCopied');
+      if (rotate && !copied) toast(t('config.subLinkRotatedManual'), 'info');
+      if (activeSubscriptionRequest !== request || state.selectedUserId !== userId) return;
     }
     el('sub-qr-image').src = qrImageSource(link);
     el('sub-qr-container').classList.remove('hidden');
@@ -2068,8 +2028,6 @@ async function loadSettings() {
     const pattern = cfg.trafficPattern || 'NOOP';
     const radio = document.querySelector(`input[name="traffic-pattern"][value="${pattern}"]`);
     if (radio) radio.checked = true;
-    const udpBox = el('s-udp-enabled');
-    if (udpBox) udpBox.checked = cfg.udpEnabled === true;
     const langSel = el('s-language-select');
     if (langSel) langSel.value = cfg.language || currentLang || 'ru';
     // v1.2.5: probe secret (masked)
@@ -2164,15 +2122,6 @@ async function loadSettings() {
     toggleExternalFields();
     // BUG-141: prefill the stub editor with the current stub HTML (best-effort).
     loadPanelStub().catch(() => {});
-
-    // Bug A (v1.3.2): keep all three version displays in sync.
-    {
-      const verStr = `v${cfg.version || '1.2.4'}`;
-      ['about-version', 'sidebar-version', 'topbar-version'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = verStr;
-      });
-    }
 
     // Доработка 2: gate the cascade/restart buttons whenever the settings page
     // is opened (the user may land here before visiting the keys page).
@@ -2354,86 +2303,107 @@ async function backupExport() {
 // Import: triggered when the hidden file input receives a file. Reads + parses
 // the JSON locally, previews a summary, then asks for the domain mode + a final
 // confirm before POSTing to the server (which restores + rebuilds + restarts).
+let backupRestore;
+
 async function backupImportFile(file) {
-  if (!file) return;
-  const statusEl = el('backup-import-msg');
-  const show = (m, ok) => { if (statusEl) showMsg('backup-import-msg', m, ok); };
-  let backup;
+  if (!file || backupRestore?.busy) return;
+  const selection = {};
+  backupRestore = selection;
+  el('backup-restore-controls').classList.add('hidden');
+  el('backup-import-msg').classList.add('hidden');
+  el('backup-unlock-passphrase').value = '';
+  el('backup-file-input').value = '';
   try {
-    const text = await file.text();
-    backup = JSON.parse(text);
+    const backup = JSON.parse(await file.text());
+    if (backupRestore !== selection) return;
+    if (!backup || !['vertaflux-backup', 'vertaflux-backup-encrypted',
+      'rixxx-panel-backup', 'rixxx-panel-backup-encrypted'].includes(backup.format))
+      throw new Error(t('settings.backupBadFile'));
+    selection.backup = backup;
+    selection.encrypted = backup.format.endsWith('-encrypted');
+    el('backup-selected-file').textContent = file.name;
+    el('backup-unlock-group').classList.toggle('hidden', !selection.encrypted);
+    el('backup-restore-controls').classList.remove('hidden');
+    renderBackupRestorePreview();
+    if (selection.encrypted) el('backup-unlock-passphrase').focus();
+    else await previewBackupRestore();
   } catch {
-    show(t('settings.backupBadFile') || 'Not a valid backup file (JSON parse failed)', false);
-    return;
+    if (backupRestore !== selection) return;
+    backupRestore = null;
+    showMsg('backup-import-msg', t('settings.backupBadFile'), false);
   }
-  if (!backup || !['vertaflux-backup', 'vertaflux-backup-encrypted',
-    'rixxx-panel-backup', 'rixxx-panel-backup-encrypted'].includes(backup.format)) {
-    show(t('settings.backupBadFile') || 'Not a valid VertaFlux backup file', false);
-    return;
-  }
-  let passphrase;
-  let nUsers;
-  let bDomain;
-  if (['vertaflux-backup-encrypted', 'rixxx-panel-backup-encrypted'].includes(backup.format)) {
-    passphrase = el('backup-unlock-passphrase')?.value || '';
-    if (!passphrase) {
-      show(t('settings.backupUnlockRequired') || 'Enter the backup passphrase before selecting the file', false);
-      return;
-    }
-    try {
-      const preview = await api('POST', '/api/backup/inspect', { backup, passphrase });
-      nUsers = preview.users;
-      bDomain = preview.domain || '—';
-    } catch (err) {
-      show(err.message, false);
-      if (el('backup-file-input')) el('backup-file-input').value = '';
-      if (el('backup-unlock-passphrase')) el('backup-unlock-passphrase').value = '';
-      return;
-    }
-  } else {
-    nUsers = Array.isArray(backup.users) ? backup.users.length : 0;
-    bDomain = (backup.config && backup.config.domain) || '—';
-  }
+}
 
+function renderBackupRestorePreview() {
+  const preview = backupRestore?.preview;
   const mode = el('backup-restore-mode');
-  const domainMode = mode.value;
-  const summary = t('settings.backupRestoreSummary', {
-    count: nUsers, domain: bDomain, mode: mode.selectedOptions[0].textContent,
-  });
-  const warning = domainMode === 'move' ? '\n\n' + t('settings.backupMoveLocalOnly') : '';
+  el('backup-restore-preview').textContent = preview ? t('settings.backupRestoreSummary', {
+    count: preview.users,
+    domain: preview.domain || '—',
+    mode: mode.selectedOptions[0].textContent,
+  }) : '';
+  document.querySelector('[data-action="backup-restore-commit"]').classList.toggle('hidden', !preview);
+}
 
-  if (!confirm(summary + warning + '\n\n' + t('settings.backupImportConfirm'))) {
-    if (el('backup-file-input')) el('backup-file-input').value = '';
-    if (el('backup-unlock-passphrase')) el('backup-unlock-passphrase').value = '';
-    return;
-  }
+function setBackupRestoreBusy(selection, busy) {
+  selection.busy = busy;
+  for (const selector of ['[data-action="backup-import-pick"]', '[data-action="backup-restore-preview"]',
+    '[data-action="backup-restore-commit"]', '#backup-unlock-passphrase', '#backup-restore-mode'])
+    document.querySelector(selector).disabled = busy;
+}
 
-  const btn = document.querySelector('[data-action="backup-import-pick"]');
-  if (btn) btn.disabled = true;
-  show(t('settings.backupImporting') || 'Restoring…', true);
+async function previewBackupRestore() {
+  const selection = backupRestore;
+  if (!selection?.backup || selection.busy) return;
+  selection.preview = null;
+  renderBackupRestorePreview();
+  const passphrase = selection.encrypted ? el('backup-unlock-passphrase').value : undefined;
+  if (selection.encrypted && !passphrase)
+    return showMsg('backup-import-msg', t('settings.backupUnlockRequired'), false);
+
+  setBackupRestoreBusy(selection, true);
   try {
-    const r = await api('POST', '/api/backup/import', { backup, domainMode, passphrase });
-    const message = domainMode === 'move' ? t('settings.backupMoveComplete', { ip: r.serverIp }) : r.message;
-    show((message || 'Restore complete') +
-      (r.servicesReloaded ? '' : ' ⚠ services may need a manual restart'), true);
-    toast((t('settings.backupImported') || 'Backup restored') + ` (${r.restoredUsers})`, 'success');
-    // Reflect restored state everywhere.
+    selection.preview = await api('POST', '/api/backup/inspect', { backup: selection.backup, passphrase }, { silent: true });
+    el('backup-import-msg').classList.add('hidden');
+    renderBackupRestorePreview();
+  } catch (error) {
+    el('backup-unlock-passphrase').value = '';
+    showMsg('backup-import-msg', error.message, false);
+  } finally { setBackupRestoreBusy(selection, false); }
+}
+
+async function restoreSelectedBackup() {
+  const selection = backupRestore;
+  if (!selection?.preview || selection.busy) return;
+  const domainMode = el('backup-restore-mode').value;
+  const warning = domainMode === 'move' ? '\n\n' + t('settings.backupMoveLocalOnly') : '';
+  if (!confirm(el('backup-restore-preview').textContent + warning + '\n\n' + t('settings.backupImportConfirm'))) return;
+
+  const passphrase = selection.encrypted ? el('backup-unlock-passphrase').value : undefined;
+  setBackupRestoreBusy(selection, true);
+  showMsg('backup-import-msg', t('settings.backupImporting'), true);
+  try {
+    const r = await api('POST', '/api/backup/import', { backup: selection.backup, domainMode, passphrase }, { silent: true });
+    const message = domainMode === 'move' ? t('settings.backupMoveComplete', { ip: r.serverIp }) :
+      t('settings.backupRestored', { count: r.restoredUsers });
+    showMsg('backup-import-msg', r.servicesReloaded ? message : `${message} ${t('settings.backupCheckServices')}`, true);
+    el('backup-restore-controls').classList.add('hidden');
+    backupRestore = null;
     setTimeout(() => location.reload(), 1500);
-  } catch (err) {
-    show(err.message, false);
-    toast(err.message, 'error');
+  } catch (error) {
+    showMsg('backup-import-msg', error.message, false);
   } finally {
-    if (btn) btn.disabled = false;
-    const input = el('backup-file-input');
-    if (input) input.value = '';   // allow re-picking the same file
-    if (el('backup-unlock-passphrase')) el('backup-unlock-passphrase').value = '';
+    setBackupRestoreBusy(selection, false);
+    el('backup-unlock-passphrase').value = '';
+    selection.preview = null;
+    renderBackupRestorePreview();
   }
 }
 
 async function changeNaivePort() {
   const port = parseInt(el('s-naive-port').value, 10);
   if (!port || port < 1 || port > 65535) {
-    showMsg('naive-port-msg', t('settings.invalidPort') || 'Неверный порт (1–65535)', false); return;
+    showMsg('naive-port-msg', t('settings.invalidPort'), false); return;
   }
   const btn = document.querySelector('[data-action="change-naive-port"]');
   setBtnBusy(btn, true);
@@ -2673,15 +2643,15 @@ async function genFederationToken() {
 }
 
 // Copy the node-token input to clipboard (whatever is currently shown/typed).
-function copyFederationToken() {
+async function copyFederationToken() {
   const inp = el('s-federation-token');
   const val = (inp && inp.value || '').trim();
   if (!val) {
     showMsg('federation-token-msg', t('federation.nothingToCopy') || 'Nothing to copy — generate a token first.', false);
     return;
   }
-  copyToClipboard(val);
-  toast(t('federation.copied') || 'Copied to clipboard', 'success');
+  const copied = await copyWithFeedback(val, 'federation.copied');
+  if (!copied) { inp.type = 'text'; inp.select(); }
 }
 
 // Persist the node token. Empty input = keep the existing token (so re-saving
@@ -2830,6 +2800,9 @@ function renderMieruPortSettings(cfg) {
   const simple = el('s-mieru-simple');
   const advanced = el('s-mieru-bindings');
   exact.checked = Array.isArray(cfg.mieruPortBindings);
+  el('s-udp-enabled').checked = exact.checked
+    ? cfg.mieruPortBindings.some(item => item.protocol === 'UDP')
+    : cfg.udpEnabled === true;
   el('s-mieru-start').value = cfg.mieruPortStart || 2012;
   el('s-mieru-end').value = cfg.mieruPortEnd || 2022;
   const range = `${cfg.mieruPortStart || 2012}-${cfg.mieruPortEnd || 2022}`;
@@ -2841,16 +2814,18 @@ function renderMieruPortSettings(cfg) {
   exact.onchange = () => {
     simple.classList.toggle('hidden', exact.checked);
     advanced.classList.toggle('hidden', !exact.checked);
+    el('s-udp-enabled').disabled = exact.checked;
+    el('s-mieru-transport').disabled = exact.checked;
   };
   exact.onchange();
-  el('s-mieru-transport').disabled = exact.checked;
 }
 
 async function changeMieruPorts() {
   const data = el('s-mieru-exact').checked ? { bindings: ['TCP', 'UDP'].flatMap(protocol =>
     el(`s-mieru-${protocol.toLowerCase()}`).value.split(/[\r\n,]+/).map(entry => entry.trim()).filter(Boolean)
       .map(entry => /^\d+$/.test(entry) ? { protocol, port: Number(entry) } : { protocol, portRange: entry })) } :
-    { portStart: Number(el('s-mieru-start').value), portEnd: Number(el('s-mieru-end').value), useRange: true };
+    { portStart: Number(el('s-mieru-start').value), portEnd: Number(el('s-mieru-end').value),
+      useRange: true, udpEnabled: el('s-udp-enabled').checked };
   const btn = document.querySelector('[data-action="change-mieru-ports"]');
   setBtnBusy(btn, true);
   try {
@@ -3136,33 +3111,33 @@ async function loadOpenFlux() {
   const rows = el('openflux-profiles');
   try {
     const data = await api('GET', '/api/openflux');
-    if (el('openflux-version')) el('openflux-version').textContent = data.version || 'v0.17.1';
+    if (el('openflux-version')) el('openflux-version').textContent = t('openflux.pinnedRelease', { version: data.version || '—' });
     el('openflux-not-installed')?.classList.toggle('hidden', !!data.installed);
     el('openflux-installed')?.classList.toggle('hidden', !data.installed);
     const profiles = Array.isArray(data.profiles) ? data.profiles : [];
     if (!rows) return;
     if (!profiles.length) {
-      rows.innerHTML = `<tr><td colspan="5">${data.installed ? 'Профили ещё не созданы.' : 'Сначала установите компонент.'}</td></tr>`;
+      rows.innerHTML = `<tr><td colspan="5">${t(data.installed ? 'openflux.noProfiles' : 'openflux.installFirst')}</td></tr>`;
       return;
     }
     rows.innerHTML = profiles.map(p => {
       const active = p.active === true;
       const stateLabel = active
-        ? (p.listening === true ? '● active · port listening' : '⚠ active · port closed')
-        : (p.enabled ? '○ enabled / inactive' : '○ stopped');
+        ? (p.listening === true ? t('openflux.listening') : t('openflux.portClosed'))
+        : (p.enabled ? t('openflux.enabledStopped') : t('openflux.stopped'));
       const healthy = p.healthy === true;
       return `<tr>
         <td><strong>${esc(p.id)}</strong></td><td>${esc(p.host || '—')}</td><td>${Number(p.port)}/tcp</td>
         <td><span class="${healthy ? 'text-success' : (active ? 'text-warning' : '')}">${stateLabel}</span></td>
         <td class="actions-cell">
           <button class="btn btn-xs ${active ? 'btn-warning' : 'btn-success'}" data-action="openflux-action"
-            data-id="${esc(p.id)}" data-profile-action="${active ? 'stop' : 'start'}">${active ? 'Остановить' : 'Запустить'}</button>
-          ${active ? `<button class="btn btn-xs btn-secondary" data-action="openflux-action" data-id="${esc(p.id)}" data-profile-action="restart">Перезапустить</button>` : ''}
-          <button class="btn btn-xs btn-secondary" data-action="openflux-action" data-id="${esc(p.id)}" data-profile-action="reset">Repair</button>
-          <button class="btn btn-xs btn-ghost" data-action="openflux-logs" data-id="${esc(p.id)}">Журнал</button>
-          <button class="btn btn-xs btn-secondary" data-action="openflux-bundle" data-id="${esc(p.id)}">Скачать bundle</button>
-          <button class="btn btn-xs btn-warning" data-action="openflux-rotate" data-id="${esc(p.id)}">Сменить ключ</button>
-          <button class="btn btn-xs btn-danger" data-action="openflux-remove" data-id="${esc(p.id)}">Удалить</button>
+            data-id="${esc(p.id)}" data-profile-action="${active ? 'stop' : 'start'}">${t(active ? 'openflux.stop' : 'openflux.start')}</button>
+          ${active ? `<button class="btn btn-xs btn-secondary" data-action="openflux-action" data-id="${esc(p.id)}" data-profile-action="restart">${t('openflux.restart')}</button>` : ''}
+          <button class="btn btn-xs btn-secondary" data-action="openflux-action" data-id="${esc(p.id)}" data-profile-action="reset">${t('openflux.repair')}</button>
+          <button class="btn btn-xs btn-ghost" data-action="openflux-logs" data-id="${esc(p.id)}">${t('openflux.logs')}</button>
+          <button class="btn btn-xs btn-secondary" data-action="openflux-bundle" data-id="${esc(p.id)}">${t('openflux.downloadBundle')}</button>
+          <button class="btn btn-xs btn-warning" data-action="openflux-rotate" data-id="${esc(p.id)}">${t('openflux.rotate')}</button>
+          <button class="btn btn-xs btn-danger" data-action="openflux-remove" data-id="${esc(p.id)}">${t('openflux.remove')}</button>
         </td></tr>`;
     }).join('');
   } catch (error) {
@@ -3172,48 +3147,68 @@ async function loadOpenFlux() {
 }
 
 async function installOpenFlux() {
-  if (!confirm('Установить экспериментальный OpenFlux? Профили, порты и службы автоматически запущены не будут.')) return;
+  if (!confirm(t('openflux.installConfirm'))) return;
   const btn = el('btn-openflux-install');
   setBtnBusy(btn, true);
-  showMsg('openflux-msg', 'Загрузка и проверка закреплённого релиза…', true);
+  showMsg('openflux-msg', t('openflux.installing'), true);
   try {
-    await api('POST', '/api/openflux/install', {});
-    showMsg('openflux-msg', 'OpenFlux установлен, но не активирован.', true);
-    toast('OpenFlux установлен без запуска служб', 'success');
+    await api('POST', '/api/openflux/install', {}, { silent: true });
+    showMsg('openflux-msg', t('openflux.installed'), true);
     await loadOpenFlux();
   } catch (error) { showMsg('openflux-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
 
+function confirmOpenFluxOperation(title, impact, needsPhrase = false) {
+  const dialog = el('openflux-auth-dialog');
+  if (dialog.open) return Promise.resolve(null);
+  const input = el('openflux-auth-password');
+  const phrase = el('openflux-auth-confirm');
+  el('openflux-auth-title').textContent = title;
+  el('openflux-auth-impact').textContent = impact;
+  el('openflux-auth-confirm-group').classList.toggle('hidden', !needsPhrase);
+  phrase.disabled = !needsPhrase;
+  phrase.required = needsPhrase;
+  phrase.value = '';
+  input.value = '';
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      const confirmed = dialog.returnValue === 'confirm' && input.value &&
+        (!needsPhrase || phrase.value === 'UNINSTALL OPENFLUX');
+      const result = confirmed ? { password: input.value, confirm: needsPhrase ? phrase.value : undefined } : null;
+      input.value = '';
+      phrase.value = '';
+      resolve(result);
+    }, { once: true });
+    dialog.showModal();
+    (needsPhrase ? phrase : input).focus();
+  });
+}
+
 async function uninstallOpenFlux() {
-  const confirmPhrase = prompt('Операция остановит и удалит все OpenFlux-профили. Введите: UNINSTALL OPENFLUX');
-  if (confirmPhrase !== 'UNINSTALL OPENFLUX') return;
-  const password = prompt('Повторно введите пароль администратора:');
-  if (!password) return;
+  const credentials = await confirmOpenFluxOperation(t('openflux.uninstall'), t('openflux.uninstallImpact'), true);
+  if (!credentials) return;
   const btn = el('btn-openflux-uninstall');
   setBtnBusy(btn, true);
-  showMsg('openflux-msg', 'Создание резервной копии и удаление OpenFlux…', true);
+  showMsg('openflux-msg', t('openflux.uninstalling'), true);
   try {
-    const result = await api('POST', '/api/openflux/uninstall', { confirm: confirmPhrase, password });
-    const backup = result.backup ? ` Резервная копия: ${result.backup}` : '';
-    showMsg('openflux-msg', `OpenFlux удалён.${backup}`, true);
-    toast('OpenFlux удалён; основной proxy stack не изменялся', 'success');
+    const result = await api('POST', '/api/openflux/uninstall', credentials, { silent: true });
+    showMsg('openflux-msg', result.backup ? t('openflux.uninstalledBackup', { path: result.backup }) : t('openflux.uninstalled'), true);
     await loadOpenFlux();
   } catch (error) { showMsg('openflux-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
 }
 
 async function updateOpenFlux() {
-  const password = prompt('Проверить закреплённую версию и при необходимости обновить. Введите пароль администратора:');
-  if (!password) return;
+  const credentials = await confirmOpenFluxOperation(t('openflux.repairComponent'), t('openflux.repairImpact'));
+  if (!credentials) return;
   const btn = el('btn-openflux-update');
   setBtnBusy(btn, true);
-  showMsg('openflux-msg', 'Проверка checksum, unit и версии OpenFlux…', true);
+  showMsg('openflux-msg', t('openflux.repairing'), true);
   try {
-    const result = await api('POST', '/api/openflux/update', { password });
-    showMsg('openflux-msg', result.changed
-      ? 'OpenFlux обновлён; профили не запускались и firewall не менялся.'
-      : 'Установленная версия уже полностью совпадает; изменений нет.', true);
+    const result = await api('POST', '/api/openflux/update', credentials, { silent: true });
+    showMsg('openflux-msg', t(result.changed ? 'openflux.repaired' : 'openflux.matches'), true);
     await loadOpenFlux();
   } catch (error) { showMsg('openflux-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
@@ -3224,16 +3219,15 @@ async function createOpenFluxProfile() {
   const port = Number(el('openflux-port')?.value);
   const host = (el('openflux-host')?.value || '').trim();
   if (!/^[a-z][a-z0-9-]{0,31}$/.test(id))
-    return showMsg('openflux-msg', 'Имя: строчные a-z, цифры и дефис; первый символ — буква.', false);
+    return showMsg('openflux-msg', t('openflux.invalidId'), false);
   if (!Number.isInteger(port) || port < 1024 || port > 65535)
-    return showMsg('openflux-msg', 'Порт должен быть в диапазоне 1024–65535.', false);
-  if (!host) return showMsg('openflux-msg', 'Укажите публичный IP или домен сервера.', false);
+    return showMsg('openflux-msg', t('openflux.invalidPort'), false);
+  if (!host) return showMsg('openflux-msg', t('openflux.invalidHost'), false);
   const btn = el('btn-openflux-create');
   setBtnBusy(btn, true);
   try {
-    const result = await api('POST', '/api/openflux/profiles', { id, port, host });
-    showMsg('openflux-msg', `Профиль создан и остановлен. Bundle: ${result.clientBundle}`, true);
-    toast('OpenFlux-профиль создан без запуска', 'success');
+    const result = await api('POST', '/api/openflux/profiles', { id, port, host }, { silent: true });
+    showMsg('openflux-msg', t('openflux.created', { path: result.clientBundle }), true);
     await loadOpenFlux();
   } catch (error) { showMsg('openflux-msg', error.message, false); }
   finally { setBtnBusy(btn, false); }
@@ -3241,44 +3235,43 @@ async function createOpenFluxProfile() {
 
 async function openFluxProfileAction(id, action) {
   if (!['start', 'stop', 'restart', 'reset'].includes(action)) return;
-  if (action === 'start' && !confirm(`Открыть порт и запустить профиль ${id}?`)) return;
+  if (action === 'start' && !confirm(t('openflux.startConfirm', { id }))) return;
   try {
     await api('POST', `/api/openflux/profiles/${encodeURIComponent(id)}/${action}`, {});
-    toast(`OpenFlux ${id}: ${action}`, 'success');
+    toast(t('openflux.actionDone', { id, action: t('openflux.' + (action === 'reset' ? 'repair' : action)) }), 'success');
     await loadOpenFlux();
   } catch (error) { toast(error.message, 'error'); }
 }
 
 async function removeOpenFluxProfile(id) {
-  if (!confirm(`Безвозвратно удалить профиль ${id}, его ключ и client bundle?`)) return;
+  if (!confirm(t('openflux.removeConfirm', { id }))) return;
   try {
     await api('DELETE', `/api/openflux/profiles/${encodeURIComponent(id)}`);
-    toast(`Профиль ${id} удалён`, 'success');
+    toast(t('openflux.removed', { id }), 'success');
     await loadOpenFlux();
   } catch (error) { toast(error.message, 'error'); }
 }
 
 async function loadOpenFluxLogs(id) {
   if (el('openflux-log-title')) el('openflux-log-title').textContent = `— ${id}`;
-  if (el('openflux-logs')) el('openflux-logs').textContent = 'Загрузка…';
+  if (el('openflux-logs')) el('openflux-logs').textContent = t('openflux.loading');
   try {
     const result = await api('GET', `/api/openflux/profiles/${encodeURIComponent(id)}/logs?lines=100`);
-    if (el('openflux-logs')) el('openflux-logs').textContent = result.logs || '(журнал пуст)';
+    if (el('openflux-logs')) el('openflux-logs').textContent = result.logs || t('openflux.emptyLog');
   } catch (error) {
     if (el('openflux-logs')) el('openflux-logs').textContent = error.message;
   }
 }
 
 async function downloadOpenFluxBundle(id) {
-  if (!confirm(`Экспортировать секретный client bundle профиля ${id}? Храните архив как пароль.`)) return;
-  const password = prompt('Повторно введите пароль администратора панели:');
-  if (password === null || password === '') return;
+  const credentials = await confirmOpenFluxOperation(t('openflux.downloadBundle'), t('openflux.bundleImpact', { id }));
+  if (!credentials) return;
   try {
     const response = await fetch(apiUrl(`/api/openflux/profiles/${encodeURIComponent(id)}/bundle`), {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store',
         'X-CSRF-Token': state.csrfToken },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify(credentials),
     });
     if (!response.ok) {
       const detail = await response.json().catch(() => ({}));
@@ -3289,17 +3282,16 @@ async function downloadOpenFluxBundle(id) {
     const link = document.createElement('a');
     link.href = href; link.download = `openflux-${id}-client.tar.gz`;
     document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(href);
-    toast(`Секретный bundle ${id} загружен`, 'success');
+    toast(t('openflux.bundleDownloaded', { id }), 'success');
   } catch (error) { toast(error.message, 'error'); }
 }
 
 async function rotateOpenFluxKey(id) {
-  if (!confirm(`Сменить ключ профиля ${id}? Старый клиент немедленно потеряет доступ.`)) return;
-  const password = prompt('Повторно введите пароль администратора панели:');
-  if (password === null || password === '') return;
+  const credentials = await confirmOpenFluxOperation(t('openflux.rotate'), t('openflux.rotateImpact', { id }));
+  if (!credentials) return;
   try {
-    await api('POST', `/api/openflux/profiles/${encodeURIComponent(id)}/rotate`, { password });
-    toast(`Ключ ${id} заменён. Скачайте новый bundle.`, 'success');
+    await api('POST', `/api/openflux/profiles/${encodeURIComponent(id)}/rotate`, credentials);
+    toast(t('openflux.rotated', { id }), 'success');
     await loadOpenFlux();
   } catch (error) { toast(error.message, 'error'); }
 }
@@ -3381,9 +3373,9 @@ async function applyHy2Tuning() {
 
 async function installHy2(reinstall) {
   const portEl = reinstall ? el('s-hy2-port-installed') : el('s-hy2-port');
-  const port = parseInt(portEl?.value, 10) || 443;
-  if (port < 1 || port > 65535) {
-    showMsg('hy2-install-msg', t('settings.invalidPort') || 'Неверный порт (1–65535)', false); return;
+  const port = Number(portEl?.value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    showMsg('hy2-install-msg', t('settings.invalidPort'), false); return;
   }
   const confirmMsg = reinstall
     ? (t('settings.hy2ReinstallConfirm') || 'Переустановить Hysteria2? Сервис будет перезапущен.')
@@ -3417,9 +3409,9 @@ async function installHy2(reinstall) {
 }
 
 async function changeHy2Port() {
-  const port = parseInt(el('s-hy2-port-installed')?.value, 10);
-  if (!port || port < 1 || port > 65535) {
-    showMsg('hy2-port-msg', t('settings.invalidPort') || 'Неверный порт (1–65535)', false); return;
+  const port = Number(el('s-hy2-port-installed').value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    showMsg('hy2-port-msg', t('settings.invalidPort'), false); return;
   }
   if (!confirm(t('settings.hy2PortConfirm') || 'Сменить порт Hy2? Сервис будет перезапущен, клиентам нужны новые ссылки.')) return;
   const btn = document.querySelector('[data-action="change-hy2-port"]');
@@ -3432,22 +3424,6 @@ async function changeHy2Port() {
   } catch (err) {
     showMsg('hy2-port-msg', err.message, false);
     toast(err.message, 'error');
-  } finally {
-    setBtnBusy(btn, false);
-  }
-}
-
-async function changeUdpMode() {
-  const enabled = el('s-udp-enabled')?.checked || false;
-  const btn = document.querySelector('[data-action="change-udp-mode"]');
-  setBtnBusy(btn, true);
-  try {
-    const res = await api('POST', '/api/settings/udp-toggle', { enabled });
-    showMsg('udp-msg', res.message || t('settings.udpUpdated'), true);
-    state.config.udpEnabled = enabled;
-    toast(t('settings.udpUpdated') || `UDP ${enabled ? 'включён' : 'выключен'}`, 'info');
-  } catch (err) {
-    showMsg('udp-msg', err.message, false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -3485,6 +3461,10 @@ async function analyzeMieruTuning() {
 
 async function applyMieruTuning() {
   const settings = readMieruTuning();
+  if (el('mieru-apply-scope').value === 'pattern') {
+    await changeTrafficPattern(settings);
+    return;
+  }
   try { if (!await confirmTuningApply('mieru', settings, 'Mieru')) return; }
   catch (error) { return showMsg('mieru-tuning-msg', error.message, false); }
   const btn = el('btn-apply-mieru-tuning'); setBtnBusy(btn, true);
@@ -3496,17 +3476,18 @@ async function applyMieruTuning() {
   finally { setBtnBusy(btn, false); }
 }
 
-async function changeTrafficPattern() {
-  const pattern = document.querySelector('input[name="traffic-pattern"]:checked')?.value || 'NOOP';
-  const mtu = parseInt(el('s-mtu').value, 10);
-  const btn = document.querySelector('[data-action="change-traffic-pattern"]');
+async function changeTrafficPattern({ trafficPattern, mtu }) {
+  if (!confirm(t('settings.mieruPatternConfirm', { pattern: trafficPattern, mtu }))) return;
+  const btn = el('btn-apply-mieru-tuning');
   setBtnBusy(btn, true);
   try {
-    const res = await api('POST', '/api/settings/traffic-pattern', { pattern, mtu });
-    showMsg('traffic-msg', `${t('settings.trafficPatternLabel')}: ${res.pattern}, MTU: ${res.mtu}`, true);
-    toast(t('toast.trafficPatternUpdated') || 'Паттерн трафика обновлён', 'success');
+    const res = await api('POST', '/api/settings/traffic-pattern', { pattern: trafficPattern, mtu }, { silent: true });
+    showMsg('mieru-tuning-msg', `${t('settings.trafficPatternLabel')}: ${res.pattern}, MTU: ${res.mtu}`, true);
+    state.config = await api('GET', '/api/config', null, { silent: true });
+    renderMieruTuning({ ...(state.config.mieruTuning || {}), mtu: state.config.mtu || 1400,
+      transport: state.config.udpEnabled ? 'TCP_UDP' : 'TCP', trafficPattern: state.config.trafficPattern || 'NOOP' });
   } catch (err) {
-    showMsg('traffic-msg', err.message, false);
+    showMsg('mieru-tuning-msg', err.message, false);
   } finally {
     setBtnBusy(btn, false);
   }
@@ -3596,8 +3577,6 @@ function toggleProbeSecretVisibility() {
 }
 
 // v1.2.5 / Bug 81: legacy entry point — delegate to applyProbeMode.
-async function changeProbeSecret() { return applyProbeMode(); }
-
 // Bug 81: probe_resistance mode toggle ('off' | 'bare' | 'secret').
 async function applyProbeMode() {
   const mode = el('s-probe-mode')?.value || 'bare';
@@ -3880,8 +3859,9 @@ async function changeLanguage() {
   const lang = sel.value;
   try {
     await api('POST', '/api/settings/language', { language: lang });
-    await setLang(lang);
-    toast((t('settings.applyLanguage') || 'Language') + ': ' + lang.toUpperCase(), 'success');
+    state.config.language = lang;
+    if (!savedBrowserLanguage()) await setLang(lang, false);
+    toast(t('settings.languageSaved', { language: lang.toUpperCase() }), 'success');
   } catch (err) {
     toast(err.message, 'error');
   }
@@ -4181,9 +4161,20 @@ async function exportDiagnostics() {
 // SERVICE CONTROL
 // ══════════════════════════════════════════════════════════════
 
+function renderServiceActions(service, active) {
+  const start = document.querySelector(`[data-svc="${service}"][data-svc-action="start"]`);
+  if (!start) return;
+  const menu = start.parentElement.querySelector('.service-actions');
+  if (typeof active !== 'boolean') return;
+  start.hidden = active;
+  menu.hidden = !active;
+  if (!active) menu.open = false;
+}
+
 async function svcAction(service, action) {
+  if (action !== 'start' && !confirm(t('service.disconnectConfirm', { service }))) return;
   try {
-    await api('POST', `/api/service/${service}/${action}`);
+    await api('POST', `/api/service/${service}/${action}`, null, { silent: true });
     toast(t('service.actionOk', { service, action }) || `${service} ${action} OK`, 'success');
     setTimeout(loadDashboard, 1500);
   } catch (err) {
@@ -4294,6 +4285,8 @@ function connectWebSocket() {
           if (state.currentPage === 'dashboard') {
             el('d-naive-status').innerHTML = badge(msg.naive, t('dashboard.active'), t('dashboard.inactive'));
             el('d-mieru-status').innerHTML = badge(msg.mieru, t('dashboard.active'), t('dashboard.inactive'));
+            renderServiceActions('naive', msg.naive);
+            renderServiceActions('mita', msg.mieru);
             const cpuEl = el('d-cpu');
             if (cpuEl) { cpuEl.textContent = `${msg.cpu}%`; setProgress('d-cpu-bar', msg.cpu); }
           }
@@ -4528,31 +4521,46 @@ async function generatePassword() {
     if (data && data.password) {
       input.value = data.password;
       input.type = 'text';            // reveal so the admin can see/copy it
-      copyToClipboard(data.password); // also place it on the clipboard
-      toast(t('users.passwordGenerated') || 'Random password generated & copied', 'success');
+      await copyWithFeedback(data.password, 'users.passwordGenerated');
     }
   } catch (err) { toast(err.message, 'error'); }
 }
 
 // Copy the current value of the user-password field to the clipboard.
-function copyPasswordField() {
+async function copyPasswordField() {
   const input = document.getElementById('u-password');
   if (!input || !input.value) {
     toast(t('users.passwordEmpty') || 'Password field is empty', 'error');
     return;
   }
-  copyToClipboard(input.value);
-  toast(t('users.passwordCopied') || 'Password copied', 'success');
+  const copied = await copyWithFeedback(input.value, 'users.passwordCopied');
+  if (!copied) { input.type = 'text'; input.select(); }
 }
 
-function copyToClipboard(text) {
+async function copyWithFeedback(text, successKey) {
+  const copied = await copyToClipboard(text);
+  toast(t(copied ? successKey : 'config.copyFailed'), copied ? 'success' : 'error');
+  return copied;
+}
+
+async function copyToClipboard(text) {
   if (navigator.clipboard) {
-    navigator.clipboard.writeText(text).catch(() => {});
-  } else {
-    const ta = document.createElement('textarea');
-    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select(); document.execCommand('copy');
-    document.body.removeChild(ta);
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch { /* Try the local selection fallback. */ }
+  }
+  const focused = document.activeElement;
+  const input = document.createElement('textarea');
+  input.value = text;
+  input.style.cssText = 'position:fixed;opacity:0';
+  (focused?.closest('dialog[open]') || document.body).appendChild(input);
+  try {
+    input.select();
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    input.remove();
+    focused?.focus();
   }
 }
 

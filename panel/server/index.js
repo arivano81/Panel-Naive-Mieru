@@ -3362,6 +3362,7 @@ function parseUserRow(u) {
   const { mieruHashedPassword, hy2Traffic, sub_token, ...safe } = u;
   return {
     ...safe,
+    mieruLegacyCredentials: Boolean(mieruHashedPassword),
     protocols: typeof u.protocols === 'string'
       ? (() => { try { return JSON.parse(u.protocols); } catch { return []; } })()
       : (u.protocols || []),
@@ -3926,6 +3927,10 @@ function changeMieruPorts(req, res) {
       const start = Number(req.body.portStart), end = Number(req.body.portEnd);
       if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1025 || end > 65535 || end < start)
         throw new Error('Invalid port range (1025–65535, end ≥ start)');
+      if (Object.hasOwn(req.body, 'udpEnabled')) {
+        if (typeof req.body.udpEnabled !== 'boolean') throw new Error('Invalid UDP setting');
+        next.udpEnabled = req.body.udpEnabled;
+      }
       Object.assign(next, { mieruPortStart: start, mieruPortEnd: end });
       delete next.mieruPortBindings;
     }

@@ -22,8 +22,8 @@
 
   <!-- Language + Theme controls on login -->
   <div class="login-controls">
-    <button class="ctrl-btn lang-btn" id="login-lang-btn" title="Switch language">RU</button>
-    <button class="ctrl-btn" id="login-theme-btn" title="Toggle theme">
+    <button class="ctrl-btn lang-btn" id="login-lang-btn" title="Switch language" data-i18n-title="ui.switchLanguage" data-i18n-label="ui.switchLanguage">RU</button>
+    <button class="ctrl-btn" id="login-theme-btn" title="Toggle theme" data-i18n-title="ui.toggleTheme" data-i18n-label="ui.toggleTheme">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
         <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
@@ -51,23 +51,29 @@
     </div>
     <form id="login-form" autocomplete="off">
       <div class="form-group">
-        <label data-i18n="login.username">Username</label>
+        <label for="login-user" data-i18n="login.username">Username</label>
         <input type="text" id="login-user" name="username"
              data-i18n-ph="login.userPlaceholder"
              placeholder="admin" required autocomplete="username"
-             aria-label="Username" />
+             aria-label="Username" data-i18n-label="login.username" />
       </div>
       <div class="form-group">
-        <label data-i18n="login.password">Password</label>
+        <label for="login-pass" data-i18n="login.password">Password</label>
         <div class="input-pw-wrap">
           <input type="password" id="login-pass" name="password"
                  data-i18n-ph="login.passPlaceholder"
                  placeholder="••••••••" required autocomplete="current-password"
-                 aria-label="Password" />
-          <button type="button" class="btn-eye" data-action="toggle-pw" data-target="login-pass" aria-label="Toggle password visibility">
+                 aria-label="Password" data-i18n-label="login.password" />
+          <button type="button" class="btn-eye" data-action="toggle-pw" data-target="login-pass" aria-label="Toggle password visibility" data-i18n-label="ui.toggleSecret">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
           </button>
         </div>
+      </div>
+      <div class="form-group hidden" id="login-totp-group">
+        <label for="login-totp" data-i18n="login.totp">Authenticator code</label>
+        <input type="text" id="login-totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+               autocomplete="one-time-code" data-i18n-ph="login.totpPlaceholder"
+               placeholder="123456" aria-label="Authenticator code" data-i18n-label="login.totp" />
       </div>
       <div id="login-error" class="alert alert-error hidden"></div>
       <button type="submit" class="btn btn-primary btn-block" id="login-btn">
@@ -97,7 +103,6 @@
       </svg>
       <div>
         <div class="brand-wordmark">Verta<span>Flux</span></div>
-        <div class="sidebar-product-label">Universal proxy <span id="sidebar-version">—</span></div>
       </div>
     </div>
     <nav class="sidebar-nav">
@@ -115,7 +120,7 @@
       </a>
       <a href="#" class="nav-item" data-page="openflux">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 3 14h8l-1 8 10-12h-8z"/></svg>
-        <span>OpenFlux <small style="color:var(--info)">Isolated</small></span>
+        <span>OpenFlux</span>
       </a>
       <a href="#" class="nav-item" data-page="updates">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M20 12a8 8 0 0 0-13.7-5.7M4 12a8 8 0 0 0 13.7 5.7"/></svg>
@@ -148,7 +153,7 @@
         <div class="sidebar-username" id="sidebar-uname">admin</div>
         <div class="sidebar-role" data-i18n="nav.administrator">Administrator</div>
       </div>
-      <button class="btn-logout" id="btn-logout" title="Logout" aria-label="Logout">
+      <button class="btn-logout" id="btn-logout" title="Logout" data-i18n-title="nav.logout" aria-label="Logout" data-i18n-label="nav.logout">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
       </button>
     </div>
@@ -157,7 +162,7 @@
   <!-- Main content -->
   <main class="main-content">
     <header class="topbar">
-      <button class="menu-toggle" id="menu-toggle" aria-label="Toggle sidebar">
+      <button class="menu-toggle" id="menu-toggle" aria-label="Toggle sidebar" data-i18n-label="ui.toggleSidebar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
       </button>
       <h2 class="topbar-title" id="topbar-title" data-i18n="nav.dashboard">Dashboard</h2>
@@ -168,8 +173,8 @@
           <span id="panel-connection-label">Checking panel connection</span>
         </div>
         <span class="topbar-version" id="topbar-version">—</span>
-        <button class="ctrl-btn lang-btn" id="topbar-lang-btn" title="Switch language">RU</button>
-        <button class="ctrl-btn" id="topbar-theme-btn" title="Toggle theme">
+        <button class="ctrl-btn lang-btn" id="topbar-lang-btn" title="Switch language" data-i18n-title="ui.switchLanguage" data-i18n-label="ui.switchLanguage">RU</button>
+        <button class="ctrl-btn" id="topbar-theme-btn" title="Toggle theme" data-i18n-title="ui.toggleTheme" data-i18n-label="ui.toggleTheme">
           <svg id="topbar-theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
             <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
@@ -193,8 +198,13 @@
           </div>
           <div class="stat-actions">
             <button class="btn btn-xs btn-success"  data-action="svc" data-svc="naive" data-svc-action="start"   data-i18n="dashboard.start">Start</button>
-            <button class="btn btn-xs btn-warning"  data-action="svc" data-svc="naive" data-svc-action="restart" data-i18n="dashboard.restart">Restart</button>
-            <button class="btn btn-xs btn-danger"   data-action="svc" data-svc="naive" data-svc-action="stop"    data-i18n="dashboard.stop">Stop</button>
+            <details class="service-actions" hidden>
+              <summary data-i18n="dashboard.serviceActions">Actions</summary>
+              <div class="btn-row">
+                  <button class="btn btn-xs btn-warning"  data-action="svc" data-svc="naive" data-svc-action="restart" data-i18n="dashboard.restart">Restart</button>
+                  <button class="btn btn-xs btn-danger"   data-action="svc" data-svc="naive" data-svc-action="stop"    data-i18n="dashboard.stop">Stop</button>
+              </div>
+            </details>
           </div>
         </div>
         <div class="stat-card">
@@ -207,8 +217,13 @@
           </div>
           <div class="stat-actions">
             <button class="btn btn-xs btn-success"  data-action="svc" data-svc="mita" data-svc-action="start"   data-i18n="dashboard.start">Start</button>
-            <button class="btn btn-xs btn-warning"  data-action="svc" data-svc="mita" data-svc-action="restart" data-i18n="dashboard.restart">Restart</button>
-            <button class="btn btn-xs btn-danger"   data-action="svc" data-svc="mita" data-svc-action="stop"    data-i18n="dashboard.stop">Stop</button>
+            <details class="service-actions" hidden>
+              <summary data-i18n="dashboard.serviceActions">Actions</summary>
+              <div class="btn-row">
+                  <button class="btn btn-xs btn-warning"  data-action="svc" data-svc="mita" data-svc-action="restart" data-i18n="dashboard.restart">Restart</button>
+                  <button class="btn btn-xs btn-danger"   data-action="svc" data-svc="mita" data-svc-action="stop"    data-i18n="dashboard.stop">Stop</button>
+              </div>
+            </details>
           </div>
         </div>
         <!-- Hy2 (Hysteria2) service card — hidden until installed -->
@@ -222,8 +237,13 @@
           </div>
           <div class="stat-actions">
             <button class="btn btn-xs btn-success"  data-action="svc" data-svc="hy2" data-svc-action="start"   data-i18n="dashboard.start">Start</button>
-            <button class="btn btn-xs btn-warning"  data-action="svc" data-svc="hy2" data-svc-action="restart" data-i18n="dashboard.restart">Restart</button>
-            <button class="btn btn-xs btn-danger"   data-action="svc" data-svc="hy2" data-svc-action="stop"    data-i18n="dashboard.stop">Stop</button>
+            <details class="service-actions" hidden>
+              <summary data-i18n="dashboard.serviceActions">Actions</summary>
+              <div class="btn-row">
+                  <button class="btn btn-xs btn-warning"  data-action="svc" data-svc="hy2" data-svc-action="restart" data-i18n="dashboard.restart">Restart</button>
+                  <button class="btn btn-xs btn-danger"   data-action="svc" data-svc="hy2" data-svc-action="stop"    data-i18n="dashboard.stop">Stop</button>
+              </div>
+            </details>
           </div>
         </div>
         <!-- VLESS/Xray service card — hidden until installed -->
@@ -234,8 +254,13 @@
           <div class="stat-body"><div class="stat-label" data-i18n="dashboard.xray">VLESS / Xray</div><div class="stat-value" id="d-xray-status">—</div></div>
           <div class="stat-actions">
             <button class="btn btn-xs btn-success" data-action="svc" data-svc="xray" data-svc-action="start" data-i18n="dashboard.start">Start</button>
-            <button class="btn btn-xs btn-warning" data-action="svc" data-svc="xray" data-svc-action="restart" data-i18n="dashboard.restart">Restart</button>
-            <button class="btn btn-xs btn-danger" data-action="svc" data-svc="xray" data-svc-action="stop" data-i18n="dashboard.stop">Stop</button>
+            <details class="service-actions" hidden>
+              <summary data-i18n="dashboard.serviceActions">Actions</summary>
+              <div class="btn-row">
+                  <button class="btn btn-xs btn-warning" data-action="svc" data-svc="xray" data-svc-action="restart" data-i18n="dashboard.restart">Restart</button>
+                  <button class="btn btn-xs btn-danger" data-action="svc" data-svc="xray" data-svc-action="stop" data-i18n="dashboard.stop">Stop</button>
+              </div>
+            </details>
           </div>
         </div>
         <div class="stat-card">
@@ -287,16 +312,6 @@
           <div class="card-header" data-i18n="dashboard.systemInfo">System Info</div>
           <div class="card-body info-list" id="d-sysinfo"></div>
         </div>
-        <div class="card">
-          <div class="card-header" data-i18n="dashboard.quickLinks">Quick Links</div>
-          <div class="card-body">
-            <a href="https://github.com/klzgrad/naiveproxy/releases" target="_blank" class="quick-link">NaiveProxy Releases</a>
-            <a href="https://github.com/enfein/mieru/releases"       target="_blank" class="quick-link">Mieru Releases</a>
-            <a href="https://github.com/KaringX/karing/releases"     target="_blank" class="quick-link">Karing Client (iOS/Android/Win/Mac/Linux)</a>
-            <a href="https://github.com/SagerNet/sing-box/releases"  target="_blank" class="quick-link">Sing-box Client</a>
-            <a href="https://apps.apple.com/app/sing-box/id6451272673" target="_blank" class="quick-link">Sing-box iOS</a>
-          </div>
-        </div>
       </div>
       <div class="card mt-4">
         <div class="card-header" data-i18n="diagnostics.certStatusTitle">TLS certificates</div>
@@ -344,7 +359,7 @@
       <dialog class="modal users-import-dialog" id="users-import-dialog" aria-labelledby="users-import-title">
         <div class="modal-header">
           <h4 id="users-import-title" data-i18n="userImport.title">Import users from XLSX</h4>
-          <button type="button" class="modal-close" data-action="close-users-import" aria-label="Close">✕</button>
+          <button type="button" class="modal-close" data-action="close-users-import" aria-label="Close" data-i18n-label="ui.close">✕</button>
         </div>
         <div class="modal-body">
           <p data-i18n="userImport.hint">Use the XLSX template. You can add up to 500 users in a file up to 2 MB.</p>
@@ -380,44 +395,44 @@
         <div class="modal">
           <div class="modal-header">
             <h4 id="user-modal-title" data-i18n="users.addTitle">Add User</h4>
-            <button class="modal-close" data-action="close-user-modal" aria-label="Close">✕</button>
+            <button class="modal-close" data-action="close-user-modal" aria-label="Close" data-i18n-label="ui.close">✕</button>
           </div>
           <div class="modal-body">
             <input type="hidden" id="user-id" />
             <div class="form-row">
               <div class="form-group">
-                <label data-i18n="users.username">Username *</label>
+                <label for="u-username" data-i18n="users.username">Username *</label>
                 <input type="text" id="u-username" data-i18n-ph="users.usernamePlaceholder" placeholder="john_doe" required />
               </div>
               <div class="form-group">
-                <label data-i18n="users.email">Email</label>
+                <label for="u-email" data-i18n="users.email">Email</label>
                 <input type="email" id="u-email" data-i18n-ph="users.emailPlaceholder" placeholder="john@example.com" />
                 <small class="form-hint" data-i18n="users.emailFedHint">Add an email so this user's configs are pulled from your other (federated) servers into one subscription link.</small>
               </div>
             </div>
             <div class="form-row">
               <div class="form-group">
-                <label data-i18n="users.passwordLabel">Password *</label>
+                <label for="u-password" data-i18n="users.passwordLabel">Password *</label>
                 <div class="input-pw-wrap">
                   <input type="password" id="u-password" data-i18n-ph="users.passwordPlaceholder" placeholder="Minimum 8 chars" />
-                  <button type="button" class="btn-eye" data-action="toggle-pw" data-target="u-password" aria-label="Toggle password visibility">
+                  <button type="button" class="btn-eye" data-action="toggle-pw" data-target="u-password" aria-label="Toggle password visibility" data-i18n-label="ui.toggleSecret">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                   </button>
                 </div>
                 <div class="pw-actions">
-                  <button type="button" class="btn btn-sm btn-secondary" data-action="gen-password" data-i18n="users.genPassword" title="Generate a safe random password (16 chars, a-z A-Z 0-9)">🎲 Random password</button>
-                  <button type="button" class="btn btn-sm btn-secondary" data-action="copy-password" data-i18n="users.copyPassword" title="Copy password to clipboard">📋 Copy</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-action="gen-password" data-i18n="users.genPassword" title="Generate a safe random password (16 chars, a-z A-Z 0-9)" data-i18n-title="users.genPassword">🎲 Random password</button>
+                  <button type="button" class="btn btn-sm btn-secondary" data-action="copy-password" data-i18n="users.copyPassword" title="Copy password to clipboard" data-i18n-title="users.copyPassword">📋 Copy</button>
                 </div>
                 <small id="u-pass-hint" data-i18n="users.passwordHintNew">Required for new user</small>
               </div>
               <div class="form-group">
-                <label data-i18n="users.expiryLabel">Expiry Date</label>
+                <label for="u-expiry" data-i18n="users.expiryLabel">Expiry Date</label>
                 <input type="datetime-local" id="u-expiry" />
               </div>
             </div>
             <div class="form-row">
               <div class="form-group">
-                <label data-i18n="users.quotaLabel">Quota (MB, 0 = unlimited)</label>
+                <label for="u-quota" data-i18n="users.quotaLabel">Quota (MB, 0 = unlimited)</label>
                 <input type="number" id="u-quota" value="0" min="0" />
               </div>
               <div class="form-group">
@@ -461,22 +476,20 @@
       </div>
 
       <!-- Config download modal -->
-      <div class="modal-overlay hidden" id="config-modal">
+      <div class="modal-overlay hidden" id="config-modal" role="dialog" aria-modal="true" aria-labelledby="config-modal-title">
         <div class="modal modal-sm">
           <div class="modal-header">
-            <h4 data-i18n="config.downloadTitle">Download Client Config</h4>
-            <button class="modal-close" data-action="close-config-modal" aria-label="Close">✕</button>
+            <h4 id="config-modal-title" data-i18n="config.downloadTitle">Subscription and client profiles</h4>
+            <button class="modal-close" data-action="close-config-modal" aria-label="Close" data-i18n-label="ui.close">✕</button>
           </div>
           <div class="modal-body">
             <p style="margin-bottom:12px;color:var(--text-secondary);font-size:13px" data-i18n="config.downloadNote">
-              The user's stored password is embedded automatically. Copy the link or download a config file.
+              Share the subscription link or QR code with the user.
             </p>
             <div class="subscription-actions" id="subscription-actions">
               <div class="btn-row">
                 <button type="button" class="btn btn-primary" data-action="show-sub-qr" data-i18n="config.subLinkQr">Subscription QR</button>
                 <button type="button" class="btn btn-secondary" data-action="dl-sub-link" data-i18n="config.subLink">Copy subscription link</button>
-                <button type="button" class="btn btn-secondary hidden" id="btn-karing-mieru-ports" data-action="dl-karing-sub-link" data-i18n="config.karingMieruPorts">Karing · all Mieru ports</button>
-                <button type="button" class="btn btn-ghost" data-action="rotate-sub-link" data-i18n="config.subLinkRotate">Replace subscription link</button>
               </div>
               <div id="sub-link-box" class="code-box hidden"></div>
               <div id="sub-qr-container" class="qr-container hidden">
@@ -485,30 +498,71 @@
               </div>
             </div>
 
-            <!-- P3: optional Mieru port selector for generated configs -->
-            <div class="form-group" style="margin-bottom:12px">
-              <label data-i18n="config.mieruPortLabel">Mieru port (for JSON configs)</label>
-              <input type="number" id="cfg-mieru-port" min="1025" max="65535"
-                     placeholder="2012" />
-              <select id="cfg-mieru-transport" class="hidden" aria-label="Mieru TCP / UDP">
-                <option value="" data-i18n="config.mieruAutoTransport">Automatic transport</option>
-                <option value="TCP">TCP</option>
-                <option value="UDP">UDP</option>
-              </select>
-              <p style="margin-top:4px;color:var(--text-secondary);font-size:12px">
-                <span data-i18n="config.mieruPortHint">With no port or transport selected, the mierus:// link includes all configured ports and the standard JSON uses the default port.</span>
-                <span id="cfg-mieru-port-range"></span>
-              </p>
-            </div>
-            <div id="naive-link-box" class="code-box hidden"></div>
-            <div id="qr-container" class="qr-container hidden">
-              <img id="protocol-qr-image" alt="">
-              <div class="qr-note" data-i18n="config.qrNote">Scan QR code with client app (iOS: ShadowRocket, Karing)</div>
-            </div>
+            <details class="settings-details config-exports" id="config-exports">
+              <summary data-i18n="config.moreExports">Protocol links and files</summary>
+              <p class="card-desc hidden" id="config-legacy-mieru" data-i18n="config.legacyMieru">Use the current Mieru client profile for this imported account.</p>
+              <!-- P3: optional Mieru port selector for generated configs -->
+              <div class="form-group" id="config-mieru-ports">
+                <label for="cfg-mieru-port" data-i18n="config.mieruPortLabel">Mieru port (for JSON configs)</label>
+                <input type="number" id="cfg-mieru-port" min="1025" max="65535"
+                       placeholder="2012" />
+                <select id="cfg-mieru-transport" class="hidden" aria-label="Mieru TCP / UDP" data-i18n-label="settings.mieruTransport">
+                  <option value="" data-i18n="config.mieruAutoTransport">Automatic transport</option>
+                  <option value="TCP">TCP</option>
+                  <option value="UDP">UDP</option>
+                </select>
+                <p style="margin-top:4px;color:var(--text-secondary);font-size:12px">
+                  <span data-i18n="config.mieruPortHint">With no port or transport selected, the mierus:// link includes all configured ports and the standard JSON uses the default port.</span>
+                  <span id="cfg-mieru-port-range"></span>
+                </p>
+              </div>
+              <div id="naive-link-box" class="code-box hidden"></div>
+              <div id="qr-container" class="qr-container hidden">
+                <img id="protocol-qr-image" alt="">
+                <div class="qr-note" data-i18n="config.qrNote">Scan this code in a client that supports this profile type.</div>
+              </div>
+
+              <div class="btn-row">
+                <button type="button" class="btn btn-secondary hidden" id="btn-karing-mieru-ports" data-action="dl-karing-sub-link" data-i18n="config.karingMieruPorts">Karing · all Mieru ports</button>
+                <button class="btn btn-secondary"  id="btn-dl-naive-link" data-action="dl-naive-link">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                  <span data-i18n="config.naiveLink">Naive Link</span>
+                </button>
+                <button class="btn btn-secondary"  id="btn-dl-mieru-link" data-action="dl-mieru-link">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                  <span data-i18n="config.mieruLink">Mieru Link</span>
+                </button>
+                <button class="btn btn-secondary hidden"  id="btn-dl-hy2-link" data-action="dl-hy2-link">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                  <span data-i18n="config.hy2Link">Hy2 Link</span>
+                </button>
+                <button class="btn btn-secondary hidden" id="btn-dl-vless-link" data-action="dl-vless-link">
+                  <span data-i18n="config.realityLink">VLESS REALITY Link</span>
+                </button>
+                <button class="btn btn-secondary hidden" id="btn-dl-vless-xhttp-link" data-action="dl-vless-xhttp-link">
+                  <span data-i18n="config.xhttpLink">VLESS XHTTP Link</span>
+                </button>
+                <button class="btn btn-secondary"  id="btn-dl-mieru-config" data-action="dl-mieru-config">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span data-i18n="config.mieruJson">Mieru JSON</span>
+                </button>
+                <button type="button" class="btn btn-secondary hidden" id="btn-dl-mieru-native"
+                  data-action="dl-mieru-native" data-i18n="config.mieruNativeJson">Mieru JSON (all ports)</button>
+                <button class="btn btn-secondary"  data-action="dl-universal-config">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span data-i18n="config.universalConfig">Universal Config</span>
+                </button>
+              </div>
+            </details>
+            <details class="settings-details" id="config-link-management">
+              <summary data-i18n="config.linkManagement">Manage the subscription link</summary>
+              <p class="card-desc" data-i18n="config.subLinkRotateWarning">Replacing the link revokes the previous one.</p>
+              <button type="button" class="btn btn-ghost" data-action="rotate-sub-link" data-i18n="config.subLinkRotate">Replace subscription link</button>
+            </details>
 
             <!-- v1.9.0: personal bonus links (per-user, mixed into THIS user's sub). -->
             <div class="form-group" style="margin-top:16px;border-top:1px solid var(--border);padding-top:14px">
-              <label style="display:flex;align-items:center;gap:6px">
+              <label for="bonus-link-input" style="display:flex;align-items:center;gap:6px">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                 <span data-i18n="bonus.title">Bonus links</span>
               </label>
@@ -533,34 +587,6 @@
           </div>
           <div class="modal-footer">
             <button class="btn btn-ghost"      data-action="close-config-modal" data-i18n="config.cancel">Cancel</button>
-            <button class="btn btn-secondary"  data-action="dl-naive-link">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-              <span data-i18n="config.naiveLink">Naive Link</span>
-            </button>
-            <button class="btn btn-secondary"  data-action="dl-mieru-link">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-              <span data-i18n="config.mieruLink">Mieru Link</span>
-            </button>
-            <button class="btn btn-secondary hidden"  id="btn-dl-hy2-link" data-action="dl-hy2-link">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-              <span data-i18n="config.hy2Link">Hy2 Link</span>
-            </button>
-            <button class="btn btn-secondary hidden" id="btn-dl-vless-link" data-action="dl-vless-link">
-              <span>VLESS REALITY Link</span>
-            </button>
-            <button class="btn btn-secondary hidden" id="btn-dl-vless-xhttp-link" data-action="dl-vless-xhttp-link">
-              <span>VLESS XHTTP Link</span>
-            </button>
-            <button class="btn btn-secondary"  data-action="dl-mieru-config">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span data-i18n="config.mieruJson">Mieru JSON</span>
-            </button>
-            <button type="button" class="btn btn-secondary hidden" id="btn-dl-mieru-native"
-              data-action="dl-mieru-native" data-i18n="config.mieruNativeJson">Mieru JSON (all ports)</button>
-            <button class="btn btn-secondary"  data-action="dl-universal-config">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span data-i18n="config.universalConfig">Universal Config</span>
-            </button>
           </div>
         </div>
       </div>
@@ -575,11 +601,7 @@
         <div class="card">
           <div class="card-header" data-i18n="settings.externalTitle">External Panel Access</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.externalDesc">
-              Expose the panel via a TLS subdomain (https://panel.&lt;domain&gt;/&lt;webBasePath&gt;/),
-              protected by basic auth. The panel always stays on 127.0.0.1:3000; Caddy reverse-proxies to it.
-              The root and any path outside webBasePath show a static stub.
-            </p>
+            <p class="card-desc" data-i18n="settings.externalDesc">Open the panel over HTTPS at its full login URL. HTTP Basic Auth is optional.</p>
             <div class="form-group">
               <label>
                 <input type="checkbox" id="s-expose-enabled" data-action="toggle-external-fields">
@@ -588,11 +610,11 @@
             </div>
             <div id="external-fields">
               <div class="form-group">
-                <label data-i18n="settings.externalDomain">Panel subdomain</label>
+                <label for="s-panel-domain" data-i18n="settings.externalDomain">Panel subdomain</label>
                 <input type="text" id="s-panel-domain" placeholder="panel.example.com" autocomplete="off">
               </div>
               <div class="form-group">
-                <label data-i18n="settings.externalWebBasePath">webBasePath (secret path segment)</label>
+                <label for="s-web-base-path" data-i18n="settings.externalWebBasePath">webBasePath (secret path segment)</label>
                 <div class="input-with-btn">
                   <input type="text" id="s-web-base-path" placeholder="a1b2c3d4e5f60718" autocomplete="off">
                   <button type="button" class="btn btn-secondary" data-action="gen-web-base-path"
@@ -606,14 +628,14 @@
                 </label>
               </div>
               <div class="form-group">
-                <label data-i18n="settings.externalBaUser">Basic-auth login</label>
+                <label for="s-ba-user" data-i18n="settings.externalBaUser">Basic-auth login</label>
                 <input type="text" id="s-ba-user" placeholder="admin" autocomplete="off">
               </div>
               <div class="form-group">
-                <label id="s-ba-pass-label" data-i18n="settings.externalBaPass">Basic-auth password (leave blank to keep)</label>
+                <label for="s-ba-pass" id="s-ba-pass-label" data-i18n="settings.externalBaPass">Basic-auth password (leave blank to keep)</label>
                 <div class="input-group">
                   <input type="password" id="s-ba-pass" placeholder="••••••••" autocomplete="new-password">
-                  <button type="button" class="btn-eye" data-action="toggle-pw" data-target="s-ba-pass" aria-label="Toggle visibility">👁</button>
+                  <button type="button" class="btn-eye" data-action="toggle-pw" data-target="s-ba-pass" aria-label="Toggle visibility" data-i18n-label="ui.toggleSecret">👁</button>
                 </div>
               </div>
             </div>
@@ -646,7 +668,7 @@
 
             <!-- Bug 81: probe_resistance mode selector -->
             <div class="form-group">
-              <label data-i18n="settings.probeModeLabel">Probe Resistance Mode</label>
+              <label for="s-probe-mode" data-i18n="settings.probeModeLabel">Probe Resistance Mode</label>
               <select id="s-probe-mode">
                 <option value="bare"   data-i18n="settings.probeModeBare">Bare — probe_resistance (no secret, like reference)</option>
                 <option value="secret" data-i18n="settings.probeModeSecret">Secret — probe_resistance &lt;secret&gt;</option>
@@ -657,12 +679,12 @@
 
             <!-- secret input — only relevant for 'secret' mode -->
             <div class="form-group" id="probe-secret-group">
-              <label data-i18n="settings.probeSecretLabel">Probe Secret (min 8 chars)</label>
+              <label for="s-probe-secret" data-i18n="settings.probeSecretLabel">Probe Secret (min 8 chars)</label>
               <div class="input-pw-wrap">
                 <input type="password" id="s-probe-secret"
                        data-i18n-ph="settings.probeSecretPlaceholder"
                        placeholder="Enter probe secret" autocomplete="off" />
-                <button type="button" class="btn-eye" data-action="toggle-pw" data-target="s-probe-secret" aria-label="Toggle visibility">
+                <button type="button" class="btn-eye" data-action="toggle-pw" data-target="s-probe-secret" aria-label="Toggle visibility" data-i18n-label="ui.toggleSecret">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                 </button>
               </div>
@@ -673,9 +695,9 @@
         </div>
 
         <div class="card">
-          <div class="card-header" data-i18n="settings.subDomainTitle">Subscription Domain (Sub-ссылка)</div>
+          <div class="card-header" data-i18n="settings.subDomainTitle">Public domains and TLS</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.subDomainDesc">Optional dedicated domain for client subscription links (e.g. https://sub.example.com). Leave empty to serve sub-links from the panel domain. Caddy auto-provisions the TLS certificate.</p>
+            <p class="card-desc" data-i18n="settings.subDomainDesc">Use an optional dedicated domain for subscriptions. With no dedicated domain, subscriptions use the main domain.</p>
             <div class="form-row">
               <div class="form-group">
                 <label for="s-vpn-domain" data-i18n="settings.vpnDomainField">Публичный домен VPN</label>
@@ -687,7 +709,7 @@
               </div>
             </div>
             <div class="form-group">
-              <label data-i18n="settings.subDomainLabel">Sub base URL</label>
+              <label for="s-sub-base-url" data-i18n="settings.subDomainLabel">Sub base URL</label>
               <input type="text" id="s-sub-base-url" placeholder="https://sub.example.com" />
             </div>
             <div class="alert alert-warning">
@@ -707,7 +729,7 @@
           <div class="card-body">
             <p class="card-desc" data-i18n="settings.serverFlagDesc">Optional emoji/text prefix added to the display name of every config this server hands out (e.g. 🇷🇺 or 🇳🇱 RP). Shown in Shadowrocket, Happ, Karing/NekoBox/Throne, etc. Leave empty for no prefix. Bonus links are not touched — put a flag directly into the bonus link if you want one.</p>
             <div class="form-group">
-              <label data-i18n="settings.serverFlagLabel">Flag / prefix</label>
+              <label for="s-server-flag" data-i18n="settings.serverFlagLabel">Flag / prefix</label>
               <input type="text" id="s-server-flag" maxlength="32" placeholder="🇷🇺 RP"
                      data-i18n-ph="settings.serverFlagPlaceholder" />
             </div>
@@ -719,9 +741,9 @@
         <div class="card">
           <div class="card-header" data-i18n="settings.fakeSiteTitle">Fake site (masquerade)</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.fakeSiteDesc">The site shown to anyone who opens the server domain in a browser (camouflage for DPI/probes). Enter a full https:// URL to reverse-proxy a real site, or leave empty to serve the built-in default fake site. Changes rebuild Caddy automatically.</p>
+            <p class="card-desc" data-i18n="settings.fakeSiteDesc">Set the browser landing page for the main domain. An empty field uses the built-in page.</p>
             <div class="form-group">
-              <label data-i18n="settings.fakeSiteLabel">Fake site URL</label>
+              <label for="s-fake-site-url" data-i18n="settings.fakeSiteLabel">Fake site URL</label>
               <input type="text" id="s-fake-site-url" placeholder="https://www.bing.com"
                      data-i18n-ph="settings.fakeSitePlaceholder" />
             </div>
@@ -736,9 +758,9 @@
         <div class="card">
           <div class="card-header" data-i18n="settings.naivePortTitle">NaiveProxy Port</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.naivePortDesc">Change the HTTPS port for NaiveProxy. Reloads Caddy only — no service restart.</p>
+            <p class="card-desc" data-i18n="settings.naivePortDesc">Apply a new NaiveProxy HTTPS port in Caddy. Caddy may restart if the service is down.</p>
             <div class="form-group">
-              <label data-i18n="settings.naivePortLabel">Port (1–65535)</label>
+              <label for="s-naive-port" data-i18n="settings.naivePortLabel">Port (1–65535)</label>
               <input type="number" id="s-naive-port" min="1" max="65535" value="443" />
             </div>
             <div class="alert alert-warning">
@@ -754,12 +776,12 @@
           <div class="card-body">
             <p class="card-desc" data-i18n="settings.naiveTuningDesc">Анализ ничего не меняет. Применение валидирует Caddyfile, выполняет плавную перезагрузку только Caddy и откатывается при ошибке.</p>
             <div class="form-row">
-              <div class="form-group"><label data-i18n="settings.naiveTuningProfile">Профиль</label><select id="s-caddy-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
-              <div class="form-group"><label data-i18n="settings.naiveDialTimeout">Dial timeout, сек.</label><input id="s-caddy-dial-timeout" type="number" min="1" max="120" /></div>
+              <div class="form-group"><label for="s-caddy-profile" data-i18n="settings.naiveTuningProfile">Профиль</label><select id="s-caddy-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
+              <div class="form-group"><label for="s-caddy-dial-timeout" data-i18n="settings.naiveDialTimeout">Dial timeout, сек.</label><input id="s-caddy-dial-timeout" type="number" min="1" max="120" /></div>
             </div>
             <div class="form-row">
-              <div class="form-group"><label data-i18n="settings.naiveMaxIdle">Idle-соединения, всего</label><input id="s-caddy-max-idle" type="number" min="1" max="4096" /></div>
-              <div class="form-group"><label data-i18n="settings.naiveMaxIdleHost">Idle-соединения на хост</label><input id="s-caddy-max-idle-host" type="number" min="1" max="256" /></div>
+              <div class="form-group"><label for="s-caddy-max-idle" data-i18n="settings.naiveMaxIdle">Idle-соединения, всего</label><input id="s-caddy-max-idle" type="number" min="1" max="4096" /></div>
+              <div class="form-group"><label for="s-caddy-max-idle-host" data-i18n="settings.naiveMaxIdleHost">Idle-соединения на хост</label><input id="s-caddy-max-idle-host" type="number" min="1" max="256" /></div>
             </div>
             <div class="btn-row mt-2"><button class="btn btn-secondary" data-action="analyze-caddy-tuning" id="btn-analyze-caddy-tuning" data-i18n="settings.tuningAnalyze">Измерить и предложить</button><button class="btn btn-primary" data-action="apply-caddy-tuning" id="btn-apply-caddy-tuning" data-i18n="settings.tuningApply">Проверить и применить</button></div>
             <div id="caddy-tuning-msg" class="msg-inline hidden"></div><pre id="caddy-tuning-report" class="mini-log hidden"></pre>
@@ -778,17 +800,22 @@
         <div class="card">
           <div class="card-header" data-i18n="settings.mieruPortTitle">Mieru Port Range</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.mieruPortDesc">Choose a simple range or enter TCP and UDP bindings separately.</p>
-            <label><input type="checkbox" id="s-mieru-exact" /> <span data-i18n="settings.mieruExact">Separate TCP and UDP bindings</span></label>
-            <div class="form-row mt-2" id="s-mieru-simple">
-              <div class="form-group">
-                <label data-i18n="settings.mieruStartLabel">Start Port (1025–65535)</label>
-                <input type="number" id="s-mieru-start" min="1025" max="65535" value="2012" />
+            <p class="card-desc" data-i18n="settings.mieruPortDesc">Choose a single range or set TCP and UDP ports separately.</p>
+            <label><input type="checkbox" id="s-mieru-exact" /> <span data-i18n="settings.mieruExact">Separate TCP and UDP port lists</span></label>
+            <div id="s-mieru-simple">
+              <div class="form-row mt-2">
+                <div class="form-group">
+                  <label for="s-mieru-start" data-i18n="settings.mieruStartLabel">Start Port (1025–65535)</label>
+                  <input type="number" id="s-mieru-start" min="1025" max="65535" value="2012" />
+                </div>
+                <div class="form-group">
+                  <label for="s-mieru-end" data-i18n="settings.mieruEndLabel">End Port (1025–65535)</label>
+                  <input type="number" id="s-mieru-end" min="1025" max="65535" value="2022" />
+                </div>
               </div>
-              <div class="form-group">
-                <label data-i18n="settings.mieruEndLabel">End Port (1025–65535)</label>
-                <input type="number" id="s-mieru-end" min="1025" max="65535" value="2022" />
-              </div>
+              <label class="checkbox"><input type="checkbox" id="s-udp-enabled" />
+                <span data-i18n="settings.udpEnable">Enable UDP on the same range</span>
+              </label>
             </div>
             <div id="s-mieru-bindings" class="hidden">
               <div class="form-row mt-2">
@@ -818,8 +845,8 @@
             <div id="vless-not-installed">
               <div class="alert alert-warning"><strong>ℹ</strong> Xray ещё не установлен.</div>
               <div class="form-row">
-                <div class="form-group"><label>TCP-порт</label><input type="number" id="s-vless-port" min="1024" max="65535" value="8443" /></div>
-                <div class="form-group"><label>REALITY server name</label><input type="text" id="s-vless-server-name" readonly /></div>
+                <div class="form-group"><label for="s-vless-port">TCP-порт</label><input type="number" id="s-vless-port" min="1024" max="65535" value="8443" /></div>
+                <div class="form-group"><label for="s-vless-server-name">REALITY server name</label><input type="text" id="s-vless-server-name" readonly /></div>
               </div>
               <div class="alert alert-warning"><strong>⚠</strong> Установка добавляет отдельный сервис xray. Приватный ключ остаётся только на сервере.</div>
               <button class="btn btn-primary mt-2" data-action="install-vless" id="btn-install-vless">Установить VLESS REALITY</button>
@@ -855,16 +882,16 @@
               <h3>Оптимизация Xray/VLESS</h3>
               <p class="card-desc">Анализ работает только на чтение. Применение валидирует конфигурацию, перезапускает только Xray и автоматически откатывается при ошибке.</p>
               <div class="form-row">
-                <div class="form-group"><label>Профиль</label><select id="s-xray-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="latency">Latency</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
-                <div class="form-group"><label>TCP congestion control</label><select id="s-xray-congestion"><option value="">System default</option><option value="bbr">BBR</option><option value="cubic">Cubic</option></select></div>
+                <div class="form-group"><label for="s-xray-profile">Профиль</label><select id="s-xray-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="latency">Latency</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
+                <div class="form-group"><label for="s-xray-congestion">TCP congestion control</label><select id="s-xray-congestion"><option value="">System default</option><option value="bbr">BBR</option><option value="cubic">Cubic</option></select></div>
               </div>
               <div class="form-row">
-                <div class="form-group"><label>Keepalive idle, sec</label><input id="s-xray-keepalive-idle" type="number" min="30" max="7200" /></div>
-                <div class="form-group"><label>Keepalive interval, sec (0 = system)</label><input id="s-xray-keepalive-interval" type="number" min="0" max="600" /></div>
+                <div class="form-group"><label for="s-xray-keepalive-idle">Keepalive idle, sec</label><input id="s-xray-keepalive-idle" type="number" min="30" max="7200" /></div>
+                <div class="form-group"><label for="s-xray-keepalive-interval">Keepalive interval, sec (0 = system)</label><input id="s-xray-keepalive-interval" type="number" min="0" max="600" /></div>
               </div>
               <div class="form-row">
-                <div class="form-group"><label>TCP user timeout, ms (0 = system)</label><input id="s-xray-user-timeout" type="number" min="0" max="300000" /></div>
-                <div class="form-group"><label>Outbound domain strategy</label><select id="s-xray-domain-strategy"><option>AsIs</option><option>UseIP</option><option>UseIPv4</option><option>UseIPv6</option><option>UseIPv4v6</option><option>UseIPv6v4</option></select></div>
+                <div class="form-group"><label for="s-xray-user-timeout">TCP user timeout, ms (0 = system)</label><input id="s-xray-user-timeout" type="number" min="0" max="300000" /></div>
+                <div class="form-group"><label for="s-xray-domain-strategy">Outbound domain strategy</label><select id="s-xray-domain-strategy"><option>AsIs</option><option>UseIP</option><option>UseIPv4</option><option>UseIPv6</option><option>UseIPv4v6</option><option>UseIPv6v4</option></select></div>
               </div>
               <label class="checkbox"><input id="s-xray-tfo" type="checkbox" /> <span>TCP Fast Open</span></label>
               <label class="checkbox"><input id="s-xray-sniffing" type="checkbox" /> <span>Protocol sniffing (route-only)</span></label>
@@ -876,12 +903,12 @@
               <pre id="xray-tuning-report" class="mini-log hidden"></pre>
               <hr />
               <h3>VLESS XHTTP через Caddy</h3>
-              <p class="card-desc">Экспериментальный транспорт использует TLS основного домена и секретный URL. При ошибке Xray и Caddy откатываются вместе.</p>
+              <p class="card-desc" data-i18n="settings.xhttpDescription">XHTTP uses TLS on its configured domain. If applying changes fails, Xray and Caddy roll back together.</p>
               <div class="form-row">
-                <div class="form-group"><label>Домен TLS</label><input type="text" id="s-vless-xhttp-host" placeholder="vpn.example.com" /></div>
-                <div class="form-group"><label>Loopback-порт</label><input type="number" id="s-vless-xhttp-port" min="1024" max="65535" value="10443" /></div>
+                <div class="form-group"><label for="s-vless-xhttp-host">Домен TLS</label><input type="text" id="s-vless-xhttp-host" placeholder="vpn.example.com" /></div>
+                <div class="form-group"><label for="s-vless-xhttp-port">Loopback-порт</label><input type="number" id="s-vless-xhttp-port" min="1024" max="65535" value="10443" /></div>
               </div>
-              <div class="form-group"><label>Секретный path</label><input type="text" id="s-vless-xhttp-path" data-i18n-ph="settings.xhttpPathPlaceholder" placeholder="Uses the saved path or generates a new one" /></div>
+              <div class="form-group"><label for="s-vless-xhttp-path">Секретный path</label><input type="text" id="s-vless-xhttp-path" data-i18n-ph="settings.xhttpPathPlaceholder" placeholder="Uses the saved path or generates a new one" /></div>
               <label class="checkbox"><input type="checkbox" id="s-vless-xhttp-enabled" /> <span>Включить XHTTP</span></label>
               <button class="btn btn-primary mt-2" data-action="save-vless-xhttp" id="btn-save-vless-xhttp">Применить XHTTP</button>
               <div id="vless-xhttp-msg" class="msg-inline hidden"></div>
@@ -937,7 +964,7 @@
                 <strong>ℹ</strong> <span data-i18n="settings.hy2NotInstalled">Hysteria2 ещё не установлен на этом сервере.</span>
               </div>
               <div class="form-group">
-                <label data-i18n="settings.hy2PortLabel">UDP-порт (1–65535)</label>
+                <label for="s-hy2-port" data-i18n="settings.hy2PortLabel">UDP-порт (1–65535)</label>
                 <input type="number" id="s-hy2-port" min="1" max="65535" value="443" />
                 <p style="margin-top:4px;color:var(--text-secondary);font-size:12px" data-i18n="settings.hy2PortHint">По умолчанию 443/udp (рядом с Naive TCP/443). Можно изменить на 8443 и т.п.</p>
               </div>
@@ -954,26 +981,29 @@
               <button class="btn btn-secondary hidden mt-2" id="btn-hy2-live-auth" data-action="enable-hy2-live-auth" data-i18n="settings.hy2LiveAuth">Enable user updates without restarts</button>
               <p class="card-desc hidden" id="hy2-live-auth-active" data-i18n="settings.hy2LiveAuthActive">User changes no longer restart Hysteria2.</p>
               <div class="form-group">
-                <label data-i18n="settings.hy2PortLabel">UDP-порт (1–65535)</label>
+                <label for="s-hy2-port-installed" data-i18n="settings.hy2PortLabel">UDP-порт (1–65535)</label>
                 <input type="number" id="s-hy2-port-installed" min="1" max="65535" value="443" />
               </div>
               <div class="alert alert-warning">
                 <strong>⚠</strong> <span data-i18n="settings.hy2PortNote">Смена порта перезапустит Hy2. Клиенты должны обновить ссылки.</span>
               </div>
               <button class="btn btn-primary mt-2" data-action="change-hy2-port" data-i18n="settings.hy2ApplyPort">Применить порт Hy2</button>
+              <details class="settings-details">
+                <summary data-i18n="settings.componentMaintenance">Component maintenance</summary>
               <button class="btn btn-secondary mt-2" data-action="reinstall-hy2" data-i18n="settings.hy2Reinstall">Переустановить</button>
+              </details>
               <div id="hy2-port-msg" class="msg-inline hidden"></div>
               <hr />
               <h3>Оптимизация Hysteria2</h3>
               <p class="card-desc">Анализ ничего не меняет. Применение затрагивает только hysteria-server и откатывается при ошибке.</p>
               <div class="form-row">
-                <div class="form-group"><label>Профиль</label><select id="s-hy2-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="latency">Latency</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
-                <div class="form-group"><label>Congestion</label><select id="s-hy2-congestion"><option value="bbr">BBR</option><option value="reno">Reno</option></select></div>
+                <div class="form-group"><label for="s-hy2-profile">Профиль</label><select id="s-hy2-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="latency">Latency</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
+                <div class="form-group"><label for="s-hy2-congestion">Congestion</label><select id="s-hy2-congestion"><option value="bbr">BBR</option><option value="reno">Reno</option></select></div>
               </div>
               <div class="form-row">
-                <div class="form-group"><label>QUIC idle, сек.</label><input id="s-hy2-quic-idle" type="number" min="5" max="300" /></div>
-                <div class="form-group"><label>UDP idle, сек.</label><input id="s-hy2-udp-idle" type="number" min="10" max="600" /></div>
-                <div class="form-group"><label>Входящие потоки</label><input id="s-hy2-streams" type="number" min="64" max="8192" /></div>
+                <div class="form-group"><label for="s-hy2-quic-idle">QUIC idle, сек.</label><input id="s-hy2-quic-idle" type="number" min="5" max="300" /></div>
+                <div class="form-group"><label for="s-hy2-udp-idle">UDP idle, сек.</label><input id="s-hy2-udp-idle" type="number" min="10" max="600" /></div>
+                <div class="form-group"><label for="s-hy2-streams">Входящие потоки</label><input id="s-hy2-streams" type="number" min="64" max="8192" /></div>
               </div>
               <label class="checkbox"><input id="s-hy2-disable-pmtud" type="checkbox" /> <span>Отключить Path MTU Discovery</span></label>
               <div class="btn-row mt-2"><button class="btn btn-secondary" data-action="analyze-hy2-tuning" id="btn-analyze-hy2-tuning">Измерить и предложить</button><button class="btn btn-primary" data-action="apply-hy2-tuning" id="btn-apply-hy2-tuning">Проверить и применить</button></div>
@@ -1004,35 +1034,24 @@
               </div>
             </div>
             <div class="form-group">
-              <label data-i18n="settings.mtuLabel">MTU (1280–1400)</label>
+              <label for="s-mtu" data-i18n="settings.mtuLabel">MTU (1280–1400)</label>
               <input type="number" id="s-mtu" min="1280" max="1400" value="1400" />
             </div>
             <div class="form-row">
-              <div class="form-group"><label data-i18n="settings.mieruProfile">Профиль Mieru</label><select id="s-mieru-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
-              <div class="form-group"><label data-i18n="settings.mieruMultiplexing">Multiplexing клиентов</label><select id="s-mieru-multiplexing"><option value="MULTIPLEXING_LOW">Low</option><option value="MULTIPLEXING_MIDDLE">Middle</option><option value="MULTIPLEXING_HIGH">High</option></select></div>
-              <div class="form-group"><label data-i18n="settings.mieruTransport">Серверные bindings</label><select id="s-mieru-transport"><option value="TCP">TCP</option><option value="TCP_UDP">TCP + UDP</option></select></div>
+              <div class="form-group"><label for="s-mieru-profile" data-i18n="settings.mieruProfile">Профиль Mieru</label><select id="s-mieru-profile"><option value="conservative">Conservative</option><option value="balanced">Balanced</option><option value="throughput">Throughput</option><option value="custom">Custom</option></select></div>
+              <div class="form-group"><label for="s-mieru-multiplexing" data-i18n="settings.mieruMultiplexing">Multiplexing клиентов</label><select id="s-mieru-multiplexing"><option value="MULTIPLEXING_LOW">Low</option><option value="MULTIPLEXING_MIDDLE">Middle</option><option value="MULTIPLEXING_HIGH">High</option></select></div>
+              <div class="form-group"><label for="s-mieru-transport" data-i18n="settings.mieruTransport">Транспорт Mieru</label><select id="s-mieru-transport"><option value="TCP">TCP</option><option value="TCP_UDP">TCP + UDP</option></select></div>
             </div>
             <p class="card-desc" data-i18n="settings.mieruTuningDesc">Анализ ничего не меняет. Применение проверяет конфигурацию, перезапускает только Mieru и возвращает прежние параметры при ошибке.</p>
-            <div class="btn-row mt-2"><button class="btn btn-secondary" data-action="analyze-mieru-tuning" id="btn-analyze-mieru-tuning" data-i18n="settings.tuningAnalyze">Измерить и предложить</button><button class="btn btn-primary" data-action="apply-mieru-tuning" id="btn-apply-mieru-tuning" data-i18n="settings.tuningApply">Проверить и применить</button></div>
-            <div id="mieru-tuning-msg" class="msg-inline hidden"></div><pre id="mieru-tuning-report" class="mini-log hidden"></pre>
-            <button class="btn btn-primary mt-2" data-action="change-traffic-pattern" data-i18n="settings.applyPattern">Apply Pattern</button>
-            <div id="traffic-msg" class="msg-inline hidden"></div>
-          </div>
-        </div>
-
-        <div class="card" id="card-udp">
-          <div class="card-header" data-i18n="settings.udpTitle">UDP Mode (Mieru)</div>
-          <div class="card-body">
-            <p class="card-desc" data-i18n="settings.udpDesc">TCP-only is recommended and default. Enable UDP only if your network blocks TCP on Mieru ports. Requires full Mieru restart.</p>
-            <label class="checkbox" style="margin-bottom:12px">
-              <input type="checkbox" id="s-udp-enabled" />
-              <span data-i18n="settings.udpEnable">Enable UDP bindings alongside TCP</span>
-            </label>
-            <div class="alert alert-warning">
-              <strong>⚠</strong> <span data-i18n="settings.udpNote">UDP mode restarts Mieru. Test TCP first — it works on most networks.</span>
+            <div class="form-group mt-2">
+              <label for="mieru-apply-scope" data-i18n="settings.mieruApplyScope">Apply changes to</label>
+              <select id="mieru-apply-scope">
+                <option value="all" data-i18n="settings.mieruApplyAll">All tuning settings</option>
+                <option value="pattern" data-i18n="settings.mieruApplyPatternOnly">Only MTU and traffic pattern</option>
+              </select>
             </div>
-            <button class="btn btn-primary mt-2" data-action="change-udp-mode" data-i18n="settings.applyUdp">Apply UDP Setting</button>
-            <div id="udp-msg" class="msg-inline hidden"></div>
+            <div class="btn-row mt-2"><button class="btn btn-secondary" data-action="analyze-mieru-tuning" id="btn-analyze-mieru-tuning" data-i18n="settings.tuningAnalyze">Measure and recommend</button><button class="btn btn-primary" data-action="apply-mieru-tuning" id="btn-apply-mieru-tuning" data-i18n="settings.tuningApply">Review and apply</button></div>
+            <div id="mieru-tuning-msg" class="msg-inline hidden"></div><pre id="mieru-tuning-report" class="mini-log hidden"></pre>
           </div>
         </div>
 
@@ -1040,39 +1059,39 @@
         <div class="card" id="card-cascade">
           <div class="card-header" data-i18n="settings.cascadeTitle">Каскад / Relay</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.cascadeDesc">Настройка relay: трафик идёт через этот сервер (entry) на выходной сервер (exit), а затем в интернет. Mieru использует вариант B (mieru-client + redsocks + iptables) — провайдер видит только этот (entry) сервер.</p>
+            <p class="card-desc" data-i18n="settings.cascadeDesc">Перенаправляет трафик с этого сервера на выбранный выходной сервер. Для каскада Mieru панель управляет клиентом и маршрутизацией.</p>
             <label class="checkbox" style="margin-bottom:6px">
               <input type="checkbox" id="s-cascade-enabled" />
               <span data-i18n="settings.cascadeEnable">Включить каскад (relay)</span>
             </label>
             <p class="card-desc" style="margin:0 0 12px;font-size:12px;color:var(--text-muted)" data-i18n="settings.cascadeHy2Hint">ℹ Hysteria2 каскадируется автоматически через тот же Mieru-туннель (по владельцу процесса) — отдельный exit-адрес для Hy2 указывать не нужно. Достаточно заполнить Mieru exit ниже и включить эту галочку.</p>
             <div class="form-group">
-              <label data-i18n="settings.cascadeNaiveUpstreamLabel">Naive upstream URL</label>
+              <label for="s-cascade-naive-upstream" data-i18n="settings.cascadeNaiveUpstreamLabel">Naive upstream URL</label>
               <input type="text" id="s-cascade-naive-upstream" placeholder="https://user:pass@exit.server:443" />
               <small style="color:var(--text-muted);display:block;margin-top:4px" data-i18n="settings.cascadeNaiveUpstreamHint">Формат: https://user:pass@host:port (оставьте пустым, чтобы не каскадировать Naive)</small>
             </div>
             <div class="form-group">
-              <label data-i18n="settings.cascadeMieruHostLabel">Mieru exit host / IP</label>
+              <label for="s-cascade-mieru-host" data-i18n="settings.cascadeMieruHostLabel">Mieru exit host / IP</label>
               <input type="text" id="s-cascade-mieru-host" placeholder="exit.server или 203.0.113.10" />
               <small style="color:var(--text-muted);display:block;margin-top:4px" data-i18n="settings.cascadeMieruHostHint">Адрес выходной (EU) ноды, где установлен тот же скрипт. Оставьте пустым, чтобы не каскадировать Mieru.</small>
             </div>
             <div class="form-row">
               <div class="form-group">
-                <label data-i18n="settings.cascadeMieruPortStartLabel">Mieru exit port (start)</label>
+                <label for="s-cascade-mieru-port-start" data-i18n="settings.cascadeMieruPortStartLabel">Mieru exit port (start)</label>
                 <input type="number" id="s-cascade-mieru-port-start" min="1" max="65535" value="2012" />
               </div>
               <div class="form-group">
-                <label data-i18n="settings.cascadeMieruPortEndLabel">Mieru exit port (end)</label>
+                <label for="s-cascade-mieru-port-end" data-i18n="settings.cascadeMieruPortEndLabel">Mieru exit port (end)</label>
                 <input type="number" id="s-cascade-mieru-port-end" min="1" max="65535" value="2022" />
               </div>
             </div>
             <div class="form-row">
               <div class="form-group">
-                <label data-i18n="settings.cascadeMieruUserLabel">Mieru exit username</label>
+                <label for="s-cascade-mieru-user" data-i18n="settings.cascadeMieruUserLabel">Mieru exit username</label>
                 <input type="text" id="s-cascade-mieru-user" placeholder="user" />
               </div>
               <div class="form-group">
-                <label data-i18n="settings.cascadeMieruPassLabel">Mieru exit password</label>
+                <label for="s-cascade-mieru-pass" data-i18n="settings.cascadeMieruPassLabel">Mieru exit password</label>
                 <input type="password" id="s-cascade-mieru-pass" placeholder="••••••• (оставьте пустым, чтобы не менять)" />
               </div>
             </div>
@@ -1097,7 +1116,7 @@
         <div class="card" id="card-warp">
           <div class="card-header" data-i18n="settings.warpTitle">Cloudflare WARP (egress)</div>
           <div class="card-body">
-            <p class="card-desc" data-i18n="settings.warpDesc">Выводит весь исходящий трафик сервера через Cloudflare WARP, скрывая реальный IP сервера. Режим на весь сервер. Взаимоисключающий с каскадом: активен ровно один из трёх режимов — родной IP / каскад / WARP.</p>
+            <p class="card-desc" data-i18n="settings.warpDesc">Use Cloudflare WARP for outbound routing. WARP and the cascade cannot be used together.</p>
             <label class="checkbox">
               <input type="checkbox" id="s-warp-enabled" />
               <span data-i18n="settings.warpEnable">Включить WARP (egress)</span>
@@ -1107,7 +1126,7 @@
               <span data-i18n="settings.warpPersist">Добавить в автозагрузку (поднимать после перезагрузки). По умолчанию ВЫКЛ — безопаснее: после ребута WARP не поднимется сам, доступ к серверу гарантирован.</span>
             </label>
             <div class="msg-inline" style="margin-top:8px">
-              <strong>ℹ</strong> <span data-i18n="settings.warpSafeNote">SSH и порт панели НЕ заворачиваются в туннель — доступ к серверу сохраняется. В WARP идёт только исходящий прокси-трафик.</span>
+              <strong>ℹ</strong> <span data-i18n="settings.warpSafeNote">SSH and panel routing exceptions are intended to preserve administrative access.</span>
             </div>
             <div id="warp-cascade-lock" class="msg-inline hidden" style="margin-top:8px">
               <strong>⚠</strong> <span data-i18n="settings.warpCascadeLock">Каскад включён — сначала отключите каскад. WARP и каскад нельзя использовать одновременно.</span>
@@ -1128,10 +1147,12 @@
 
         <!-- Language selector card -->
         <div class="card">
-          <div class="card-header" data-i18n="settings.languageTitle">Interface Language</div>
+          <details class="settings-details">
+          <summary class="card-header" data-i18n="settings.languageTitle">Server language</summary>
           <div class="card-body">
             <p class="card-desc" data-i18n="settings.languageDesc">Select web-panel language. Choice is saved in browser.</p>
             <div class="form-group">
+              <label for="s-language-select" data-i18n="settings.languageTitle">Server language</label>
               <select id="s-language-select">
                 <option value="ru">🇷🇺 Русский</option>
                 <option value="en">🇬🇧 English</option>
@@ -1139,6 +1160,7 @@
             </div>
             <button class="btn btn-primary mt-2" data-action="change-language" data-i18n="settings.applyLanguage">Apply</button>
           </div>
+          </details>
         </div>
 
         <div class="card" id="card-maintenance">
@@ -1163,7 +1185,7 @@
                      data-i18n-ph="settings.currentPassword"
                      placeholder="Current password"
                      autocomplete="current-password"
-                     aria-label="Current password" />
+                     aria-label="Current password" data-i18n-label="ui.currentPassword" />
             </div>
             <div class="form-group">
               <label for="s-new-pass" data-i18n="settings.newPassword">New Password</label>
@@ -1171,7 +1193,7 @@
                      data-i18n-ph="settings.passwordTooShort"
                      placeholder="New password (min 8 chars)"
                      autocomplete="new-password"
-                     aria-label="New password" />
+                     aria-label="New password" data-i18n-label="ui.newPassword" />
             </div>
             <div class="form-group">
               <label for="s-new-pass2" data-i18n="settings.confirmPassword">Confirm New Password</label>
@@ -1179,7 +1201,7 @@
                      data-i18n-ph="settings.confirmPassword"
                      placeholder="Repeat new password"
                      autocomplete="new-password"
-                     aria-label="Confirm new password" />
+                     aria-label="Confirm new password" data-i18n-label="ui.confirmPassword" />
             </div>
             <button class="btn btn-primary" data-action="change-password" data-i18n="settings.changePassword">Change Password</button>
             <div id="pw-msg" class="msg-inline hidden"></div>
@@ -1222,127 +1244,127 @@
       <div class="card mt-4" id="card-backup">
         <div class="card-header" data-i18n="settings.backupTitle">Backup &amp; Restore</div>
         <div class="card-body">
-          <p class="card-desc" data-i18n="settings.backupDesc">
-            Export a full backup (all users + all settings) to a single file, or restore it on a fresh server.
-            If the new server uses the same domain (just point DNS to it), existing client keys keep working with no changes.
-          </p>
+          <p class="card-desc" data-i18n="settings.backupDesc">Create an encrypted copy of accounts and settings, or restore them from an existing file.</p>
           <div class="warn-box" data-i18n="settings.backupWarn">
             The downloaded backup is encrypted. Keep its separate passphrase safe: the panel cannot recover it.
           </div>
-          <div class="form-row mt-2">
-            <div class="form-group">
-              <label for="backup-admin-password" data-i18n="settings.backupAdminPasswordLabel">Current administrator password</label>
-              <input type="password" id="backup-admin-password" autocomplete="current-password" />
+          <details class="settings-details" open>
+            <summary data-i18n="settings.backupCreateSection">Create a backup</summary>
+            <div class="form-row mt-2">
+              <div class="form-group">
+                <label for="backup-admin-password" data-i18n="settings.backupAdminPasswordLabel">Current administrator password</label>
+                <input type="password" id="backup-admin-password" autocomplete="current-password" />
+              </div>
+              <div class="form-group">
+                <label for="backup-passphrase" data-i18n="settings.backupPassphraseLabel">New backup passphrase</label>
+                <input type="password" id="backup-passphrase" minlength="12" autocomplete="new-password" />
+              </div>
+              <div class="form-group">
+                <label for="backup-passphrase-confirm" data-i18n="settings.backupPassphraseConfirmLabel">Repeat backup passphrase</label>
+                <input type="password" id="backup-passphrase-confirm" minlength="12" autocomplete="new-password" />
+              </div>
+            </div>
+            <div class="btn-row mt-2">
+              <button class="btn btn-primary"   data-action="backup-export">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span data-i18n="settings.backupExport">Download encrypted backup</span>
+              </button>
+            </div>
+          </details>
+          <details class="settings-details">
+            <summary data-i18n="settings.backupRestoreSection">Restore a backup</summary>
+            <div class="btn-row mt-2">
+              <button class="btn btn-secondary" data-action="backup-import-pick">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span data-i18n="settings.backupPick">Choose backup file</span>
+              </button>
+              <input type="file" id="backup-file-input" accept="application/json,.json,.enc" style="display:none" />
+            </div>
+            <div id="backup-restore-controls" class="hidden">
+            <p class="card-desc" id="backup-selected-file" role="status"></p>
+            <div class="form-group mt-2 hidden" id="backup-unlock-group">
+              <label for="backup-unlock-passphrase" data-i18n="settings.backupUnlockPassphraseLabel">Passphrase for an encrypted backup being restored</label>
+              <input type="password" id="backup-unlock-passphrase" autocomplete="current-password" />
             </div>
             <div class="form-group">
-              <label for="backup-passphrase" data-i18n="settings.backupPassphraseLabel">New backup passphrase</label>
-              <input type="password" id="backup-passphrase" minlength="12" autocomplete="new-password" />
+              <label for="backup-restore-mode" data-i18n="settings.backupRestoreMode">Режим восстановления</label>
+              <select id="backup-restore-mode">
+                <option value="backup" data-i18n="settings.backupModeOriginal">Параметры из копии</option>
+                <option value="move" data-i18n="settings.backupModeMove">Прежние домены, IP нового сервера</option>
+                <option value="current" data-i18n="settings.backupModeCurrent">Текущий домен VPN и порты</option>
+              </select>
             </div>
-            <div class="form-group">
-              <label for="backup-passphrase-confirm" data-i18n="settings.backupPassphraseConfirmLabel">Repeat backup passphrase</label>
-              <input type="password" id="backup-passphrase-confirm" minlength="12" autocomplete="new-password" />
+              <button type="button" class="btn btn-secondary" data-action="backup-restore-preview" data-i18n="settings.backupPreview">Review backup</button>
+              <p class="card-desc" id="backup-restore-preview" role="status"></p>
+              <button type="button" class="btn btn-primary hidden" data-action="backup-restore-commit" data-i18n="settings.backupImport">Restore from backup</button>
             </div>
-          </div>
-          <div class="btn-row mt-2">
-            <button class="btn btn-primary"   data-action="backup-export">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span data-i18n="settings.backupExport">Download encrypted backup</span>
-            </button>
-            <button class="btn btn-secondary" data-action="backup-import-pick">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              <span data-i18n="settings.backupImport">Restore from backup</span>
-            </button>
-            <input type="file" id="backup-file-input" accept="application/json,.json,.enc" style="display:none" />
-          </div>
-          <div class="form-group mt-2">
-            <label for="backup-unlock-passphrase" data-i18n="settings.backupUnlockPassphraseLabel">Passphrase for an encrypted backup being restored</label>
-            <input type="password" id="backup-unlock-passphrase" autocomplete="current-password" />
-          </div>
-          <div class="form-group">
-            <label for="backup-restore-mode" data-i18n="settings.backupRestoreMode">Режим восстановления</label>
-            <select id="backup-restore-mode">
-              <option value="backup" data-i18n="settings.backupModeOriginal">Параметры из копии</option>
-              <option value="move" data-i18n="settings.backupModeMove">Прежние домены, IP нового сервера</option>
-              <option value="current" data-i18n="settings.backupModeCurrent">Текущий домен VPN и порты</option>
-            </select>
-          </div>
-          <div id="backup-import-msg" class="msg-inline hidden"></div>
+            <div id="backup-import-msg" class="msg-inline hidden" role="status"></div>
+          </details>
         </div>
       </div>
 
-      <div class="card mt-4">
-        <div class="card-header" data-i18n="settings.aboutTitle">About</div>
-        <div class="card-body about-grid">
-          <div>
-            <div class="info-list">
-              <div class="info-row"><span data-i18n="settings.panelVersion">Panel Version</span><span id="about-version">—</span></div>
-              <div class="info-row"><span data-i18n="settings.updateStatus">Updates</span><span id="update-status">—</span></div>
-              <button class="btn btn-secondary btn-sm mt-4" type="button" data-action="show-updates" data-i18n="updates.open">Open updates</button>
-              <div class="info-row"><span data-i18n="settings.product">Product</span><span>VertaFlux</span></div>
-              <div class="info-row"><span>GitHub</span><a href="https://github.com/arivano81/Panel-Naive-Mieru" target="_blank">arivano81/Panel-Naive-Mieru</a></div>
-            </div>
-          </div>
-          <div>
-            <h5 data-i18n="settings.clientApps">Client Applications</h5>
-            <div class="app-links">
-              <a href="https://github.com/KaringX/karing/releases"          target="_blank" class="app-link">📱 Karing (iOS / Android)</a>
-              <a href="https://github.com/KaringX/karing/releases"          target="_blank" class="app-link">🪟 Karing (Windows / macOS / Linux)</a>
-              <a href="https://apps.apple.com/app/shadowrocket/id932747118" target="_blank" class="app-link">📱 ShadowRocket (iOS — Naive)</a>
-              <a href="https://apps.apple.com/app/sing-box/id6451272673"    target="_blank" class="app-link">📱 Sing-box (iOS)</a>
-              <a href="https://github.com/SagerNet/sing-box/releases"       target="_blank" class="app-link">🤖 Sing-box (Android / Windows / Linux)</a>
-              <a href="https://github.com/klzgrad/naiveproxy/releases"      target="_blank" class="app-link">🛡 NaiveProxy CLI</a>
-            </div>
-          </div>
-        </div>
-      </div>
     </section>
 
     <!-- OpenFlux is deliberately separate from shared users and the primary VPN stack. -->
     <section id="page-openflux" class="content-page">
       <div class="page-header"><h3>OpenFlux</h3></div>
-      <div class="alert alert-info" style="margin-bottom:16px">
-        <strong>Изолированный дополнительный транспорт.</strong>
-        OpenFlux не входит в общих пользователей и Sub-ссылки, не изменяет конфиги основного
-        VPN-стека. Один профиль предназначен для одного одновременно активного клиента.
-      </div>
+      <div class="alert alert-info" style="margin-bottom:16px" data-i18n="openflux.intro">OpenFlux uses separate profiles. One profile supports one active client at a time.</div>
       <div class="card">
-        <div class="card-header">Компонент OpenFlux <span id="openflux-version"></span></div>
+        <div class="card-header"><span data-i18n="openflux.component">Компонент OpenFlux</span> <span id="openflux-version"></span></div>
         <div class="card-body">
           <div id="openflux-not-installed">
-            <p class="card-desc">Установка загрузит закреплённый и проверенный бинарник, но не откроет порт и не запустит службу.</p>
-            <button class="btn btn-primary" id="btn-openflux-install" data-action="openflux-install">Установить OpenFlux</button>
+            <p class="card-desc" data-i18n="openflux.installDesc">Установка загрузит закреплённый и проверенный бинарник, но не откроет порт и не запустит службу.</p>
+            <button class="btn btn-primary" id="btn-openflux-install" data-action="openflux-install" data-i18n="openflux.install">Установить OpenFlux</button>
           </div>
           <div id="openflux-installed" class="hidden">
-            <div class="alert alert-success"><strong>✓</strong> Компонент установлен. Каждый профиль запускается отдельно.</div>
+            <div class="alert alert-success" data-i18n="openflux.ready">✓ Компонент установлен. Каждый профиль запускается отдельно.</div>
             <div class="form-row">
-              <div class="form-group"><label>Имя профиля</label><input id="openflux-id" placeholder="phone" maxlength="32" /></div>
-              <div class="form-group"><label>TCP-порт</label><input id="openflux-port" type="number" min="1024" max="65535" value="18445" /></div>
-              <div class="form-group"><label>Публичный IP или домен</label><input id="openflux-host" placeholder="vpn.example.com" /></div>
+              <div class="form-group"><label for="openflux-id" data-i18n="openflux.profileId">Имя профиля</label><input id="openflux-id" placeholder="phone" maxlength="32" /></div>
+              <div class="form-group"><label for="openflux-port" data-i18n="openflux.tcpPort">TCP-порт</label><input id="openflux-port" type="number" min="1024" max="65535" value="18445" /></div>
+              <div class="form-group"><label for="openflux-host" data-i18n="openflux.host">Публичный IP или домен</label><input id="openflux-host" placeholder="vpn.example.com" /></div>
             </div>
-            <button class="btn btn-primary" id="btn-openflux-create" data-action="openflux-create">Создать остановленный профиль</button>
-            <p class="card-desc" style="margin-top:10px">Клиентский комплект хранится в <code>/root/openflux-&lt;id&gt;-client</code> и скачивается только после повторного подтверждения пароля администратора.</p>
-            <button class="btn btn-secondary mt-2" id="btn-openflux-update" data-action="openflux-update">Проверить / обновить компонент</button>
-            <button class="btn btn-danger mt-2" id="btn-openflux-uninstall" data-action="openflux-uninstall">Удалить компонент и профили</button>
+            <button class="btn btn-primary" id="btn-openflux-create" data-action="openflux-create" data-i18n="openflux.create">Создать остановленный профиль</button>
+            <p class="card-desc" style="margin-top:10px" data-i18n="openflux.bundleDesc">Клиентский комплект хранится в /root/openflux-&lt;id&gt;-client и скачивается только после повторного подтверждения пароля администратора.</p>
+            <details class="settings-details mt-2">
+              <summary data-i18n="openflux.maintenance">Обслуживание компонента</summary>
+              <p class="card-desc" data-i18n="openflux.maintenanceDesc">Новые версии устанавливаются на странице обновлений.</p>
+              <button class="btn btn-secondary mt-2" id="btn-openflux-update" data-action="openflux-update" data-i18n="openflux.repairComponent">Check or repair component</button>
+            <button class="btn btn-danger mt-2" id="btn-openflux-uninstall" data-action="openflux-uninstall" data-i18n="openflux.uninstall">Удалить компонент и профили</button>
+            </details>
           </div>
           <div id="openflux-msg" class="msg-inline hidden"></div>
         </div>
       </div>
-      <div class="form-group hidden" id="login-totp-group">
-        <label for="login-totp" data-i18n="login.totp">Authenticator code</label>
-        <input type="text" id="login-totp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
-               autocomplete="one-time-code" data-i18n-ph="login.totpPlaceholder"
-               placeholder="123456" aria-label="Authenticator code" />
-      </div>
+      <dialog class="modal users-import-dialog" id="openflux-auth-dialog" aria-labelledby="openflux-auth-title">
+        <form method="dialog" id="openflux-auth-form">
+          <div class="card-header" id="openflux-auth-title"></div>
+          <div class="card-body">
+            <p class="card-desc" id="openflux-auth-impact"></p>
+            <div class="form-group hidden" id="openflux-auth-confirm-group">
+              <label for="openflux-auth-confirm" data-i18n="openflux.confirmPhrase">Type UNINSTALL OPENFLUX</label>
+              <input id="openflux-auth-confirm" type="text" autocomplete="off" disabled pattern="UNINSTALL OPENFLUX" />
+            </div>
+            <div class="form-group">
+              <label for="openflux-auth-password" data-i18n="updates.password">Administrator password</label>
+              <input id="openflux-auth-password" type="password" maxlength="1024" autocomplete="current-password" required />
+            </div>
+            <div class="btn-row">
+              <button type="submit" class="btn btn-primary" value="confirm" data-i18n="openflux.confirm">Confirm</button>
+              <button type="submit" class="btn btn-secondary" value="cancel" formnovalidate data-i18n="updates.cancel">Cancel</button>
+            </div>
+          </div>
+        </form>
+      </dialog>
       <div class="card" id="openflux-profiles-card">
-        <div class="card-header">Профили <button class="btn btn-ghost btn-sm" data-action="openflux-refresh">Обновить</button></div>
+        <div class="card-header"><span data-i18n="openflux.profiles">Профили</span> <button class="btn btn-ghost btn-sm" data-action="openflux-refresh" data-i18n="openflux.refresh">Обновить</button></div>
         <div class="card-body table-wrap">
-          <table><thead><tr><th>Имя</th><th>Адрес</th><th>Порт</th><th>Состояние</th><th>Действия</th></tr></thead>
-            <tbody id="openflux-profiles"><tr><td colspan="5">Загрузка…</td></tr></tbody></table>
+          <table><thead><tr><th data-i18n="openflux.name">Имя</th><th data-i18n="openflux.address">Адрес</th><th data-i18n="openflux.port">Порт</th><th data-i18n="openflux.status">Состояние</th><th data-i18n="openflux.actions">Действия</th></tr></thead>
+            <tbody id="openflux-profiles"><tr><td colspan="5" data-i18n="openflux.loading">Загрузка…</td></tr></tbody></table>
         </div>
       </div>
       <div class="card">
-        <div class="card-header">Безопасный журнал <span id="openflux-log-title"></span></div>
-        <div class="card-body"><pre id="openflux-logs" class="log-output">Выберите «Журнал» у профиля.</pre></div>
+        <div class="card-header"><span data-i18n="openflux.logTitle">Журнал профиля</span> <span id="openflux-log-title"></span></div>
+        <div class="card-body"><pre id="openflux-logs" class="log-output" data-i18n="openflux.selectLog">Выберите «Журнал» у профиля.</pre></div>
       </div>
     </section>
 
@@ -1366,10 +1388,12 @@
               will not answer federation requests.
             </p>
             <div class="form-group">
-              <label data-i18n="federation.nodeTokenLabel">Node token</label>
+              <label for="s-federation-token" data-i18n="federation.nodeTokenLabel">Node token</label>
               <div class="input-with-btn">
-                <input type="text" id="s-federation-token" autocomplete="off"
+                <input type="password" id="s-federation-token" autocomplete="off"
                        data-i18n-ph="federation.nodeTokenPlaceholder" placeholder="not set" />
+                <button type="button" class="btn-eye" data-action="toggle-pw" data-target="s-federation-token"
+                        aria-label="Toggle visibility" data-i18n-label="ui.toggleSecret"><span aria-hidden="true">👁</span></button>
                 <button type="button" class="btn btn-secondary" data-action="gen-federation-token"
                         data-i18n="federation.generate">Generate</button>
                 <button type="button" class="btn btn-secondary" data-action="copy-federation-token"
@@ -1405,16 +1429,16 @@
 
             <hr style="border:none;border-top:1px solid var(--border);margin:16px 0">
             <div class="form-group">
-              <label data-i18n="federation.addName">Name (label)</label>
+              <label for="fed-new-name" data-i18n="federation.addName">Name (label)</label>
               <input type="text" id="fed-new-name" maxlength="64" placeholder="🇳🇱 NL-2" autocomplete="off" />
             </div>
             <div class="form-group">
-              <label data-i18n="federation.addUrl">Peer sub-domain URL</label>
+              <label for="fed-new-url" data-i18n="federation.addUrl">Peer sub-domain URL</label>
               <input type="text" id="fed-new-url" placeholder="https://sub.panel2.example.com" autocomplete="off" />
               <small class="form-hint" data-i18n="federation.addUrlHint">Use the peer's SUBSCRIPTION domain (Settings → Subscription Domain on that panel), e.g. https://sub.example.com — NOT its main/fake-site domain. Federation is served there next to /sub.</small>
             </div>
             <div class="form-group">
-              <label data-i18n="federation.addToken">That panel's node token</label>
+              <label for="fed-new-token" data-i18n="federation.addToken">That panel's node token</label>
               <input type="text" id="fed-new-token" placeholder="64-hex token" autocomplete="off" />
             </div>
             <button class="btn btn-primary mt-2" data-action="add-federation-node"
@@ -1476,7 +1500,7 @@
     <section id="page-logs" class="content-page">
       <div class="page-header">
         <h3 data-i18n="logs.title">Logs</h3>
-        <div class="btn-group">
+        <div class="btn-group log-sources">
           <button class="btn btn-ghost btn-sm active" data-action="load-logs" data-log-svc="caddy" id="log-btn-caddy" data-i18n="logs.naive">Naive</button>
           <button class="btn btn-ghost btn-sm"        data-action="load-logs" data-log-svc="mieru" id="log-btn-mieru" data-i18n="logs.mieru">Mieru</button>
           <button class="btn btn-ghost btn-sm"        data-action="load-logs" data-log-svc="hy2"   id="log-btn-hy2"   data-i18n="logs.hy2">Hy2</button>
@@ -1487,6 +1511,7 @@
       </div>
       <div class="card">
         <div class="log-toolbar">
+          <label class="visually-hidden" for="log-lines" data-i18n="logs.lineCount">Number of lines</label>
           <select id="log-lines">
             <option value="50"  data-i18n="logs.lines50">50 lines</option>
             <option value="100" selected data-i18n="logs.lines100">100 lines</option>
@@ -1538,6 +1563,17 @@
     <section id="page-clients" class="content-page">
       <div class="page-header"><h3 data-i18n="clients.title">Client compatibility</h3></div>
       <div class="card mb-3">
+        <div class="card-header" data-i18n="settings.clientApps">Client applications</div>
+        <div class="card-body app-links">
+          <a class="app-link" href="https://github.com/KaringX/karing/releases" target="_blank" rel="noopener noreferrer">Karing</a>
+          <a class="app-link" href="https://github.com/enfein/mieru/releases" target="_blank" rel="noopener noreferrer">Mieru</a>
+          <a class="app-link" href="https://github.com/klzgrad/naiveproxy/releases" target="_blank" rel="noopener noreferrer">NaiveProxy CLI</a>
+          <a class="app-link" href="https://apps.apple.com/app/shadowrocket/id932747118" target="_blank" rel="noopener noreferrer">Shadowrocket</a>
+          <a class="app-link" href="https://github.com/SagerNet/sing-box/releases" target="_blank" rel="noopener noreferrer">sing-box</a>
+          <a class="app-link" href="https://sing-box.sagernet.org/en/docs/clients/apple/" target="_blank" rel="noopener noreferrer">sing-box · Apple</a>
+        </div>
+      </div>
+      <div class="card mb-3">
         <div class="card-body">
           <p class="card-desc" data-i18n="clients.intro">Use the smart subscription when possible. Verification levels distinguish a real tunnel canary from format-only checks.</p>
           <div class="info-list">
@@ -1558,9 +1594,9 @@
               <th data-i18n="clients.notes">Notes</th>
             </tr></thead>
             <tbody>
-              <tr><td>Karing</td><td data-i18n="clients.smartSingbox">Smart sub-link → sing-box JSON</td><td>Naive · Mieru · Hy2 · VLESS</td><td><span class="badge badge-green">E2E</span> <span class="badge badge-blue">FORMAT</span></td><td data-i18n="clients.karingNote">Naive, Mieru and Hy2 were device-tested. VLESS is emitted, but REALITY/XHTTP must be re-tested on the target version.</td></tr>
+              <tr><td>Karing</td><td data-i18n="clients.smartSingbox">Smart sub-link → sing-box JSON</td><td>Naive · Mieru · Hy2 · VLESS</td><td><span class="badge badge-green">E2E</span> <span class="badge badge-blue">FORMAT</span></td><td><span data-i18n="clients.karingNote"></span> <a data-i18n="clients.karingHelp" href="https://github.com/arivano81/Panel-Naive-Mieru/blob/main/docs/troubleshooting.md#karing-и-vless-reality" target="_blank" rel="noopener noreferrer">REALITY setup</a></td></tr>
               <tr><td>Shadowrocket</td><td data-i18n="clients.smartBase64">Smart sub-link → base64 URI list</td><td>Naive · Mieru · Hy2 · VLESS</td><td><span class="badge badge-green">E2E</span> <span class="badge badge-blue">FORMAT</span></td><td data-i18n="clients.shadowrocketNote">Naive, Mieru and Hy2 were device-tested. VLESS is emitted, but REALITY/XHTTP must be re-tested on the target version.</td></tr>
-              <tr><td>sing-box</td><td data-i18n="clients.universalJson">Universal JSON</td><td>Naive · Mieru · Hy2 · VLESS</td><td><span class="badge badge-green">E2E</span></td><td data-i18n="clients.singboxNote">Official CLI validates the generated configuration in CI.</td></tr>
+              <tr><td>sing-box</td><td data-i18n="clients.universalJson">Universal JSON</td><td>Naive · Mieru · Hy2 · VLESS</td><td><span class="badge badge-blue">FORMAT</span></td><td data-i18n="clients.singboxNote">Official CLI validates the generated configuration in CI.</td></tr>
               <tr><td>NekoBox · Exclave · Throne</td><td data-i18n="clients.smartSingbox">Smart sub-link → sing-box JSON</td><td>Naive · Mieru · Hy2 · VLESS</td><td><span class="badge badge-blue">FORMAT</span></td><td data-i18n="clients.familyNote">User-Agent routing and JSON generation are tested; run a connection check on the target device.</td></tr>
               <tr><td>Xray</td><td>VLESS URI</td><td>VLESS REALITY</td><td><span class="badge badge-green">E2E</span></td><td data-i18n="clients.xrayNote">Official client is used by the Debian 13 REALITY canary.</td></tr>
               <tr><td>Mihomo</td><td>VLESS URI</td><td>VLESS XHTTP</td><td><span class="badge badge-green">E2E</span></td><td data-i18n="clients.mihomoNote">XHTTP transport is covered by an independent tunnel canary.</td></tr>
@@ -1586,7 +1622,7 @@
         <div class="card-body">
           <p class="text-muted" data-i18n="diagnostics.connectionHint">Checks access policy, identity, DNS/TLS, listener and service state without using or exposing credentials.</p>
           <div class="form-row">
-            <div class="form-group flex-1"><select id="diag-user"><option value="" data-i18n="diagnostics.selectUser">Select a user</option></select></div>
+            <div class="form-group flex-1"><label class="visually-hidden" for="diag-user" data-i18n="diagnostics.selectUser">Select a user</label><select id="diag-user"><option value="" data-i18n="diagnostics.selectUser">Select a user</option></select></div>
             <button class="btn btn-primary" data-action="diagnose-user" data-i18n="diagnostics.checkUser">Check user</button>
           </div>
           <div class="info-list mt-2" id="diag-user-result"><p class="text-muted">—</p></div>
@@ -1651,22 +1687,20 @@
         <div class="onboarding-kicker" data-i18n="onboarding.kicker">FIRST RUN</div>
         <h4 id="onboarding-title" data-i18n="onboarding.title">Welcome to VertaFlux</h4>
       </div>
-      <button class="modal-close" data-action="onboarding-later" aria-label="Remind me later">✕</button>
+      <button class="modal-close" data-action="onboarding-later" aria-label="Remind me later" data-i18n-label="onboarding.later">✕</button>
     </div>
     <div class="onboarding-progress" aria-hidden="true">
       <span class="active"></span><span></span><span></span>
     </div>
     <div class="modal-body">
       <section class="onboarding-step active" data-onboarding-step="0">
-        <div class="onboarding-symbol">01</div>
         <h3 data-i18n="onboarding.welcomeTitle">One panel, several connection methods</h3>
-        <p data-i18n="onboarding.welcomeText">NaiveProxy and Mieru are ready. Hysteria2, VLESS and OpenFlux remain opt-in and are never enabled automatically.</p>
+        <p data-i18n="onboarding.welcomeText">The dashboard shows installed services. You can enable additional protocols in settings.</p>
         <div class="onboarding-protocols">
           <span>NaiveProxy</span><span>Mieru</span><span>Hysteria2</span><span>VLESS</span><span>OpenFlux</span>
         </div>
       </section>
       <section class="onboarding-step" data-onboarding-step="1">
-        <div class="onboarding-symbol">02</div>
         <h3 data-i18n="onboarding.addressesTitle">Check the three server addresses</h3>
         <p data-i18n="onboarding.addressesText">The main domain carries proxy traffic, the panel domain opens administration, and the subscription domain distributes client configurations.</p>
         <div class="onboarding-facts">
@@ -1676,11 +1710,10 @@
         </div>
       </section>
       <section class="onboarding-step" data-onboarding-step="2">
-        <div class="onboarding-symbol">03</div>
         <h3 data-i18n="onboarding.securityTitle">Finish the administrator checklist</h3>
         <p data-i18n="onboarding.securityText">Keep the installation report offline, enable TOTP, create an encrypted backup, then add the first user.</p>
         <div class="onboarding-checklist">
-          <div><span data-i18n="onboarding.protectedAccess">Protected external access</span><strong id="onboarding-access">—</strong></div>
+          <div><span data-i18n="onboarding.protectedAccess">Public HTTPS access</span><strong id="onboarding-access">—</strong></div>
           <div><span data-i18n="onboarding.twoFactor">Two-factor authentication</span><strong id="onboarding-totp">—</strong></div>
           <div><span data-i18n="onboarding.backup">Encrypted backup</span><strong data-i18n="onboarding.recommended">Recommended</strong></div>
         </div>

@@ -167,5 +167,39 @@ const nativeExport = src.slice(src.indexOf("if (req.query.format === 'native')")
 ok(nativeExport.includes('readFileSync(resolvedMitaFile') && !nativeExport.includes('buildTrafficPattern('),
    'native GET uses the applied traffic pattern without re-generating server settings');
 
+
+const vm = require('node:vm');
+const bindingHelpers = require('../panel/server/mieruBindings');
+const route = src.match(/function changeMieruPorts\(req, res\) \{[\s\S]*?^\}/m)[0];
+const initial = { mieruPortStart: 2012, mieruPortEnd: 2013, udpEnabled: false };
+let applies = 0;
+const context = vm.createContext({
+  ...bindingHelpers, cfg: initial, saveConfig: () => true,
+  validateMieruPortAvailability() {}, applyMitaConfig() { applies++; return true; }, updateMieruFirewall() {},
+});
+const changePorts = vm.runInContext(route + '\nchangeMieruPorts', context);
+function applyPorts(body) {
+  const result = { statusCode: 200, status(code) { this.statusCode = code; return this; },
+    json(value) { this.body = value; return this; } };
+  changePorts({ body }, result);
+  return result;
+}
+const range = { portStart: 2012, portEnd: 2013, useRange: true };
+const preview = applyPorts({ ...range, udpEnabled: true, preview: true });
+ok(preview.body.changed && preview.body.bindings.some(item => item.protocol === 'UDP') &&
+   context.cfg === initial && applies === 0, 'UDP preview reports the new binding without applying it');
+ok(applyPorts({ ...range, udpEnabled: true }).body.changed && context.cfg.udpEnabled && applies === 1,
+   'a simple range and UDP apply together in one operation');
+ok(!applyPorts(range).body.changed && context.cfg.udpEnabled && applies === 1,
+   'older range callers preserve UDP and unchanged bindings do not restart Mita');
+ok(applyPorts({ ...range, udpEnabled: 'false' }).statusCode === 400 && applies === 1,
+   'non-boolean UDP values fail before applying');
+ok(applyPorts({ bindings: [{ protocol: 'UDP', port: 2042 }] }).body.changed &&
+   context.cfg.mieruPortBindings[0].port === 2042 && applies === 2,
+   'an explicit UDP-only binding is independent of the simple range');
+ok(applyPorts({ ...range, udpEnabled: false }).body.changed &&
+   !Object.hasOwn(context.cfg, 'mieruPortBindings') && !context.cfg.udpEnabled && applies === 3,
+   'switching back to a simple TCP-only range applies exactly once');
+
 console.log(`\nResult: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

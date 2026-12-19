@@ -75,7 +75,7 @@ for (const route of [
 ok(routes.includes("new Set(['start', 'stop', 'restart', 'reset'])"), 'action endpoint has an explicit allowlist');
 ok(!/caddy|mieru|hysteria|xray|warp|cascade/i.test(routes), 'OpenFlux routes cannot address the primary stack');
 ok(server.includes('registerOpenFluxRoutes(app, requireAuth, openFluxService,'), 'isolated routes are registered by the panel');
-ok(html.includes('id="page-openflux"') && html.includes('Изолированный дополнительный транспорт'),
+ok(html.includes('id="page-openflux"') && html.includes('data-i18n="openflux.intro"'),
   'OpenFlux is presented as a working isolated component');
 ok(html.includes('/root/openflux-&lt;id&gt;-client') && html.includes('подтверждения пароля администратора'),
   'UI explains the protected client bundle boundary');
@@ -87,7 +87,8 @@ ok(routes.includes('verifyAdminPassword(req.body.password)') && routes.includes(
   'secret bundle export requires password re-authentication and disables caching');
 ok(routes.includes('requireAuth, secretExportLimiter') && server.includes('openFluxSecretLimiter = rateLimit'),
   'secret export password attempts have a dedicated rate limit');
-ok(ui.includes("case 'openflux-bundle'") && ui.includes("prompt('Повторно введите пароль администратора панели:'"),
+ok(ui.includes("case 'openflux-bundle'") && ui.includes("confirmOpenFluxOperation(t('openflux.downloadBundle'), t('openflux.bundleImpact', { id }))") &&
+   /id="openflux-auth-password" type="password"/.test(html),
   'UI requires an explicit warning and administrator password before bundle export');
 ok(routes.includes('service.rotate(req.params.id)') && ui.includes("case 'openflux-rotate'"),
   'key rotation is exposed only through its confirmed isolated control');

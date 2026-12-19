@@ -4,19 +4,22 @@
 
 ![VertaFlux](docs/assets/vertaflux-cover.jpg)
 
-VertaFlux управляет личным или командным прокси-сервером. Администратор создаёт пользователя,
-выбирает для него протоколы и выдаёт одну ссылку подписки или QR-код. Панель управляет
-NaiveProxy, Mieru, Hysteria2 и VLESS REALITY / XHTTP. OpenFlux включается отдельно.
+VertaFlux — веб-панель для личного или командного прокси-сервера. Создайте пользователя,
+выберите протоколы и выдайте одну ссылку подписки или QR-код. Панель поддерживает NaiveProxy,
+Mieru, Hysteria2 и VLESS REALITY / XHTTP. OpenFlux включается отдельно.
+
+[Установка](#установка) · [Обновление](#обновление) · [Решения типичных ошибок](docs/troubleshooting.md)
+
+## Как это работает
 
 ```mermaid
 flowchart LR
-    admin["Администратор"] --> panel["VertaFlux"]
-    panel --> profile["Профиль и ссылка подписки"]
-    profile --> device["Устройство пользователя"]
-    device --> entry["Прокси на VPS"]
-    entry --> internet["Интернет"]
-    entry -. "При включённом каскаде" .-> exit["Выходной VPS"]
-    exit --> internet
+    panel["Панель VertaFlux"] -->|Подписка или QR| client["Клиент"]
+    panel -.->|Настройки| entry["Прокси-службы VPS"]
+    client ==>|Подключение| entry
+    entry ==>|Прямой выход| internet["Интернет"]
+    entry -.->|Каскад| exit["Выходной VPS"]
+    exit ==> internet
 ```
 
 ## Установка
@@ -49,13 +52,16 @@ sudo bash install.sh
 Подтверждение показывает затрагиваемую службу. Панель сверяет SHA-256 и обновляет один
 компонент за раз. Перед обновлением OpenFlux остановите его активные профили.
 
+![Раздел обновлений VertaFlux с версиями, кнопками обновления и предупреждениями о перезапуске](docs/assets/vertaflux-updates.jpg)
+*Раздел «Обновления» с примером доступных обновлений Mita и Hysteria2.*
+
 | Команда | Когда использовать |
 | --- | --- |
 | `sudo bash update.sh` | Обычное обновление с подтверждением. Возможны перезапуски служб. |
 | `sudo bash update.sh --panel-only -y` | Обновление веб-панели во время работы VPN. |
 | `sudo bash update.sh --dry-run` | Просмотр запланированных изменений. |
 | `sudo bash update.sh --status` / `--doctor` | Состояние установки и диагностика. |
-| `sudo bash update.sh --rollback [ID]` | Восстановление панели из резервной копии. ID берётся из `--status`. |
+| `sudo bash update.sh --rollback [ID]` | Восстановление из резервной копии с перезапуском служб. ID берётся из `--status`. |
 | `sudo bash update.sh --repair` | Восстановление конфигурации служб. |
 | `sudo bash update.sh --expose <домен>` / `--ssh-only` | Изменение режима доступа. |
 | `bash update.sh --help` | Полный список вариантов, включая `--force`. |
@@ -63,8 +69,9 @@ sudo bash install.sh
 ## Документация
 
 - [Руководство администратора](docs/admin-guide.md)
-- [Типичные ошибки и восстановление доступа через recover_access.sh](docs/troubleshooting.md)
+- [Диагностика и восстановление доступа](docs/troubleshooting.md) · [Ошибка REALITY в Karing](docs/troubleshooting.md#karing-и-vless-reality)
 - [Переход со старой панели Mieru](docs/legacy-mieru-migration.md)
+- [Ревизия функций и проверок](docs/feature-review.md)
 - [SECURITY.md](SECURITY.md) · [План развития](ROADMAP.md) · [Лицензия MIT](LICENSE)
 
 [Родительский проект](https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX)

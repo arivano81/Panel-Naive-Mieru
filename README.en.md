@@ -8,15 +8,18 @@ VertaFlux manages a personal or team proxy server. An administrator creates a us
 their protocols and shares a subscription URL or QR code. The panel manages NaiveProxy,
 Mieru, Hysteria2, and VLESS REALITY / XHTTP. OpenFlux is enabled separately.
 
+[Install](#install) · [Update](#update) · [Troubleshooting](docs/troubleshooting.md#english)
+
+## How it works
+
 ```mermaid
 flowchart LR
-    admin["Administrator"] --> panel["VertaFlux"]
-    panel --> profile["Profile and subscription"]
-    profile --> device["User device"]
-    device --> entry["Proxy on VPS"]
-    entry --> internet["Internet"]
-    entry -. "Optional cascade" .-> exit["Exit VPS"]
-    exit --> internet
+    panel["VertaFlux panel"] -->|Subscription or QR| client["Client"]
+    panel -.->|Configuration| entry["Proxy services on VPS"]
+    client ==>|Connection| entry
+    entry ==>|Direct egress| internet["Internet"]
+    entry -.->|Cascade| exit["Exit VPS"]
+    exit ==> internet
 ```
 
 ## Install
@@ -42,13 +45,16 @@ VertaFlux catalog offers a newer compatible build. The confirmation shows which 
 affected. The panel verifies SHA-256 and updates one component at a time. Stop active
 OpenFlux profiles before updating OpenFlux.
 
+![VertaFlux Updates page in Russian showing available versions, update buttons, and restart warnings](docs/assets/vertaflux-updates.jpg)
+*The Updates page showing example updates for Mita and Hysteria2.*
+
 | Command | Use |
 | --- | --- |
 | `sudo bash update.sh` | Interactive update. Services may restart. |
 | `sudo bash update.sh --panel-only -y` | Update the web panel while VPN clients are connected. |
 | `sudo bash update.sh --dry-run` | Preview planned changes. |
 | `sudo bash update.sh --status` / `--doctor` | Inspect the installation and run diagnostics. |
-| `sudo bash update.sh --rollback [ID]` | Restore a panel backup. Use `--status` to find the ID. |
+| `sudo bash update.sh --rollback [ID]` | Restore a backup and restart services. Use `--status` to find the ID. |
 | `sudo bash update.sh --repair` | Repair service configuration. |
 | `sudo bash update.sh --expose <domain>` / `--ssh-only` | Change the panel access mode. |
 | `bash update.sh --help` | See all operations, including `--force`. |
@@ -56,7 +62,8 @@ OpenFlux profiles before updating OpenFlux.
 ## Documentation
 
 - [Administration guide](docs/admin-guide.en.md)
-- [Troubleshooting and access recovery](docs/troubleshooting.md#english)
+- [Troubleshooting and access recovery](docs/troubleshooting.md#english) · [Karing REALITY error](docs/troubleshooting.md#karing-and-vless-reality)
+- [Feature review and test coverage in Russian](docs/feature-review.md)
 - [Security policy](SECURITY.md) · [Roadmap](ROADMAP.md) · [MIT license](LICENSE)
 
 [Parent project](https://github.com/cwash797-cmd/Panel-Naive-Mieru-by-RIXXX)

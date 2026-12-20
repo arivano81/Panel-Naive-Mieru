@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { isIP } = require('node:net');
 const path = require('node:path');
 
-const CADDY_PROXY_HEADER = 'X-VertaFlux-Proxy-Token';
+const CADDY_PROXY_HEADER = 'X-Vertaflux-Proxy-Token';
 const tokenHeader = CADDY_PROXY_HEADER.toLowerCase();
 const loopback = new Set(['127.0.0.1', '::ffff:127.0.0.1']);
 

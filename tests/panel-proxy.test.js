@@ -29,6 +29,7 @@ test('persistent Caddy credential is scoped to the installation and redacted in 
 });
 
 test('Express limits use only the authenticated single IP while old Caddy and local tools still work', async t => {
+  const reportValidation = t.mock.method(console, 'error', () => {});
   const secret = 'fixture session secret';
   const token = caddyProxyToken(secret);
   const app = express();
@@ -66,4 +67,5 @@ test('Express limits use only the authenticated single IP while old Caddy and lo
   assert.equal((await get('192.0.2.1', token)).status, 429);
   const otherClient = await get('2001:db8::1', token);
   assert.deepEqual(await otherClient.json(), { ip: '2001:db8::1', protocol: 'http', forwardedHeaders: ['x-forwarded-for'] });
+  assert.equal(reportValidation.mock.callCount(), 0);
 });

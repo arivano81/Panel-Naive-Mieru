@@ -185,6 +185,8 @@ test('available managed components have their own visible action and confirmatio
     ['updates-list', { setAttribute() {} }],
     ['updates-summary', {}],
     ['updates-job', { classList: { toggle() {} } }],
+    ['panel-update-seamless-row', { classList: { toggle(_name, hidden) { this.hidden = hidden; } } }],
+    ['panel-update-seamless', { checked: true }],
     ['panel-update-title', {}], ['panel-update-submit', {}], ['panel-update-impact', {}],
     ['panel-update-target', {}], ['panel-update-error', {}],
     ['panel-update-password', { value: 'old', focus() {} }],
@@ -224,4 +226,16 @@ test('available managed components have their own visible action and confirmatio
   assert.match(elements.get('panel-update-title').textContent, /Hysteria2/);
   assert.match(elements.get('panel-update-target').textContent, /2\.14\.0/);
   assert.equal(elements.get('panel-update-password').value, '');
+  assert.equal(elements.get('panel-update-seamless-row').classList.hidden, true);
+
+  caddy.available.managed = true;
+  await context.loadUpdates();
+  assert.match(elements.get('updates-list').innerHTML, /updates-apply-caddy/);
+  elements.set('updates-apply-caddy', { disabled: false });
+  context.openPanelUpdate('caddy');
+  assert.equal(elements.get('panel-update-seamless-row').classList.hidden, false);
+  assert.equal(elements.get('panel-update-seamless').checked, false);
+  elements.get('panel-update-seamless').checked = true;
+  context.updateCaddyImpact();
+  assert.equal(elements.get('panel-update-impact').textContent, translations.confirmCaddySeamless);
 });

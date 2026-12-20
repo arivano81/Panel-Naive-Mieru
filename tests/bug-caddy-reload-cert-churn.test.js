@@ -91,11 +91,13 @@ const lastActive = fn.lastIndexOf('isActive()');
 ok(lastActive > restartIdx,
    'service liveness is re-verified after the reload/restart step');
 
-function exerciseReload(states) {
+function exerciseReload(states, handover = false) {
   const commands = [];
   let lastState;
   const context = {
     lastCaddyError: '',
+    caddyHandoverPending: () => handover,
+    CADDY_HANDOVER_ACTIVE: 'handover in progress',
     validateCaddyfile: () => ({ ok: true }),
     collectCaddyError: () => '',
     execSync: command => {
@@ -111,6 +113,10 @@ function exerciseReload(states) {
   const result = vm.runInNewContext(`${fn}\napplyCaddyConfig()`, context);
   return { result, commands };
 }
+
+const handover = exerciseReload(['active'], true);
+ok(!handover.result.ok && !handover.commands.length,
+   'normal Caddy apply refuses to reload while the handover is in progress');
 
 const duringReload = exerciseReload(['active', 'reloading', 'active']);
 ok(duringReload.result.ok && !duringReload.commands.some(command => command.includes('restart')),

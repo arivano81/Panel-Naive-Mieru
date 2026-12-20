@@ -119,6 +119,7 @@ console.log('\n[7] Authenticated settings request and Caddy rollback');
     const sandbox = vm.createContext({
       app: { post: (_path, ...handlers) => { route = handlers; } },
       applyFileTransaction,
+      caddyHandoverPending: () => false,
       buildCaddyfile: tpl.renderPanelBlock,
       collectCaddyError: () => 'injected reload failure',
       configMatches: (file, content) => fs.readFileSync(file, 'utf8') === content,

@@ -154,7 +154,7 @@ async function drain(target) {
 }
 
 async function main() {
-  nft('table inet vf_test_input { chain input { type filter hook input priority filter; policy drop; } }');
+  nft('add table inet vf_test_input\nadd chain inet vf_test_input input { type filter hook input priority filter; policy drop; }');
   assert.throws(() => handoverCall('handover_firewall'));
   nft('delete table inet vf_test_input');
   handoverCall('handover_firewall');

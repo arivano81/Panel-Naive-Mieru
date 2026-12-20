@@ -20,6 +20,26 @@ function hasPublicVpnHost(value) {
   return !!dnsHost(host);
 }
 
+function normalizeAcmeEmail(value) {
+  const [local, host, extra] = (typeof value === 'string' ? value.trim() : '').split('@');
+  const dns = dnsHost(host);
+  return dns && extra === undefined && /^[a-z0-9_+.%=-]{1,64}$/i.test(local) ? `${local}@${dns}` : '';
+}
+
+function dedicatedSubscriptionHost(config) {
+  const address = String(config.subBaseUrl || '').trim().match(/^(?:https:\/\/)?([^\/:?#@]+)(?::443)?\/*$/i);
+  const host = address && dnsHost(address[1]);
+  return host && host !== dnsHost(config.domain) && (!config.exposePanel || host !== dnsHost(config.panelDomain)) ? host : '';
+}
+
+function subscriptionTlsSettings(mode = 'inherit', value = '') {
+  if (!['inherit', 'public', 'internal'].includes(mode)) throw new Error('Invalid subscription TLS mode');
+  if (typeof value !== 'string') throw new Error('Enter a valid subscription ACME email address');
+  const email = normalizeAcmeEmail(value);
+  if (!email && (mode === 'public' || value.trim())) throw new Error('Enter a valid subscription ACME email address');
+  return { subTlsMode: mode, subTlsEmail: email };
+}
+
 function endpointChanges(input, current) {
   const changes = {};
   if (input.domain !== undefined && input.domain !== current.domain) {
@@ -34,12 +54,9 @@ function endpointChanges(input, current) {
     }
   }
   if (input.adminEmail !== undefined && input.adminEmail !== current.adminEmail) {
-    const email = typeof input.adminEmail === 'string' ? input.adminEmail.trim() : '';
-    const [local, host, extra] = email.split('@');
-    const dns = dnsHost(host);
-    if (!dns || extra !== undefined || !/^[a-z0-9_+.%=-]{1,64}$/i.test(local))
-      throw new Error('Enter a valid ACME email address');
-    changes.adminEmail = `${local}@${dns}`;
+    const email = normalizeAcmeEmail(input.adminEmail);
+    if (!email) throw new Error('Enter a valid ACME email address');
+    changes.adminEmail = email;
   }
   if (input.subBaseUrl !== undefined && input.subBaseUrl !== current.subBaseUrl) {
     if (typeof input.subBaseUrl !== 'string') throw new Error('Enter an HTTPS subscription domain');
@@ -56,7 +73,16 @@ function endpointChanges(input, current) {
     if (admin && (admin === dnsHost(next.domain) || admin === sub))
       throw new Error('Use a separate DNS name for the public administration panel');
   }
+  if (Object.hasOwn(input, 'subTlsMode') || Object.hasOwn(input, 'subTlsEmail')) {
+    const mode = Object.hasOwn(input, 'subTlsMode') ? input.subTlsMode : current.subTlsMode;
+    const email = Object.hasOwn(input, 'subTlsEmail') ? input.subTlsEmail : current.subTlsEmail;
+    const tls = subscriptionTlsSettings(mode, email);
+    if (tls.subTlsMode !== 'inherit' && !dedicatedSubscriptionHost(next))
+      throw new Error('A separate HTTPS subscription domain is required for its own TLS mode');
+    for (const [key, value] of Object.entries(tls))
+      if (value !== (current[key] ?? (key === 'subTlsMode' ? 'inherit' : ''))) changes[key] = value;
+  }
   return changes;
 }
 
-module.exports = { endpointChanges, hasPublicVpnHost };
+module.exports = { endpointChanges, hasPublicVpnHost, dedicatedSubscriptionHost, subscriptionTlsSettings, normalizeAcmeEmail };

@@ -712,6 +712,19 @@
               <label for="s-sub-base-url" data-i18n="settings.subDomainLabel">Sub base URL</label>
               <input type="text" id="s-sub-base-url" placeholder="https://sub.example.com" />
             </div>
+            <div class="form-group">
+              <label for="s-sub-tls-mode" data-i18n="settings.subTlsMode">Subscription domain TLS</label>
+              <select id="s-sub-tls-mode" aria-describedby="s-sub-tls-help">
+                <option value="inherit" data-i18n="settings.subTlsInherit">Use the server setting</option>
+                <option value="public" data-i18n="settings.subTlsPublic">Public certificate from Let's Encrypt</option>
+                <option value="internal" data-i18n="settings.subTlsInternal">Caddy local authority</option>
+              </select>
+              <p class="form-hint" id="s-sub-tls-help" data-i18n="settings.subTlsHelp">Applies to a separate subscription domain.</p>
+            </div>
+            <div class="form-group hidden" id="s-sub-tls-email-group">
+              <label for="s-sub-tls-email" data-i18n="settings.subTlsEmail">Subscription ACME email</label>
+              <input type="email" id="s-sub-tls-email" maxlength="254" placeholder="admin@example.com" disabled />
+            </div>
             <div class="alert alert-warning">
               <strong>⚠</strong> <span data-i18n="settings.subDomainNote">Point an A-record for this host to this server's IP first, otherwise the TLS certificate cannot be issued.</span>
             </div>

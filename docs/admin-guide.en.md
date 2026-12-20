@@ -35,6 +35,12 @@ are preserved.
 Caddy reloads its configuration when the domains change. NaiveProxy and VLESS XHTTP clients
 may need to reconnect.
 
+For a dedicated subscription domain, choose **Public certificate from Let's Encrypt**
+in **Subscription domain TLS** and set its ACME email. This setting survives a Caddyfile
+rebuild and applies to the subscription hostname alone. Existing installations with
+global `internal` TLS adopt an existing dedicated Let's Encrypt issuer with its own
+valid contact from the live Caddyfile during panel startup.
+
 Select **Check certificates** in the domain settings to see whether the saved certificate and key
 match and whether Caddy is serving that certificate. For a saved domain without a pair, choose
 **Issue TLS** to retry Caddy's automatic ACME process. This can be used after fixing DNS.

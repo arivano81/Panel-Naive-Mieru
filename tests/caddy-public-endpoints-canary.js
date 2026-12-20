@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const { createServer } = require('node:http');
@@ -13,6 +13,7 @@ const tls = require('node:tls');
 const { setTimeout: delay } = require('node:timers/promises');
 const { render } = require('../panel/server/caddyTemplate');
 const { checkDnsTls } = require('../panel/server/networkDiagnostics');
+const { adoptSubscriptionTls, LETS_ENCRYPT } = require('../panel/server/subscriptionTls');
 
 const [binary, work] = process.argv.slice(2);
 const host = '127.0.0.1';
@@ -111,6 +112,36 @@ async function checkTopology(sub, exposePanel) {
   }
 }
 
+
+function checkSubscriptionIssuer() {
+  const base = { domain: vpn, subBaseUrl: 'https://' + subscription, panelDomain: admin,
+    exposePanel: true, webBasePath: 'canary-panel', adminEmail: 'internal' };
+  const expected = { ...base, subTlsMode: 'public', subTlsEmail: 'ops@vertaflux.test' };
+  const caddyfile = path.join(work, 'SubscriptionTls.Caddyfile');
+  const users = [{ username: 'canary', password: 'canary-password' }];
+  const policyFile = config => {
+    fs.writeFileSync(caddyfile, render(config, users));
+    const adapted = JSON.parse(execFileSync(binary, ['adapt', '--config', caddyfile, '--adapter', 'caddyfile'],
+      { encoding: 'utf8' }));
+    return adapted.apps.tls.automation.policies;
+  };
+  const prior = policyFile(base);
+  const updated = policyFile(expected);
+  const match = policy => policy.subjects?.includes(subscription);
+  for (const host of [vpn, admin]) {
+    const issuer = policies => policies.find(policy => policy.subjects?.includes(host))?.issuers;
+    assert.deepEqual(issuer(updated), issuer(prior), `TLS issuer for ${host} stays unchanged`);
+  }
+  assert.equal(prior.find(match).issuers[0].module, 'internal');
+  assert.deepEqual(updated.find(match).issuers, [{ module: 'acme', ca: LETS_ENCRYPT, email: expected.subTlsEmail }]);
+  assert.equal(adoptSubscriptionTls(base, binary, caddyfile), true);
+  assert.deepEqual(base, expected);
+  assert.deepEqual(policyFile(base), updated);
+  assert.equal(adoptSubscriptionTls(base, binary, caddyfile), false);
+  assert.equal(adoptSubscriptionTls({ ...base, subTlsMode: 'internal' }, binary, caddyfile), false);
+  console.log('Caddy adapted a dedicated public subscription issuer under a globally internal TLS configuration and preserved it on rebuild');
+}
+
 async function main() {
   fs.mkdirSync(path.join(work, 'site'));
   fs.writeFileSync(path.join(work, 'site', 'index.html'), 'CANARY_PUBLIC');
@@ -119,6 +150,7 @@ async function main() {
     await checkTopology(subscription, false);
     await checkTopology(vpn, false);
     await checkTopology(subscription, true);
+    checkSubscriptionIssuer();
   } finally {
     panel.close();
     echo.close();

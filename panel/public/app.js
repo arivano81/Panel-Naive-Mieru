@@ -227,6 +227,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const f = e.target.files && e.target.files[0];
     if (f) backupImportFile(f);
   });
+  for (const id of ['s-sub-base-url', 's-vpn-domain', 's-sub-tls-mode'])
+    el(id).addEventListener('input', syncSubscriptionTlsForm);
   el('backup-restore-mode').addEventListener('change', renderBackupRestorePreview);
   el('backup-unlock-passphrase').addEventListener('input', () => {
     if (backupRestore) backupRestore.preview = null;
@@ -2015,6 +2017,7 @@ async function loadSettings() {
     if (subBaseEl) subBaseEl.value = cfg.subBaseUrl || '';
     el('s-vpn-domain').value = cfg.domain || '';
     el('s-acme-email').value = cfg.adminEmail || '';
+    renderSubscriptionTlsForm(cfg);
     const flagEl = el('s-server-flag');
     if (flagEl) flagEl.value = cfg.serverFlag || '';   // v1.9.4
     const fakeSiteEl = el('s-fake-site-url');
@@ -2483,13 +2486,42 @@ async function applyCaddyTuning() {
 // v1.8.7: save the optional subscription base URL. Empty clears it (sub-links
 // then use the panel domain). On change the server rebuilds the Caddyfile so
 // Caddy provisions the sub-domain TLS cert + reverse_proxies /sub/* to the panel.
+function syncSubscriptionTlsForm() {
+  const sub = el('s-sub-base-url').value.trim().toLowerCase().replace(/^https:\/\//, '').replace(/(?::443)?\/*$/, '');
+  const main = el('s-vpn-domain').value.trim().toLowerCase().replace(/\.$/, '');
+  const mode = el('s-sub-tls-mode');
+  mode.disabled = !sub || sub.replace(/\.$/, '') === main;
+  const showContact = !mode.disabled && mode.value === 'public';
+  el('s-sub-tls-email-group').classList.toggle('hidden', !showContact);
+  el('s-sub-tls-email').disabled = !showContact;
+}
+
+function renderSubscriptionTlsForm(config) {
+  el('s-sub-tls-mode').value = config.subTlsMode || 'inherit';
+  el('s-sub-tls-email').value = config.subTlsEmail || '';
+  syncSubscriptionTlsForm();
+}
+
 async function saveSubBaseUrl() {
   const raw = (el('s-sub-base-url').value || '').trim();
   const domain = el('s-vpn-domain').value.trim();
   const adminEmail = el('s-acme-email').value.trim();
   const subChanged = raw !== (state.config?.subBaseUrl || '');
   const domainChanged = domain !== (state.config?.domain || '');
-  if (subChanged || domainChanged) {
+  const modeControl = el('s-sub-tls-mode');
+  const emailControl = el('s-sub-tls-email');
+  const body = { subBaseUrl: raw, domain, adminEmail };
+  if (!modeControl.disabled) {
+    body.subTlsMode = modeControl.value;
+    if (modeControl.value === 'public') {
+      if (!emailControl.value.trim() || !emailControl.validity.valid)
+        return showMsg('sub-base-url-msg', t('settings.subTlsInvalidEmail'), false);
+      body.subTlsEmail = emailControl.value.trim();
+    }
+  }
+  const tlsChanged = body.subTlsMode !== undefined && (body.subTlsMode !== (state.config?.subTlsMode || 'inherit') ||
+    (body.subTlsEmail !== undefined && body.subTlsEmail !== (state.config?.subTlsEmail || '')));
+  if (subChanged || domainChanged || tlsChanged) {
     const warnings = [
       t('settings.domainReloadWarning'),
       subChanged && t('settings.subDomainChangeConfirm'),
@@ -2500,12 +2532,13 @@ async function saveSubBaseUrl() {
   const btn = document.querySelector('[data-action="save-sub-base-url"]');
   setBtnBusy(btn, true);
   try {
-    await api('POST', '/api/config', { subBaseUrl: raw, domain, adminEmail }, { silent: true });
+    await api('POST', '/api/config', body, { silent: true });
     const config = await api('GET', '/api/config');
     state.config = config;
     el('s-vpn-domain').value = config.domain || '';
     el('s-acme-email').value = config.adminEmail || '';
     el('s-sub-base-url').value = config.subBaseUrl || '';
+    renderSubscriptionTlsForm(config);
     el('s-certificates').textContent = '';
     showMsg('sub-base-url-msg', t('settings.subDomainSaved') || 'Sub-домен сохранён', true);
     toast(t('settings.subDomainSaved') || 'Sub-домен сохранён', 'success');

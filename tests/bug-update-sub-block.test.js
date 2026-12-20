@@ -76,5 +76,45 @@ ok(!noSub.includes('sub.example.com {'),
 ok(withSub.includes('forward_proxy') && noSub.includes('forward_proxy'),
    'main forward_proxy block always present (Naive unaffected)');
 
+
+console.log('\n[4] subscription TLS policy is independent of the global issuer');
+const { endpointChanges } = require('../panel/server/publicEndpoints');
+const { mergeBackupConfig } = require('../panel/server/backupRestore');
+const { LETS_ENCRYPT } = require('../panel/server/subscriptionTls');
+const inherited = { ...base, adminEmail: 'internal', subBaseUrl: 'https://sub.example.com' };
+const publicRequest = { subTlsMode: 'public', subTlsEmail: 'ops@EXAMPLE.COM' };
+const policy = endpointChanges(publicRequest, inherited);
+ok(policy.subTlsMode === 'public' && policy.subTlsEmail === 'ops@example.com',
+   'config request validates and normalizes a dedicated ACME contact');
+const publicSub = { ...inherited, ...policy };
+const oldSite = tpl.renderSubBlock(inherited);
+const newSite = tpl.renderSubBlock(publicSub);
+ok(newSite.includes('dir ' + LETS_ENCRYPT) && newSite.includes('email ops@example.com') && !newSite.includes('tls internal'),
+   'public subscription TLS uses its own ACME issuer and email');
+ok(tpl.render(inherited, users).replace(oldSite, newSite) === tpl.render(publicSub, users),
+   'only the dedicated subscription site changes');
+ok(tpl.renderSubBlock({ ...publicSub, subTlsMode: 'internal' }).includes('tls internal'),
+   'operator may explicitly use the local CA');
+ok(tpl.renderSubBlock({ ...publicSub, subBaseUrl: '' }) === '',
+   'stored policy is dormant without a dedicated subscription domain');
+for (const [body, cfg] of [
+  [{ subTlsMode: 'unknown' }, inherited],
+  [{ subTlsMode: 'public' }, inherited],
+  [{ ...publicRequest, subTlsEmail: 'a@example.com\nissuer internal' }, inherited],
+  [publicRequest, { ...inherited, subBaseUrl: 'https://' + inherited.domain }],
+]) {
+  let rejected = false;
+  try { endpointChanges(body, cfg); } catch { rejected = true; }
+  ok(rejected, 'rejects invalid TLS mode, contact or shared subscription hostname');
+}
+ok(mergeBackupConfig(inherited, publicSub, 'backup').subTlsEmail === policy.subTlsEmail,
+   'restoring a new backup preserves the explicit contact');
+ok(mergeBackupConfig(publicSub, inherited, 'backup').subTlsMode === 'public',
+   'restoring an older backup for the same host preserves the live TLS mode');
+ok(!mergeBackupConfig(publicSub, { ...inherited, subBaseUrl: 'https://another.example.com' }, 'backup').subTlsMode,
+   'an old backup for a different host does not inherit the TLS override');
+ok(/subTlsMode:\s*cfg\.subTlsMode[\s\S]*subTlsEmail:\s*cfg\.subTlsEmail/.test(rebuild),
+   'updater and repair forward the persisted settings to the renderer');
+
 console.log(`\n${fail === 0 ? '\u2705' : '\u274c'} bug-update-sub-block: ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

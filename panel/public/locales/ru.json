@@ -654,7 +654,14 @@
     "xhttpEnableConfirm": "Включить VLESS XHTTP? Будут применены настройки Xray и Caddy.",
     "xhttpDisableConfirm": "Выключить VLESS XHTTP? Маршрут будет удалён из Xray и Caddy.",
     "xhttpEnabled": "XHTTP включён.",
-    "xhttpDisabled": "XHTTP выключен."
+    "xhttpDisabled": "XHTTP выключен.",
+    "subTlsMode": "TLS домена подписок",
+    "subTlsInherit": "Как на сервере",
+    "subTlsPublic": "Публичный сертификат Let’s Encrypt",
+    "subTlsInternal": "Внутренний центр Caddy",
+    "subTlsHelp": "Доступно для отдельного домена подписок. Публичный режим использует Let’s Encrypt независимо от TLS других доменов.",
+    "subTlsEmail": "Email ACME для домена подписок",
+    "subTlsInvalidEmail": "Введите действительный email для ACME домена подписок."
   },
   "monitoring": {
     "title": "Мониторинг",

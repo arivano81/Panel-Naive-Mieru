@@ -1,4 +1,6 @@
 'use strict';
+
+const { renderSubscriptionTls } = require('./subscriptionTls');
 /**
  * caddyTemplate.js — canonical Caddyfile renderer  v1.2.6
  *
@@ -218,7 +220,6 @@ function subHostFromCfg(cfg) {
 function renderSubBlock(cfg) {
   const host = subHostFromCfg(cfg);
   if (!host || host.toLowerCase().replace(/:443$/, '') === String(cfg.domain || '').toLowerCase()) return '';
-  const email     = String(cfg.adminEmail || '').trim();
   const panelPort = parseInt(cfg.panelPort, 10) || 3000;
   // v1.9.6: also expose the federation NODE endpoints on the sub domain. They are
   // public POSTs that are EACH individually hardened (bearer token, POST-only,
@@ -237,7 +238,7 @@ function renderSubBlock(cfg) {
 
 # ── v1.8.7 + v1.9.6 + v1.10.1: subscription domain (public /sub/* + federation → panel) ─
 ${host} {
-  tls ${email}
+${renderSubscriptionTls(cfg)}
   handle /sub/* {
     reverse_proxy 127.0.0.1:${panelPort}
   }

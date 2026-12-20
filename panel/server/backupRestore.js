@@ -3,7 +3,7 @@
 const { runConfigMigrations } = require('./configMigrations');
 const { readVlessProfiles } = require('./vlessProfiles');
 const { isIP } = require('node:net');
-const { hasPublicVpnHost } = require('./publicEndpoints');
+const { hasPublicVpnHost, dedicatedSubscriptionHost, subscriptionTlsSettings } = require('./publicEndpoints');
 const { normalizeMieruBindings } = require('./mieruBindings');
 
 const BACKUP_FORMAT = 'vertaflux-backup';
@@ -25,6 +25,7 @@ function validateBackup(backup) {
     if (backup.schema < 8) throw new Error('Unsupported backup schema for explicit Mieru bindings');
     normalizeMieruBindings(backup.config.mieruPortBindings);
   }
+  subscriptionTlsSettings(backup.config.subTlsMode, backup.config.subTlsEmail);
   if (!Array.isArray(backup.users)) throw new Error('Backup is missing its users list');
   for (const user of backup.users) {
     if (!user || typeof user !== 'object' || !user.id || !user.username || !user.passHash)
@@ -56,6 +57,13 @@ function mergeBackupConfig(current, backupConfig, domainMode) {
     incoming.panelHost = '127.0.0.1';
     incoming.panelPort = current.panelPort || 3000;
     incoming.exposePanel = false;
+  }
+  // Older backups have no subscription policy. Keep the configured policy when
+  // restoring one for the same dedicated host.
+  const currentSubHost = dedicatedSubscriptionHost(current);
+  if (!Object.hasOwn(incoming, 'subTlsMode') && Object.hasOwn(current, 'subTlsMode') &&
+      currentSubHost && currentSubHost === dedicatedSubscriptionHost(incoming)) {
+    Object.assign(incoming, subscriptionTlsSettings(current.subTlsMode, current.subTlsEmail));
   }
   incoming.version = current.version || incoming.version;
   for (const key of PATH_KEYS) if (current[key] !== undefined) incoming[key] = current[key];

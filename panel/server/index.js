@@ -77,6 +77,7 @@ const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { VLESS_PROFILES, validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
 const { endpointChanges, hasPublicVpnHost } = require('./publicEndpoints');
+const { adoptSubscriptionTls, renderSubscriptionTls } = require('./subscriptionTls');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
   hy2ClientId, authenticateHy2, readHy2OnlineClients } = require('./hy2Auth');
@@ -196,7 +197,9 @@ if (!applySnapshot) try {
 // Ordered config migrations replace scattered runtime backfills. Persist only
 // when a real config was loaded; never write the insecure emergency defaults.
 const configMigration = !applySnapshot && runConfigMigrations(cfg);
-if (configLoadedFromDisk && configMigration.changed) {
+const subscriptionTlsAdopted = configLoadedFromDisk &&
+  adoptSubscriptionTls(cfg, cfg.caddyBin || CADDY_BIN, cfg.caddyFile || CADDY_FILE);
+if (configLoadedFromDisk && (configMigration.changed || subscriptionTlsAdopted)) {
   const tmp = PANEL_CONFIG + '.migration-new';
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, PANEL_CONFIG);
@@ -612,6 +615,8 @@ function buildCaddyfile(config, users) {
       panelPort:          config.panelPort          || 3000,
       // v1.8.7: subscription sub-domain (public /sub/* → panel; TLS auto).
       subBaseUrl:         config.subBaseUrl          || '',
+      subTlsMode:         config.subTlsMode,
+      subTlsEmail:        config.subTlsEmail,
       xhttpRoute: buildManagedXhttpRoutes(config),
       caddyTuning: config.caddyTuning || {},
     }, naiveUsers);
@@ -705,7 +710,7 @@ function buildCaddyfile(config, users) {
       // node via https://<sub-domain>/api/federation/fetch. Bearer-token +
       // POST-only + 404-on-suspicious makes it safe to sit beside /sub.
       subBlock =
-`\n\n# ── v1.8.7 + v1.9.6 + v1.10.1: subscription domain (public /sub/* + federation → panel) ─\n${subHost} {\n  tls ${config.adminEmail || ''}\n  handle /sub/* {\n    reverse_proxy 127.0.0.1:${panelPort}\n  }\n  handle /api/federation/* {\n    reverse_proxy 127.0.0.1:${panelPort}\n  }\n  handle {\n    respond "Not found" 404\n  }\n}\n`;
+`\n\n# ── v1.8.7 + v1.9.6 + v1.10.1: subscription domain (public /sub/* + federation → panel) ─\n${subHost} {\n${renderSubscriptionTls(config)}\n  handle /sub/* {\n    reverse_proxy 127.0.0.1:${panelPort}\n  }\n  handle /api/federation/* {\n    reverse_proxy 127.0.0.1:${panelPort}\n  }\n  handle {\n    respond "Not found" 404\n  }\n}\n`;
     }
   }
 
@@ -2772,6 +2777,7 @@ function changePanelConfig(req, res) {
   // logged and must never block the save (the config is already persisted).
   const subChanged  = (cfg.subBaseUrl  || '') !== prevSubBase;
   const fakeChanged = (cfg.fakeSiteUrl || '') !== prevFake;
+  const subTlsChanged = Object.hasOwn(endpoints, 'subTlsMode') || Object.hasOwn(endpoints, 'subTlsEmail');
 
   // v1.11.1 (SELF-HEAL): the `prev !== new` guards above only rebuild the
   // Caddyfile when a value CHANGES. If config.json and the on-disk Caddyfile
@@ -2804,7 +2810,7 @@ function changePanelConfig(req, res) {
       // second build; fall back to a fresh build if the drift check threw.
       const result = hy2Candidate
         ? applyHy2DomainSwitch(previous, hy2Candidate, desiredCaddyfile || buildCaddyfile(cfg, getAllUsers()))
-        : saveAndApplyCaddySettings(previous, desiredCaddyfile);
+        : saveAndApplyCaddySettings(previous, desiredCaddyfile, { reloadOnly: subTlsChanged });
       if (!result.ok) return res.status(409).json(result);
       if (subChanged)
         console.log('[SUB] Caddy reloaded for subBaseUrl change ->', cfg.subBaseUrl || '(cleared)');

@@ -53,12 +53,18 @@ function addAdoptionPolicy(text, host, ratio) {
   if (start < 0 || end < 0) throw problem('unsupported_config');
   const sep = lines[start].endsWith('\r') ? '\r' : '';
   const directives = lines.slice(start + 1, end).filter(line => /^\s+tls(?:\s|$)/.test(line));
-  // The generated sites use a single-line tls directive with an ACME contact.
-  const tls = directives[0]?.match(/^(\s+tls\s+[^\s{}#]+)\s*$/)?.[1];
-  if (directives.length > 1 || (directives.length && !tls)) throw problem('unsupported_config');
-  const index = tls ? lines.indexOf(directives[0], start + 1) : start + 1;
-  lines.splice(index, tls ? 1 : 0, ...[tls || '  tls', '    on_demand',
-    `    renewal_window_ratio ${ratio.toFixed(12)}`, '  }'].map((line, i) => line + (i === 0 ? ' {' : '') + sep));
+  if (directives.length > 1) throw problem('unsupported_config');
+  const tls = directives[0];
+  const index = tls ? lines.indexOf(tls, start + 1) : start + 1;
+  const settings = ['    on_demand', `    renewal_window_ratio ${ratio.toFixed(12)}`];
+  if (tls && /^\s+tls(?:\s+[^\s{}#]+)?\s+\{\s*$/.test(tls)) {
+    // Preserve the subscription site's explicit ACME issuer and contact.
+    lines.splice(index + 1, 0, ...settings.map(line => line + sep));
+  } else {
+    const header = tls?.match(/^(\s+tls\s+[^\s{}#]+)\s*$/)?.[1];
+    if (tls && !header) throw problem('unsupported_config');
+    lines.splice(index, tls ? 1 : 0, ...[`${header || '  tls'} {`, ...settings, '  }'].map(line => line + sep));
+  }
   return lines.join('\n');
 }
 

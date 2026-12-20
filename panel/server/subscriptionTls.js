@@ -17,7 +17,7 @@ function renderSubscriptionTls(config) {
     '      email ' + subTlsEmail,
     '    }',
     '  }',
-  ].join('\\n');
+  ].join('\n');
 }
 
 function adapt(caddy, caddyfile) {

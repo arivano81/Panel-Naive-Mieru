@@ -89,7 +89,7 @@ ok(policy.subTlsMode === 'public' && policy.subTlsEmail === 'ops@example.com',
 const publicSub = { ...inherited, ...policy };
 const oldSite = tpl.renderSubBlock(inherited);
 const newSite = tpl.renderSubBlock(publicSub);
-ok(newSite.includes('dir ' + LETS_ENCRYPT) && newSite.includes('email ops@example.com') && !newSite.includes('tls internal'),
+ok(newSite.includes('\n    issuer acme {\n      dir ' + LETS_ENCRYPT) && newSite.includes('\n      email ops@example.com\n') && !newSite.includes('tls internal'),
    'public subscription TLS uses its own ACME issuer and email');
 ok(tpl.render(inherited, users).replace(oldSite, newSite) === tpl.render(publicSub, users),
    'only the dedicated subscription site changes');

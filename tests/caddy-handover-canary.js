@@ -48,7 +48,9 @@ function handoverCall(method) {
 }
 
 function nft(commands) {
-  execFileSync('/usr/sbin/nft',['-f','-'],{input:commands+'\n',stdio:['pipe','ignore','pipe']});
+  const file = path.join(tmp,'test-rules.nft');
+  fs.writeFileSync(file, commands+'\n');
+  execFileSync('/usr/sbin/nft',['-f',file],{stdio:['ignore','ignore','pipe']});
 }
 
 function config(listenPort, phase, authenticated) {

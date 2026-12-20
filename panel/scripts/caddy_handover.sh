@@ -36,8 +36,20 @@ handover_firewall() {
   ' <<< "$rules" >/dev/null
 }
 
+handover_rules() {
+  local file status=0
+  file=$(mktemp "$CADDY_HANDOVER_STATE/nft.XXXXXX") || return 1
+  if cat > "$file"; then
+    nft -f "$file" || status=$?
+  else
+    status=1
+  fi
+  rm -f -- "$file"
+  return "$status"
+}
+
 handover_setup_rules() {
-  nft -f - <<NFT
+  handover_rules <<NFT
 table inet $CADDY_HANDOVER_TABLE {
   chain input {
     type filter hook input priority -5; policy accept;
@@ -52,7 +64,7 @@ NFT
 }
 
 handover_shift() {
-  nft -f - <<NFT
+  handover_rules <<NFT
 add rule inet $CADDY_HANDOVER_TABLE incoming fib daddr type local tcp dport $1 tcp flags & (syn | ack) == syn ct state new counter redirect to :$CADDY_HANDOVER_PORT
 add rule inet $CADDY_HANDOVER_TABLE local ip daddr 127.0.0.10 tcp dport $1 meta skuid 0 return
 add rule inet $CADDY_HANDOVER_TABLE local fib daddr type local tcp dport $1 tcp flags & (syn | ack) == syn ct state new counter redirect to :$CADDY_HANDOVER_PORT
@@ -60,7 +72,7 @@ NFT
 }
 
 handover_return() {
-  nft -f - <<NFT
+  handover_rules <<NFT
 flush chain inet $CADDY_HANDOVER_TABLE incoming
 flush chain inet $CADDY_HANDOVER_TABLE local
 NFT

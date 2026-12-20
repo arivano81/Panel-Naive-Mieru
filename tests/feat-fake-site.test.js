@@ -37,8 +37,8 @@ ok(/const fakeChanged\s*=\s*\(cfg\.fakeSiteUrl \|\| ''\) !== prevFake/.test(serv
 // has drifted from the desired render. subChanged/fakeChanged must remain.
 ok(serverSrc.includes('if (subChanged || fakeChanged || driftHeal || Object.keys(endpoints).length)'),
    'rebuild fires when EITHER subBaseUrl OR fakeSiteUrl changed (v1.11.1: + driftHeal self-heal)');
-ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile\);/.test(serverSrc),
-   'rebuild applies the fresh Caddyfile through the settings transaction');
+ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile, \{ reloadOnly: subTlsChanged \}\);/.test(serverSrc),
+   'rebuild uses the settings transaction and restricts subscription TLS changes to a reload');
 ok(/\[FAKE\] Caddy reloaded for fakeSiteUrl change/.test(serverSrc),
    'logs the fake-site reload for observability');
 

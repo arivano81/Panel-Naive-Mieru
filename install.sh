@@ -782,6 +782,7 @@ write_caddyfile() {
   if [[ -f "$template_js" ]] && command -v node &>/dev/null; then
     caddyfile_content=$(\
       CADDY_TEMPLATE_JS="$template_js" \
+      CADDY_DB_PATH="$DB_PATH" \
       CADDY_USERS_JSON="$naive_users_json" \
       CADDY_ADMIN_EMAIL="$ADMIN_EMAIL" \
       CADDY_DOMAIN="$DOMAIN" \
@@ -800,9 +801,12 @@ write_caddyfile() {
       node -e '
         const E = process.env;
         const t = require(E.CADDY_TEMPLATE_JS);
+        const dir = require("node:path").dirname(E.CADDY_TEMPLATE_JS);
+        require(dir + "/panelProxy.js").loadSessionSecret(E.CADDY_DB_PATH);
         let users = [];
         try { users = JSON.parse(E.CADDY_USERS_JSON || "[]"); } catch (_) { users = []; }
         const cfg = {
+          dbPath:      E.CADDY_DB_PATH,
           adminEmail:  E.CADDY_ADMIN_EMAIL || "",
           domain:      E.CADDY_DOMAIN || "",
           subBaseUrl:  E.CADDY_SUB_BASE_URL || "",
@@ -951,7 +955,8 @@ ${probe_line}"
       'Блок внешней панели не сгенерирован — Caddyfile не будет заменён' \
       'External panel block was not generated — Caddyfile will not be replaced')"
   fi
-  local tmp_file="${CADDY_FILE}.new"
+  local tmp_file
+  tmp_file=$(mktemp "${CADDY_FILE}.new.XXXXXX")
   printf '%s\n' "$caddyfile_content" > "$tmp_file"
   mv "$tmp_file" "$CADDY_FILE"
   chmod 640 "$CADDY_FILE"

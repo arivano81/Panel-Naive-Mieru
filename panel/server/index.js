@@ -28,6 +28,7 @@ const helmet         = require('helmet');
 const morgan         = require('morgan');
 const rateLimit      = require('express-rate-limit');
 const { newCsrfToken, csrfProtection } = require('./csrf');
+const { configurePanelProxy, loadSessionSecret } = require('./panelProxy');
 const { readVpnUnitStates, buildVpnServiceStatus } = require('./vpnServiceStatus');
 const { generateSecret, verifyTotp, otpauthUrl } = require('./totp');
 const bcrypt         = require('bcryptjs');
@@ -2298,6 +2299,14 @@ app.post(`${HY2_AUTH_PATH}/:token`, (req, res, next) => {
     user => parseUserRow(user).protocols.includes('hy2') && userAccessActive(user)));
 });
 
+let sessionSecret;
+try { sessionSecret = loadSessionSecret(resolvedDb); }
+catch {
+  console.warn('[CONFIG] Could not load the persistent session secret');
+  sessionSecret = crypto.randomBytes(64).toString('hex');
+}
+configurePanelProxy(app, sessionSecret);
+
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
@@ -2327,18 +2336,6 @@ app.use(morgan(':date[iso] [HTTP] :method :url :status :response-time ms', {
 // this only matters for POST /api/backup/import.
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: false }));
-
-// Session
-let sessionSecret;
-const secretFile = path.join(path.dirname(resolvedDb), '.session_secret');
-try { sessionSecret = fs.readFileSync(secretFile, 'utf8').trim(); }
-catch {
-  sessionSecret = require('crypto').randomBytes(64).toString('hex');
-  try {
-    fs.mkdirSync(path.dirname(secretFile), { recursive: true });
-    fs.writeFileSync(secretFile, sessionSecret, { mode: 0o600 });
-  } catch {}
-}
 
 app.use(session({
   secret: sessionSecret,

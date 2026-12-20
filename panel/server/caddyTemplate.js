@@ -41,6 +41,7 @@ const crypto = require('crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { renderCaddyTuning } = require('./caddyTuning');
+const { CADDY_PROXY_HEADER, caddyProxyToken, readSessionSecret } = require('./panelProxy');
 
 // ── extractBcrypt() — BUG-155 ────────────────────────────────────────────────
 // Return a single valid bcrypt token ($2[aby]$NN$<53 chars>) from arbitrary
@@ -132,7 +133,17 @@ function sanitizeWebBasePath(raw) {
   return s;
 }
 
-function renderPanelBlock(cfg) {
+// Only upstreams addressed to the panel receive the installation's proxy token.
+function panelUpstream(port, token, matcher = '') {
+  const route = `reverse_proxy ${matcher}127.0.0.1:${port}`;
+  if (!token) return route;
+  return `${route} {
+      header_up ${CADDY_PROXY_HEADER} ${token}
+      header_up X-Forwarded-For {http.request.remote.host}
+    }`;
+}
+
+function renderPanelBlock(cfg, proxyToken) {
   const expose      = !!cfg.exposePanel;
   const panelDomain = String(cfg.panelDomain || '').trim();
   const email       = String(cfg.adminEmail || '').trim();
@@ -190,7 +201,7 @@ ${panelDomain} {
   redir /${webBasePath} /${webBasePath}/ 301
 
   handle_path /${webBasePath}/* {
-${basicAuthBlock}    reverse_proxy 127.0.0.1:${panelPort}
+${basicAuthBlock}    ${panelUpstream(panelPort, proxyToken)}
   }
 
   # Root and any path outside the secret base path → static stub (not a redirect)
@@ -217,7 +228,7 @@ function subHostFromCfg(cfg) {
   return raw.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
 }
 
-function renderSubBlock(cfg) {
+function renderSubBlock(cfg, proxyToken) {
   const host = subHostFromCfg(cfg);
   if (!host || host.toLowerCase().replace(/:443$/, '') === String(cfg.domain || '').toLowerCase()) return '';
   const panelPort = parseInt(cfg.panelPort, 10) || 3000;
@@ -240,10 +251,10 @@ function renderSubBlock(cfg) {
 ${host} {
 ${renderSubscriptionTls(cfg)}
   handle /sub/* {
-    reverse_proxy 127.0.0.1:${panelPort}
+    ${panelUpstream(panelPort, proxyToken)}
   }
   handle /api/federation/* {
-    reverse_proxy 127.0.0.1:${panelPort}
+    ${panelUpstream(panelPort, proxyToken)}
   }
   handle {
     respond "Not found" 404
@@ -257,6 +268,11 @@ function renderXhttpRoute(cfg) {
 }
 
 function render(cfg, naiveUsers) {
+  let proxyToken = '';
+  if (cfg.dbPath) {
+    try { proxyToken = caddyProxyToken(readSessionSecret(cfg.dbPath)); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
   const email      = (cfg.adminEmail  || '').trim();
   const domain     = (cfg.domain      || 'localhost').trim();
   const port       = cfg.naivePort   || 443;
@@ -389,6 +405,7 @@ function render(cfg, naiveUsers) {
       fields {
         request>uri delete
         request>headers>Referer delete
+        request>headers>${CADDY_PROXY_HEADER} delete
       }
     }
     level ERROR
@@ -425,6 +442,7 @@ function render(cfg, naiveUsers) {
       fields {
         request>uri delete
         request>headers>Referer delete
+        request>headers>${CADDY_PROXY_HEADER} delete
       }
     }
   }
@@ -439,13 +457,13 @@ ${authLines}
 
   @subscriptionHost host ${domain}
   route /sub/* {
-    reverse_proxy @subscriptionHost 127.0.0.1:${parseInt(cfg.panelPort, 10) || 3000}
+    ${panelUpstream(parseInt(cfg.panelPort, 10) || 3000, proxyToken, '@subscriptionHost ')}
     respond "Not found" 404
   }
 
 ${renderXhttpRoute(cfg)}${masqueradeBlock}
 }
-${renderPanelBlock(cfg)}${renderSubBlock(cfg)}`;
+${renderPanelBlock(cfg, proxyToken)}${renderSubBlock(cfg, proxyToken)}`;
 }
 
 module.exports = { render, renderPanelBlock, renderSubBlock, renderXhttpRoute, sanitizeWebBasePath };

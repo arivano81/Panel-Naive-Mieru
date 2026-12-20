@@ -5,6 +5,8 @@ const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const { createServer } = require('node:http');
+const express = require('../panel/node_modules/express');
+const rateLimit = require('../panel/node_modules/express-rate-limit');
 const http2 = require('node:http2');
 const { request } = require('node:https');
 const net = require('node:net');
@@ -12,6 +14,7 @@ const path = require('node:path');
 const tls = require('node:tls');
 const { setTimeout: delay } = require('node:timers/promises');
 const { render } = require('../panel/server/caddyTemplate');
+const { CADDY_PROXY_HEADER, configurePanelProxy, loadSessionSecret } = require('../panel/server/panelProxy');
 const { checkDnsTls } = require('../panel/server/networkDiagnostics');
 const { adoptSubscriptionTls, LETS_ENCRYPT } = require('../panel/server/subscriptionTls');
 const { addAdoptionPolicy } = require('../panel/server/tlsRenewal');
@@ -24,21 +27,27 @@ const admin = 'panel.vertaflux.test';
 const profilePath = '/sub/canary-token';
 const profile = JSON.stringify({ outbounds: [{ type: 'http', server: vpn, server_port: 443, tls: { enabled: true } }] });
 const panelPage = 'CANARY_PANEL';
-const panel = createServer((req, res) => {
-  if (req.url === profilePath) res.end(profile);
-  else res.end(panelPage);
+const dbPath = path.join(work, 'db.sqlite');
+const app = express();
+configurePanelProxy(app, loadSessionSecret(dbPath));
+app.use((req, res, next) => {
+  res.setHeader('X-Canary-Client-Ip', req.ip);
+  next();
 });
+app.get('/sub/rate-check', rateLimit({ limit: 2 }), (_req, res) => res.sendStatus(200));
+app.use((req, res) => res.end(req.url === profilePath ? profile : panelPage));
+const panel = createServer(app);
 const echo = net.createServer(socket => socket.pipe(socket));
 
-function httpsGet(servername, url = '/') {
+function httpsGet(servername, url = '/', { localAddress, headers } = {}) {
   return new Promise((resolve, reject) => {
-    const req = request({ host, servername, path: url, headers: { Host: servername },
+    const req = request({ host, servername, localAddress, path: url, headers: { ...headers, Host: servername },
       signal: AbortSignal.timeout(1500) }, async res => {
       try {
         res.setEncoding('utf8');
         let body = '';
         for await (const chunk of res) body += chunk;
-        resolve({ status: res.statusCode, body });
+        resolve({ status: res.statusCode, body, clientIp: res.headers['x-canary-client-ip'] });
       } catch (error) { reject(error); }
     });
     req.once('error', reject);
@@ -67,7 +76,7 @@ async function checkTunnel(profileBody) {
 async function checkTopology(sub, exposePanel) {
   const site = path.join(work, 'site');
   const cfg = { domain: vpn, subBaseUrl: `https://${sub}`, panelDomain: admin, exposePanel,
-    webBasePath: 'canary-panel', adminEmail: 'admin@vertaflux.test', panelPort: panel.address().port,
+    dbPath, webBasePath: 'canary-panel', adminEmail: 'admin@vertaflux.test', panelPort: panel.address().port,
     fakeSiteDir: site, panelStubPage: path.join(site, 'index.html'), logFile: path.join(work, 'access.log') };
   const caddyfile = path.join(work, 'Public.Caddyfile');
   // Use only the fixture certificate and echo server in this isolated runner.
@@ -83,22 +92,41 @@ async function checkTopology(sub, exposePanel) {
   try {
     let fetched;
     for (let attempt = 0; attempt < 30; attempt++) {
-      try { fetched = await httpsGet(sub, profilePath); break; }
+      try { fetched = await httpsGet(sub, profilePath, { localAddress: '127.0.0.2' }); break; }
       catch (error) {
         if (error.code !== 'ECONNREFUSED' || caddy.exitCode !== null) throw error;
         await delay(100);
       }
     }
-    assert.deepEqual(fetched, { status: 200, body: profile });
-    assert.deepEqual(await httpsGet(vpn), { status: 200, body: 'CANARY_PUBLIC' });
+    assert.deepEqual(fetched, { status: 200, body: profile, clientIp: '127.0.0.2' });
+    assert.deepEqual(await httpsGet(vpn), { status: 200, body: 'CANARY_PUBLIC', clientIp: undefined });
     for (const [server, url] of [[vpn, '/canary-panel/'], [sub, '/api/me']]) {
       const { status, body } = await httpsGet(server, url);
       assert.equal(status, 404);
       assert.ok(!body.includes(panelPage));
     }
-    const adminPage = await httpsGet(admin, '/canary-panel/');
+    const adminPage = await httpsGet(admin, '/canary-panel/', { localAddress: '127.0.0.2' });
     assert.equal(adminPage.status, exposePanel ? 200 : 404);
     assert.equal(adminPage.body.includes(panelPage), exposePanel);
+    if (sub !== vpn) {
+      const federated = await httpsGet(sub, '/api/federation/canary', { localAddress: '127.0.0.3' });
+      assert.equal(federated.clientIp, '127.0.0.3');
+    }
+    if (exposePanel) {
+      for (let i = 0; i < 3; i++) {
+        const response = await httpsGet(sub, '/sub/rate-check', {
+          localAddress: '127.0.0.2',
+          headers: { 'X-Forwarded-For': '192.0.2.' + (10 + i), [CADDY_PROXY_HEADER]: 'foreign token' },
+        });
+        assert.equal(response.clientIp, '127.0.0.2');
+        assert.equal(response.status, i < 2 ? 200 : 429);
+      }
+      const other = await httpsGet(sub, '/sub/rate-check', { localAddress: '127.0.0.3' });
+      assert.equal(other.clientIp, '127.0.0.3');
+      assert.equal(other.status, 200);
+      assert.equal(adminPage.clientIp, '127.0.0.2');
+      console.log('Official Caddy passed per-client rate limits for two addresses');
+    }
     const endpoints = await checkDnsTls(cfg, { resolver: { resolve4: async () => [host], resolve6: async () => [] } });
     assert.equal(endpoints.length, new Set([vpn, sub, ...(exposePanel ? [admin] : [])]).size);
     assert.ok(endpoints.every(item => item.dnsOk && item.certificate.ok && item.localCertificate.ok && item.sameCertificate));

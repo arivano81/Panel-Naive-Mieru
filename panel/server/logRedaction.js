@@ -2,7 +2,7 @@
 
 const { format } = require('node:util');
 const REDACTED = '[REDACTED]';
-const secretKeys = 'auth|password|passwd|passHash|token|sub_token|secret|private[_-]?key|public[_-]?key|encryption[_-]?key|shortIds?|probeSecret|vlessUuid|uuid';
+const secretKeys = 'x-vertaflux-proxy-token|auth|password|passwd|passHash|token|sub_token|secret|private[_-]?key|public[_-]?key|encryption[_-]?key|shortIds?|probeSecret|vlessUuid|uuid';
 const jsonSecret = new RegExp(`("(?:${secretKeys})"\\s*:\\s*)(?:"(?:\\\\.|[^"\\\\])*"|\\[[^\\]]*\\])`, 'gi');
 const plainSecret = new RegExp(`(\\b(?:${secretKeys})[ \\t]*[:=][ \\t]*)(?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|[^\\s,;}]+)`, 'gi');
 
@@ -14,6 +14,7 @@ function redactLogText(value) {
   text = text.replace(/\b(vless:\/\/)[0-9a-f-]{36}(?=@)/gi, '$1[REDACTED_UUID]');
   text = text.replace(/\b((?:naive\+)?https?:\/\/)[^\s/@<>"']+@/gi, `$1${REDACTED}@`);
   text = text.replace(/\b(hy2|hysteria2|mierus?|trojan|ss|vmess):\/\/[^\s<>"']+/gi, `$1://${REDACTED}`);
+  text = text.replace(/(\bheader_up[ \t]+X-VertaFlux-Proxy-Token[ \t]+)[a-f0-9]{64}\b/gi, '$1[REDACTED]');
   text = text.replace(/(\bbasic_auth[ \t]+)(?!bcrypt\b|scrypt\b)\S+[ \t]+(?:"(?:\\.|[^"\\])*"|\S+)/gi, `$1${REDACTED}`);
   text = text.replace(/\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}(?![./A-Za-z0-9])/g, REDACTED);
   text = text.replace(/((?:\/|%2f)(?:s|%[57]3)(?:u|%[57]5)(?:b|%[46]2)(?:\/|%2f))[^/?#\s"'<>]+/gi, '$1[REDACTED_TOKEN]');

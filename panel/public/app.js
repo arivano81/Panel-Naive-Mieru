@@ -238,6 +238,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ── Login form ────────────────────────────────────────────────
   document.getElementById('login-form').addEventListener('submit', handleLogin);
   el('panel-update-form').addEventListener('submit', submitPanelUpdate);
+  el('panel-update-seamless').addEventListener('change', updateCaddyImpact);
   el('panel-update-dialog').addEventListener('close', () => { el('panel-update-password').value = ''; });
   el('panel-update-dialog').addEventListener('cancel', event => {
     if (el('panel-update-submit').disabled) event.preventDefault();
@@ -569,7 +570,8 @@ function renderPanelUpdate(job) {
   if (job) {
     const group = updateLabels[job.kind]?.job || 'componentJob';
     const id = Object.keys(componentUpdateKinds).find(id => componentUpdateKinds[id] === job.kind);
-    label.textContent = t(`updates.${group}.${job.status}`, {
+    const status = job.seamless && job.status === 'running' ? 'seamlessRunning' : job.status;
+    label.textContent = t(`updates.${group}.${status}`, {
       component: t(`updates.component.${id}`), version: job.version, previous: job.fromVersion
     });
   }
@@ -600,10 +602,17 @@ async function monitorPanelUpdate() {
     panelUpdateTimer = setTimeout(monitorPanelUpdate, 2500);
 }
 
+function updateCaddyImpact() {
+  const confirm = el('panel-update-seamless').checked ? 'confirmCaddySeamless' : 'confirmCaddy';
+  el('panel-update-impact').textContent = t('updates.' + confirm);
+}
+
 function openPanelUpdate(kind) {
   const target = updateOffers[kind];
   if (!target || el(`updates-apply-${kind}`)?.disabled) return;
   confirmedPanelUpdate = { kind, ...target };
+  el('panel-update-seamless-row').classList.toggle('hidden', kind !== 'caddy');
+  el('panel-update-seamless').checked = false;
   const labels = updateLabels[kind];
   const id = Object.keys(componentUpdateKinds).find(id => componentUpdateKinds[id] === kind);
   const title = t('updates.confirmTitle', { component: t(`updates.component.${id}`) });
@@ -630,7 +639,9 @@ async function submitPanelUpdate(event) {
   sessionStorage.setItem('vertaflux-panel-update', '1');
   try {
     const { job } = await api('POST', `/api/updates/${confirmedPanelUpdate.kind}`,
-      { commit: confirmedPanelUpdate.commit, password }, { silent: true });
+      { commit: confirmedPanelUpdate.commit, password,
+        seamless: confirmedPanelUpdate.kind === 'caddy' && el('panel-update-seamless').checked },
+      { silent: true });
     el('panel-update-dialog').close();
     renderPanelUpdate(job);
     monitorPanelUpdate();

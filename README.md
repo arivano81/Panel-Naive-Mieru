@@ -1,6 +1,6 @@
 # VertaFlux
 
-[English](README.en.md) · [Версия 1.23.19](VERSION) · [Журнал изменений](CHANGELOG.md)
+[English](README.en.md) · [Версия 1.23.20](VERSION) · [Журнал изменений](CHANGELOG.md)
 
 ![VertaFlux](docs/assets/vertaflux-cover.jpg)
 
@@ -51,6 +51,7 @@ sudo bash install.sh
 Кнопка появляется при наличии более новой совместимой сборки из каталога VertaFlux.
 Подтверждение показывает затрагиваемую службу. Панель сверяет SHA-256 и обновляет один
 компонент за раз. Перед обновлением OpenFlux остановите его активные профили.
+В карточке Caddy можно включить [сохранение активных NaiveProxy-подключений](docs/caddy-handover.md).
 
 ![Раздел обновлений VertaFlux с версиями, кнопками обновления и предупреждениями о перезапуске](docs/assets/vertaflux-updates.jpg)
 *Раздел «Обновления» с примером доступных обновлений Mita и Hysteria2.*

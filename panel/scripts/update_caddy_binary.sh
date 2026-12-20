@@ -15,6 +15,11 @@ REGISTRY=/etc/vertaflux/components.json
 
 die() { echo "[CADDY UPDATE] ERROR: $*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die 'run as root'
+seamless=false
+if [[ "${1:-}" == --seamless ]]; then
+  seamless=true
+  shift
+fi
 managed=false
 if [[ $# != 0 ]]; then
   [[ $# == 5 && $1 == --catalog && $2 =~ ^v[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}-naive([1-9][0-9]{0,7})?$ &&
@@ -29,6 +34,7 @@ if [[ $# != 0 ]]; then
 fi
 if [[ "${VERTAFLUX_MAINTENANCE_LOCKED:-0}" != 1 ]]; then
   export VERTAFLUX_MAINTENANCE_LOCKED=1
+  if $seamless; then set -- --seamless "$@"; fi
   exec flock -n -E 75 --close /run/lock/vertaflux-maintenance.lock /bin/bash "${BASH_SOURCE[0]}" "$@"
 fi
 [[ -x "$BIN" && -f "$CONFIG" ]] || die 'installed Caddy and Caddyfile are required'
@@ -87,7 +93,8 @@ restart_caddy() {
   pid=$(systemctl show caddy-naive -p MainPID --value) || return 1
   [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   listeners=$(ss -H -ltnp "sport = :$port") || return 1
-  grep -F "pid=$pid," <<< "$listeners" >/dev/null
+  grep -F "pid=$pid," <<< "$listeners" >/dev/null || return 1
+  if $seamless; then handover_primary_ready "$port"; fi
 }
 
 rollback() {
@@ -106,22 +113,34 @@ fail_and_restore() {
   local reason="$1"
   if ! rollback; then
     echo "[CADDY UPDATE] ERROR: recovery failed; backup: $BACKUP" >&2
-    exit 2
+    return 2
   fi
   echo "[CADDY UPDATE] ERROR: $reason; previous binary restored" >&2
-  if $managed; then exit 20; fi
-  exit 1
+  if $managed || $seamless; then return 20; fi
+  return 1
 }
 
-install -o root -g caddy -m 0755 "$CANDIDATE" "${BIN}.new"
-setcap 'cap_net_bind_service=+ep' "${BIN}.new"
-mv "${BIN}.new" "$BIN"
-if ! restart_caddy; then
-  fail_and_restore 'candidate failed to start or listen on the configured port'
-fi
-if [[ -f "$WORK/components.json" ]] &&
-   ! { install -m 0644 "$WORK/components.json" "${REGISTRY}.caddy-new" && mv "${REGISTRY}.caddy-new" "$REGISTRY"; }; then
-  fail_and_restore 'metadata update failed'
+replace_binary() {
+  install -o root -g caddy -m 0755 "$CANDIDATE" "${BIN}.new" &&
+    setcap 'cap_net_bind_service=+ep' "${BIN}.new" && mv "${BIN}.new" "$BIN" || return 1
+  if ! restart_caddy; then
+    fail_and_restore 'candidate failed to start or listen on the configured port'
+    return $?
+  fi
+  if [[ -f "$WORK/components.json" ]] &&
+     ! { install -m 0644 "$WORK/components.json" "${REGISTRY}.caddy-new" && mv "${REGISTRY}.caddy-new" "$REGISTRY"; }; then
+    fail_and_restore 'metadata update failed'
+    return $?
+  fi
+}
+
+if $seamless; then
+  # The root updater holds the general maintenance lock through both handovers.
+  # shellcheck source=caddy_handover.sh
+  source "$SCRIPT_DIR/caddy_handover.sh"
+  caddy_with_handover "$port" "$BIN" 90 replace_binary
+else
+  replace_binary
 fi
 
 echo "[CADDY UPDATE] Updated to $VERSION without changing the Caddyfile"

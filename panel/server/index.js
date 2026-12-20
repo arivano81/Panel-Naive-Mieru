@@ -117,6 +117,8 @@ const CADDY_CONFIG_DIR  = '/etc/caddy-naive';
 const CADDY_FILE        = '/etc/caddy-naive/Caddyfile';
 const FAKE_SITE_DIR     = '/var/www/fake-site';
 const LOG_CADDY         = '/var/log/caddy-naive/access.log';
+const caddyHandoverPending = () => fs.existsSync('/run/vertaflux-caddy-handover/switching');
+const CADDY_HANDOVER_ACTIVE = 'A seamless Caddy update is in progress';
 const XRAY_BIN          = '/usr/local/bin/xray';
 const XRAY_CONFIG       = '/etc/xray/config.json';
 const XRAY_INSTALL_SCRIPT = path.join(__dirname, '../scripts/install_xray.sh');
@@ -804,6 +806,7 @@ function fixCaddyPerms() {
 }
 
 function writeCaddyfileAtomic(content) {
+  if (caddyHandoverPending()) throw new Error(CADDY_HANDOVER_ACTIVE);
   fs.mkdirSync(resolvedCaddyCfgDir, { recursive: true });
   const tmp = resolvedCaddyFile + '.new';
   fs.writeFileSync(tmp, content, { mode: 0o640 });
@@ -848,6 +851,10 @@ function validateCaddyfile(file = resolvedCaddyFile) {
 }
 
 function applyCaddyConfig({ reloadOnly = false } = {}) {
+  if (caddyHandoverPending()) {
+    lastCaddyError = CADDY_HANDOVER_ACTIVE;
+    return { ok: false, error: lastCaddyError };
+  }
   lastCaddyError = '';
   // BUG-155: never restart on an invalid config — validate first.
   const v = validateCaddyfile();
@@ -925,6 +932,7 @@ function applyCaddyTransaction(content, { reloadOnly = false } = {}) {
     lastCaddyError = '';
     return { ok: true, skipped: 'unchanged' };
   }
+  if (caddyHandoverPending()) return { ok: false, error: CADDY_HANDOVER_ACTIVE };
   const apply = () => applyCaddyConfig({ reloadOnly });
   const result = applyFileTransaction({
     targetPath: resolvedCaddyFile,
@@ -2485,6 +2493,7 @@ function startManagedUpdate(kind, currentVersion) {
       return res.status(403).json({ error: 'Administrator password confirmation failed', code: 'updatePassword' });
     try {
       const job = await panelUpdater.start({ kind, commit: req.body?.commit, currentVersion,
+        seamless: kind === 'caddy' && req.body?.seamless === true,
         canStart: () => !activeAdminWrites && !_applyDrain && !exclusiveConfigOperation && !inflightCreates.size });
       res.status(202).json({ job });
     } catch (error) {

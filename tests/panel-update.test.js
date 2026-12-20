@@ -115,6 +115,15 @@ test('requires a verified older Caddy build and passes fixed digests to the excl
     return child;
   });
   assert.equal((await updater.status()).status, 'rolledBack');
+  const seamless = await updater.start({ ...target, seamless: true, currentVersion: () => previous });
+  assert.equal(seamless.seamless, true);
+  await runUpdate(seamless.id, directory, (_command, args) => {
+    assert.deepEqual(args.slice(1), ['--seamless', '--catalog', pin.version, pin.sha256, pin.binarySha256, previous.binarySha256]);
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('close', 21));
+    return child;
+  });
+  assert.equal((await updater.status()).status, 'deferred');
   const untrusted = { ...catalog, components: catalog.components.map(item => item.name === 'caddy-forwardproxy-naive' ?
     { ...item, artifacts: item.artifacts.map(asset => ({ ...asset, binarySha256: null })) } : item) };
   assert.equal(caddyUpdateTarget(untrusted), null);

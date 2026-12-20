@@ -48,7 +48,11 @@
     },
     "applyCaddy": "Update Caddy",
     "confirmCaddy": "The caddy-naive.service unit restarts. Active NaiveProxy and VLESS XHTTP clients routed through Caddy may need to reconnect. If Caddy serves the panel and subscriptions over HTTPS, they will be briefly unavailable. The updater verifies both checksums and the current Caddyfile. It restores the previous build if startup fails.",
+    "caddySeamless": "Preserve active NaiveProxy connections",
+    "confirmCaddySeamless": "A standby Caddy temporarily accepts new connections. The primary updates after its connections finish. This mode requires compatible nftables rules and valid certificates.",
     "caddyJob": {
+      "deferred": "Update deferred. The primary Caddy still has active connections.",
+      "seamlessRunning": "Waiting for Caddy connections to finish before updating to {{version}}.",
       "starting": "Preparing the Caddy update to {{version}}.",
       "running": "Updating Caddy to {{version}}. HTTPS access may briefly drop.",
       "succeeded": "Caddy was updated to {{version}}. The caddy-naive.service unit is accepting connections.",

@@ -15,17 +15,17 @@ const COMMIT = /^[0-9a-f]{40}$/;
 const VERSION = /^\d{1,8}\.\d{1,8}\.\d{1,8}$/;
 const KINDS = new Set(['panel', 'xray', 'caddy', ...additionalUpdateKinds]);
 const JOB_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-const STATES = new Set(['starting', 'running', 'succeeded', 'rolledBack', 'failed', 'recoveryFailed', 'interrupted', 'busy']);
+const STATES = new Set(['starting', 'running', 'succeeded', 'rolledBack', 'failed', 'recoveryFailed', 'interrupted', 'busy', 'deferred']);
 const active = job => job?.status === 'starting' || job?.status === 'running';
 const validVersion = (kind, value) => kind === 'caddy' ? isCaddyVersion(value) : VERSION.test(value);
 
 function readJob(directory) {
   try {
-    const { id, kind = 'panel', status, fromVersion, version, startedAt, finishedAt } =
+    const { id, kind = 'panel', status, fromVersion, version, startedAt, finishedAt, seamless } =
       JSON.parse(fs.readFileSync(path.join(directory, 'status.json'), 'utf8'));
     if (typeof id === 'string' && id.length === 36 && JOB_ID.test(id) &&
         KINDS.has(kind) && STATES.has(status) && validVersion(kind, version) && validVersion(kind, fromVersion)) {
-      return { id, kind, status, fromVersion, version, startedAt, finishedAt };
+      return { id, kind, status, fromVersion, version, startedAt, finishedAt, ...(seamless === true && { seamless: true }) };
     }
   } catch {}
   return null;
@@ -74,7 +74,7 @@ function createPanelUpdater({
   return {
     busy: () => launching || active(readJob(directory)),
     status,
-    async start({ kind = 'panel', commit, currentVersion, canStart }) {
+    async start({ kind = 'panel', commit, currentVersion, canStart, seamless = false }) {
       if (!KINDS.has(kind) || !supported(kind))
         throw updateError(503, 'updateUnsupported', 'This update is unavailable on the current system');
       if (typeof commit !== 'string' || !COMMIT.test(commit) || commit.length !== 40)
@@ -98,8 +98,10 @@ function createPanelUpdater({
           throw updateError(409, 'updateBusy', 'A configuration operation is still running');
 
         fs.mkdirSync(directory, { mode: 0o700, recursive: true });
-        const job = { id: randomUUID(), kind, status: 'starting', version, fromVersion, startedAt: now() };
-        writePrivate(directory, 'request.json', { id: job.id, commit, version,
+        const preserveSessions = kind === 'caddy' && seamless === true;
+        const job = { id: randomUUID(), kind, status: 'starting', version, fromVersion, startedAt: now(),
+          ...(preserveSessions && { seamless: true }) };
+        writePrivate(directory, 'request.json', { id: job.id, commit, version, seamless: preserveSessions,
           token: kind === 'panel' ? token : '', sha256: target.sha256,
           binarySha256: target.binarySha256, previousSha256: checksDigest ? installed.binarySha256 : undefined });
         try {
@@ -139,6 +141,7 @@ async function runUpdate(id, directory = DIRECTORY, run = spawn, source = path.r
         throw new Error('Invalid Caddy release checksum');
       args = [path.resolve(__dirname, '../scripts/update_caddy_binary.sh'), '--catalog',
         job.version, request.sha256, request.binarySha256, request.previousSha256];
+      if (request.seamless === true) args.splice(1, 0, '--seamless');
     } else if (job.kind === 'xray') {
       if (!isSha256(request.sha256))
         throw new Error('Invalid Xray release checksum');
@@ -162,7 +165,7 @@ async function runUpdate(id, directory = DIRECTORY, run = spawn, source = path.r
       worker.once('error', reject);
       worker.once('close', resolve);
     });
-    result = ({ 0: 'succeeded', 2: 'recoveryFailed', 20: 'rolledBack', 75: 'busy' })[code] || 'failed';
+    result = ({ 0: 'succeeded', 2: 'recoveryFailed', 20: 'rolledBack', 21: 'deferred', 75: 'busy' })[code] || 'failed';
   } finally {
     fs.rmSync(updater, { force: true });
     writePrivate(directory, 'status.json', { ...job, status: result, finishedAt: Date.now() });

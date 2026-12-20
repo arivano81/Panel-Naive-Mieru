@@ -40,6 +40,12 @@ jobs:
           else
             echo "A Debian guest on this runner would require software emulation."
           fi
+      - name: Verify Caddy handover and rollback with live Naive tunnels
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nftables iproute2
+          sudo --preserve-env=PATH bash tests/caddy-handover-canary.sh
       - run: npm audit --omit=dev --audit-level=moderate
       - name: Generate and validate release SBOM
         working-directory: .

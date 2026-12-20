@@ -1,6 +1,6 @@
 # VertaFlux
 
-[Русский](README.md) · [Version 1.23.19](VERSION) · [Changelog](CHANGELOG.md)
+[Русский](README.md) · [Version 1.23.20](VERSION) · [Changelog](CHANGELOG.md)
 
 ![VertaFlux](docs/assets/vertaflux-cover.jpg)
 
@@ -58,6 +58,8 @@ OpenFlux profiles before updating OpenFlux.
 | `sudo bash update.sh --repair` | Repair service configuration. |
 | `sudo bash update.sh --expose <domain>` / `--ssh-only` | Change the panel access mode. |
 | `bash update.sh --help` | See all operations, including `--force`. |
+
+For Caddy, see [connection-preserving updates](docs/caddy-handover.md).
 
 ## Documentation
 

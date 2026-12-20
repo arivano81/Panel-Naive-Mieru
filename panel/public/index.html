@@ -1557,7 +1557,11 @@
           <div class="card-header" id="panel-update-title" data-i18n="updates.apply">Update panel</div>
           <div class="card-body">
             <p id="panel-update-target" class="card-desc"></p>
-            <p id="panel-update-impact" class="card-desc">A snapshot is created before the panel restarts.</p>
+            <div id="panel-update-seamless-row" class="form-group hidden">
+                <label><input id="panel-update-seamless" type="checkbox">
+                  <span data-i18n="updates.caddySeamless">Preserve active NaiveProxy connections</span></label>
+              </div>
+              <p id="panel-update-impact" class="card-desc">A snapshot is created before the panel restarts.</p>
             <div class="form-group">
               <label for="panel-update-password" data-i18n="updates.password">Administrator password</label>
               <input id="panel-update-password" type="password" maxlength="1024" autocomplete="current-password" required>

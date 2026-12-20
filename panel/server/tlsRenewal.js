@@ -278,4 +278,4 @@ async function renewManagedTls({ caddy, caddyFile, dataHome, workerIdentity,
   return { fingerprint: replacement.fingerprint256, validTo: verified.validTo };
 }
 
-module.exports = { renewManagedTls };
+module.exports = { renewManagedTls, addAdoptionPolicy };

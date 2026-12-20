@@ -112,7 +112,7 @@ ok(/readFileSync\(\s*resolvedCaddyFile/.test(cfgSlice),
    'on-disk Caddyfile is read for the drift comparison');
 ok(cfgSlice.includes('if (subChanged || fakeChanged || driftHeal || Object.keys(endpoints).length)'),
    'the rebuild covers drift and changes to all public endpoint settings');
-ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile\)/.test(cfgSlice),
+ok(/saveAndApplyCaddySettings\(previous, desiredCaddyfile,/.test(cfgSlice),
    'rebuild reuses the already-rendered desiredCaddyfile (no double build)');
 ok(/\[HEAL\]/.test(cfgSlice),
    'self-heal path logs a distinct [HEAL] marker');

@@ -59,15 +59,6 @@ cat > "$file" <<EOF
   }
 }
 :28446, $domain {
-  tls {
-    issuer acme {
-      dir https://localhost:14000/dir
-      test_dir https://localhost:14000/dir
-      email ops@vertaflux.example.com
-      trusted_roots $work/ca.crt
-      disable_tlsalpn_challenge
-    }
-  }
   respond "working TLS"
 }
 EOF

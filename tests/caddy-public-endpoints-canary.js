@@ -14,6 +14,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { render } = require('../panel/server/caddyTemplate');
 const { checkDnsTls } = require('../panel/server/networkDiagnostics');
 const { adoptSubscriptionTls, LETS_ENCRYPT } = require('../panel/server/subscriptionTls');
+const { addAdoptionPolicy } = require('../panel/server/tlsRenewal');
 
 const [binary, work] = process.argv.slice(2);
 const host = '127.0.0.1';
@@ -119,14 +120,15 @@ function checkSubscriptionIssuer() {
   const expected = { ...base, subTlsMode: 'public', subTlsEmail: 'ops@vertaflux.test' };
   const caddyfile = path.join(work, 'SubscriptionTls.Caddyfile');
   const users = [{ username: 'canary', password: 'canary-password' }];
-  const policyFile = config => {
-    fs.writeFileSync(caddyfile, render(config, users));
+  const policiesFor = content => {
+    fs.writeFileSync(caddyfile, content);
     const adapted = JSON.parse(execFileSync(binary, ['adapt', '--config', caddyfile, '--adapter', 'caddyfile'],
       { encoding: 'utf8' }));
     return adapted.apps.tls.automation.policies;
   };
-  const prior = policyFile(base);
-  const updated = policyFile(expected);
+  const prior = policiesFor(render(base, users));
+  const content = render(expected, users);
+  const updated = policiesFor(content);
   const match = policy => policy.subjects?.includes(subscription);
   for (const host of [vpn, admin]) {
     const issuer = policies => policies.find(policy => policy.subjects?.includes(host))?.issuers;
@@ -136,9 +138,15 @@ function checkSubscriptionIssuer() {
   assert.deepEqual(updated.find(match).issuers, [{ module: 'acme', ca: LETS_ENCRYPT, email: expected.subTlsEmail }]);
   assert.equal(adoptSubscriptionTls(base, binary, caddyfile), true);
   assert.deepEqual(base, expected);
-  assert.deepEqual(policyFile(base), updated);
+  assert.deepEqual(policiesFor(render(base, users)), updated);
   assert.equal(adoptSubscriptionTls(base, binary, caddyfile), false);
   assert.equal(adoptSubscriptionTls({ ...base, subTlsMode: 'internal' }, binary, caddyfile), false);
+  const renewal = policiesFor(addAdoptionPolicy(content, subscription, 0.5));
+  const onDemand = renewal.filter(policy => policy.on_demand);
+  assert.equal(onDemand.length, 1);
+  assert.deepEqual(onDemand[0].subjects, [subscription]);
+  assert.deepEqual(onDemand[0].issuers, updated.find(match).issuers);
+  assert.equal(onDemand[0].renewal_window_ratio, 0.5);
   console.log('Caddy adapted a dedicated public subscription issuer under a globally internal TLS configuration and preserved it on rebuild');
 }
 

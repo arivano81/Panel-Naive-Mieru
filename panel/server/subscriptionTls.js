@@ -68,7 +68,11 @@ function adoptSiteTls(config, caddy, caddyfile, site, readConfig, strict = false
   const policy = named || (vpn && live?.apps?.tls?.certificates?.automate?.includes(host)
     ? policies.find(candidate => !candidate.subjects?.length) : undefined);
   if (vpn && !legacyInternal && policy?.issuers?.[0]?.ca !== LETS_ENCRYPT) return false;
-  const email = (!policy?.subjects?.length || policy.subjects.length === 1) && simplePublicEmail(live, policy);
+  // Caddy groups identical issuer policies for the two managed domains.
+  const subjects = policy?.subjects || [];
+  const sharedVpnAndSubscription = subjects.length === 2 &&
+    subjects.includes(dnsHost(config.domain)) && subjects.includes(dedicatedSubscriptionHost(config));
+  const email = (subjects.length <= 1 || sharedVpnAndSubscription) && simplePublicEmail(live, policy);
   if (!email) {
     if (strict && vpn && policy?.issuers?.some(issuer => issuer.module !== 'internal'))
       throw new Error('The active VPN TLS policy cannot be preserved automatically; the existing Caddyfile was kept');

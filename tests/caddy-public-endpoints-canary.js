@@ -195,8 +195,16 @@ function checkSubscriptionIssuer() {
   assert.deepEqual(base, { ...expected, ...vpnPolicy });
   assert.deepEqual(policiesFor(render(base, users)), working);
   assert.equal(adoptVpnTls(base, binary, caddyfile), false);
-  console.log('Caddy adopted the public VPN TLS policy and preserved both public domains on rebuild');
-  return base;
+  const sharedEmail = { ...expected, vpnTlsMode: 'public', vpnTlsEmail: expected.subTlsEmail };
+  const shared = policiesFor(render(sharedEmail, users));
+  assert.ok(shared.some(policy => policy.subjects?.length === 2 &&
+    policy.subjects.includes(vpn) && policy.subjects.includes(subscription)));
+  const office = { ...expected };
+  assert.equal(adoptVpnTls(office, binary, caddyfile), true);
+  assert.deepEqual(office, sharedEmail);
+  assert.deepEqual(policiesFor(render(office, users)), shared);
+  console.log('Caddy preserved distinct and shared public TLS policies on rebuild');
+  return office;
 }
 
 async function main() {

@@ -16,7 +16,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { render } = require('../panel/server/caddyTemplate');
 const { CADDY_PROXY_HEADER, configurePanelProxy, loadSessionSecret } = require('../panel/server/panelProxy');
 const { checkDnsTls } = require('../panel/server/networkDiagnostics');
-const { adoptSubscriptionTls, LETS_ENCRYPT } = require('../panel/server/subscriptionTls');
+const { adoptSubscriptionTls, adoptVpnTls, renderSubscriptionTls, renderVpnTls, LETS_ENCRYPT } = require('../panel/server/subscriptionTls');
 const { addAdoptionPolicy } = require('../panel/server/tlsRenewal');
 
 const [binary, work] = process.argv.slice(2);
@@ -73,15 +73,21 @@ async function checkTunnel(profileBody) {
   } finally { connection.destroy(); }
 }
 
-async function checkTopology(sub, exposePanel) {
+async function checkTopology(sub, exposePanel, adoptedTls) {
   const site = path.join(work, 'site');
   const cfg = { domain: vpn, subBaseUrl: `https://${sub}`, panelDomain: admin, exposePanel,
     dbPath, webBasePath: 'canary-panel', adminEmail: 'admin@vertaflux.test', panelPort: panel.address().port,
-    fakeSiteDir: site, panelStubPage: path.join(site, 'index.html'), logFile: path.join(work, 'access.log') };
+    fakeSiteDir: site, panelStubPage: path.join(site, 'index.html'), logFile: path.join(work, 'access.log'), ...adoptedTls };
   const caddyfile = path.join(work, 'Public.Caddyfile');
   // Use only the fixture certificate and echo server in this isolated runner.
-  fs.writeFileSync(caddyfile, render(cfg, [{ username: 'canary', password: 'canary-password' }])
-    .replaceAll(`tls ${cfg.adminEmail}`, `tls ${work}/tls.crt ${work}/tls.key`)
+  const fixtureTls = `  tls ${work}/tls.crt ${work}/tls.key`;
+  const content = render(cfg, [{ username: 'canary', password: 'canary-password' }]);
+  // The issuer-specific adaptation is checked separately. Serve the fixture
+  // certificate for both rebuilt sites so this test never contacts public ACME.
+  fs.writeFileSync(caddyfile, content
+    .replaceAll(renderVpnTls(cfg), fixtureTls)
+    .replaceAll(renderSubscriptionTls(cfg), fixtureTls)
+    .replaceAll(`  tls ${cfg.adminEmail}`, fixtureTls)
     .replace('forward_proxy {', 'forward_proxy {\n    acl {\n      allow 127.0.0.1/32\n    }'));
   const log = fs.openSync(path.join(work, 'public-caddy.log'), 'w');
   const caddy = spawn(binary, ['run', '--config', caddyfile, '--adapter', 'caddyfile'],
@@ -112,7 +118,7 @@ async function checkTopology(sub, exposePanel) {
       const federated = await httpsGet(sub, '/api/federation/canary', { localAddress: '127.0.0.3' });
       assert.equal(federated.clientIp, '127.0.0.3');
     }
-    if (exposePanel) {
+    if (exposePanel && !adoptedTls) {
       for (let i = 0; i < 3; i++) {
         const response = await httpsGet(sub, '/sub/rate-check', {
           localAddress: '127.0.0.2',
@@ -175,7 +181,22 @@ function checkSubscriptionIssuer() {
   assert.deepEqual(onDemand[0].subjects, [subscription]);
   assert.deepEqual(onDemand[0].issuers, updated.find(match).issuers);
   assert.equal(onDemand[0].renewal_window_ratio, 0.5);
-  console.log('Caddy adapted a dedicated public subscription issuer under a globally internal TLS configuration and preserved it on rebuild');
+  // Office topology: both existing sites use public TLS on disk, while only
+  // the subscription policy was saved by the old panel.
+  const vpnPolicy = { vpnTlsMode: 'public', vpnTlsEmail: 'vpn-ops@vertaflux.test' };
+  const working = policiesFor(render({ ...expected, ...vpnPolicy }, users));
+  const issuerFor = (policies, host) => policies.find(policy => policy.subjects?.includes(host))?.issuers;
+  assert.deepEqual(issuerFor(working, vpn), [{ module: 'acme', ca: LETS_ENCRYPT, email: vpnPolicy.vpnTlsEmail }]);
+  assert.deepEqual(issuerFor(working, subscription), issuerFor(updated, subscription));
+  assert.deepEqual(issuerFor(working, admin), issuerFor(prior, admin));
+  assert.equal(issuerFor(updated, vpn)[0].module, 'internal');
+  assert.equal(adoptVpnTls({ ...expected, vpnTlsMode: 'internal' }, binary, caddyfile), false);
+  assert.equal(adoptVpnTls(base, binary, caddyfile), true);
+  assert.deepEqual(base, { ...expected, ...vpnPolicy });
+  assert.deepEqual(policiesFor(render(base, users)), working);
+  assert.equal(adoptVpnTls(base, binary, caddyfile), false);
+  console.log('Caddy adopted the public VPN TLS policy and preserved both public domains on rebuild');
+  return base;
 }
 
 async function main() {
@@ -186,7 +207,7 @@ async function main() {
     await checkTopology(subscription, false);
     await checkTopology(vpn, false);
     await checkTopology(subscription, true);
-    checkSubscriptionIssuer();
+    await checkTopology(subscription, true, checkSubscriptionIssuer());
   } finally {
     panel.close();
     echo.close();

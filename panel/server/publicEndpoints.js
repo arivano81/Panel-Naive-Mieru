@@ -32,12 +32,22 @@ function dedicatedSubscriptionHost(config) {
   return host && host !== dnsHost(config.domain) && (!config.exposePanel || host !== dnsHost(config.panelDomain)) ? host : '';
 }
 
-function subscriptionTlsSettings(mode = 'inherit', value = '') {
-  if (!['inherit', 'public', 'internal'].includes(mode)) throw new Error('Invalid subscription TLS mode');
-  if (typeof value !== 'string') throw new Error('Enter a valid subscription ACME email address');
+function domainTlsSettings(mode, value, label) {
+  if (!['inherit', 'public', 'internal'].includes(mode)) throw new Error('Invalid ' + label + ' TLS mode');
+  if (typeof value !== 'string') throw new Error('Enter a valid ' + label + ' ACME email address');
   const email = normalizeAcmeEmail(value);
-  if (!email && (mode === 'public' || value.trim())) throw new Error('Enter a valid subscription ACME email address');
-  return { subTlsMode: mode, subTlsEmail: email };
+  if (!email && (mode === 'public' || value.trim())) throw new Error('Enter a valid ' + label + ' ACME email address');
+  return { mode, email };
+}
+
+function subscriptionTlsSettings(mode = 'inherit', value = '') {
+  const clean = domainTlsSettings(mode, value, 'subscription');
+  return { subTlsMode: clean.mode, subTlsEmail: clean.email };
+}
+
+function vpnTlsSettings(mode = 'inherit', value = '') {
+  const clean = domainTlsSettings(mode, value, 'VPN');
+  return { vpnTlsMode: clean.mode, vpnTlsEmail: clean.email };
 }
 
 function endpointChanges(input, current) {
@@ -82,7 +92,17 @@ function endpointChanges(input, current) {
     for (const [key, value] of Object.entries(tls))
       if (value !== (current[key] ?? (key === 'subTlsMode' ? 'inherit' : ''))) changes[key] = value;
   }
+  if (Object.hasOwn(input, 'vpnTlsMode') || Object.hasOwn(input, 'vpnTlsEmail')) {
+    const mode = Object.hasOwn(input, 'vpnTlsMode') ? input.vpnTlsMode : current.vpnTlsMode;
+    const email = Object.hasOwn(input, 'vpnTlsEmail') ? input.vpnTlsEmail : current.vpnTlsEmail;
+    const tls = vpnTlsSettings(mode, email);
+    if (tls.vpnTlsMode === 'public' && !dnsHost(next.domain))
+      throw new Error('A DNS name is required for public VPN TLS');
+    for (const [key, value] of Object.entries(tls)) {
+      if (value !== (current[key] ?? (key === 'vpnTlsMode' ? 'inherit' : ''))) changes[key] = value;
+    }
+  }
   return changes;
 }
 
-module.exports = { endpointChanges, hasPublicVpnHost, dedicatedSubscriptionHost, subscriptionTlsSettings, normalizeAcmeEmail };
+module.exports = { endpointChanges, hasPublicVpnHost, dedicatedSubscriptionHost, subscriptionTlsSettings, vpnTlsSettings, normalizeAcmeEmail, dnsHost };

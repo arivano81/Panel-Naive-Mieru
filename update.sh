@@ -727,6 +727,7 @@ const fs       = require('fs');
 const DB_PATH      = process.env.RB_DB_PATH;
 const PANEL_CONFIG = process.env.RB_PANEL_CONFIG;
 const CADDY_FILE   = process.env.RB_CADDY_FILE;
+const LIVE_CADDY_FILE = process.env.RB_LIVE_CADDY_FILE;
 const CADDY_CFGDIR = process.env.RB_CADDY_CFGDIR;
 const TEMPLATE_JS  = process.env.RB_TEMPLATE_JS;
 const FAKE_SITE    = process.env.RB_FAKE_SITE;
@@ -736,10 +737,15 @@ const cfg = JSON.parse(fs.readFileSync(PANEL_CONFIG, 'utf8'));
 const templateDir = require('node:path').dirname(TEMPLATE_JS);
 const endpointModule = require('node:path').join(templateDir, 'publicEndpoints.js');
 const subscriptionTls = require('node:path').join(templateDir, 'subscriptionTls.js');
-if (fs.existsSync(subscriptionTls))
-  require(subscriptionTls).adoptSubscriptionTls(cfg, cfg.caddyBin || '/usr/local/bin/caddy-naive', CADDY_FILE);
-else if (cfg.subTlsMode && cfg.subTlsMode !== 'inherit')
-  throw new Error('Subscription TLS renderer is missing; existing Caddy configuration was kept');
+if (fs.existsSync(subscriptionTls)) {
+  const { adoptSubscriptionTls, adoptVpnTls } = require(subscriptionTls);
+  const caddy = cfg.caddyBin || '/usr/local/bin/caddy-naive';
+  adoptSubscriptionTls(cfg, caddy, LIVE_CADDY_FILE);
+  adoptVpnTls?.(cfg, caddy, LIVE_CADDY_FILE, undefined, true);
+  if (!adoptVpnTls && cfg.vpnTlsMode && cfg.vpnTlsMode !== 'inherit')
+    throw new Error('VPN TLS renderer is missing; existing Caddy configuration was kept');
+} else if ([cfg.subTlsMode, cfg.vpnTlsMode].some(mode => mode && mode !== 'inherit'))
+  throw new Error('TLS renderer is missing; existing Caddy configuration was kept');
 if (fs.existsSync(endpointModule) && !require(endpointModule).hasPublicVpnHost(cfg.domain))
   throw new Error('Public VPN address is missing; existing Caddy configuration was kept');
 const accessModule = require('node:path').join(templateDir, 'userAccess.js');
@@ -799,6 +805,8 @@ if (fs.existsSync(TEMPLATE_JS)) {
     // and /sub returned a TLS internal error until the panel next rebuilt at
     // runtime. buildCaddyfile() in index.js already passed this; update.sh didn't.
     subBaseUrl:         cfg.subBaseUrl          || '',
+    vpnTlsMode:         cfg.vpnTlsMode,
+    vpnTlsEmail:        cfg.vpnTlsEmail,
     subTlsMode:         cfg.subTlsMode,
     subTlsEmail:        cfg.subTlsEmail,
     xhttpRoute,
@@ -806,8 +814,8 @@ if (fs.existsSync(TEMPLATE_JS)) {
   }, naiveUsers);
 } else {
   // Fallback (template not available): emit correct Bug 83 syntax directly
-  if (cfg.subTlsMode && cfg.subTlsMode !== 'inherit')
-    throw new Error('Caddy template is missing; existing subscription TLS configuration was kept');
+  if ([cfg.subTlsMode, cfg.vpnTlsMode].some(mode => mode && mode !== 'inherit'))
+    throw new Error('Caddy template is missing; existing TLS configuration was kept');
   const crypto = require('crypto');
   let authLines;
   if (naiveUsers.length > 0) {
@@ -948,6 +956,7 @@ NODE_EOF
          RB_DB_PATH="$DB_PATH" \
          RB_PANEL_CONFIG="$PANEL_CONFIG" \
          RB_CADDY_FILE="$candidate" \
+         RB_LIVE_CADDY_FILE="$CADDY_FILE" \
          RB_CADDY_CFGDIR="$CADDY_CONFIG_DIR" \
          RB_TEMPLATE_JS="${PANEL_DIR}/server/caddyTemplate.js" \
          RB_FAKE_SITE="$FAKE_SITE_DIR" \

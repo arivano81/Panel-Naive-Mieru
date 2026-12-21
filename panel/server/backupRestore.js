@@ -3,7 +3,7 @@
 const { runConfigMigrations } = require('./configMigrations');
 const { readVlessProfiles } = require('./vlessProfiles');
 const { isIP } = require('node:net');
-const { hasPublicVpnHost, dedicatedSubscriptionHost, subscriptionTlsSettings } = require('./publicEndpoints');
+const { hasPublicVpnHost, dedicatedSubscriptionHost, subscriptionTlsSettings, vpnTlsSettings, dnsHost } = require('./publicEndpoints');
 const { normalizeMieruBindings } = require('./mieruBindings');
 
 const BACKUP_FORMAT = 'vertaflux-backup';
@@ -26,6 +26,7 @@ function validateBackup(backup) {
     normalizeMieruBindings(backup.config.mieruPortBindings);
   }
   subscriptionTlsSettings(backup.config.subTlsMode, backup.config.subTlsEmail);
+  vpnTlsSettings(backup.config.vpnTlsMode, backup.config.vpnTlsEmail);
   if (!Array.isArray(backup.users)) throw new Error('Backup is missing its users list');
   for (const user of backup.users) {
     if (!user || typeof user !== 'object' || !user.id || !user.username || !user.passHash)
@@ -64,6 +65,11 @@ function mergeBackupConfig(current, backupConfig, domainMode) {
   if (!Object.hasOwn(incoming, 'subTlsMode') && Object.hasOwn(current, 'subTlsMode') &&
       currentSubHost && currentSubHost === dedicatedSubscriptionHost(incoming)) {
     Object.assign(incoming, subscriptionTlsSettings(current.subTlsMode, current.subTlsEmail));
+  }
+  const currentVpnHost = dnsHost(current.domain);
+  if (!Object.hasOwn(incoming, 'vpnTlsMode') && Object.hasOwn(current, 'vpnTlsMode') &&
+      currentVpnHost && currentVpnHost === dnsHost(incoming.domain)) {
+    Object.assign(incoming, vpnTlsSettings(current.vpnTlsMode, current.vpnTlsEmail));
   }
   incoming.version = current.version || incoming.version;
   for (const key of PATH_KEYS) if (current[key] !== undefined) incoming[key] = current[key];

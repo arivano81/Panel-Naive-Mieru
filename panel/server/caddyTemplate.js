@@ -1,6 +1,6 @@
 'use strict';
 
-const { renderSubscriptionTls } = require('./subscriptionTls');
+const { renderSubscriptionTls, renderVpnTls } = require('./subscriptionTls');
 /**
  * caddyTemplate.js — canonical Caddyfile renderer  v1.2.6
  *
@@ -424,7 +424,7 @@ function render(cfg, naiveUsers) {
   #   - explicit "tls <email>" inside the block (not relying on the global email)
   #   - no route{} wrapper — forward_proxy/file_server directly in the site block
   #     (ordering comes from the global "order forward_proxy first")
-  tls ${email}
+${renderVpnTls(cfg)}
 
   # Traffic accounting: per-site ACCESS log — THIS is what writes a JSON line
   # per handled request with request.user_id (the basic_auth username of the

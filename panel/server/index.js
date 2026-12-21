@@ -78,7 +78,7 @@ const { buildXrayRealityConfig, buildVlessRealityLink, buildVlessXhttpLink,
 const { normalizeXrayTuning, recommendXrayTuning } = require('./xrayTuning');
 const { VLESS_PROFILES, validateVlessProfiles, readVlessProfiles, allowsVlessProfile } = require('./vlessProfiles');
 const { endpointChanges, hasPublicVpnHost } = require('./publicEndpoints');
-const { adoptSubscriptionTls, renderSubscriptionTls } = require('./subscriptionTls');
+const { adoptSubscriptionTls, adoptVpnTls, renderSubscriptionTls, renderVpnTls } = require('./subscriptionTls');
 const { normalizeHy2Tuning, recommendHy2Tuning, spliceHy2Tuning } = require('./hy2Tuning');
 const { HY2_AUTH_PATH, equalHy2Secret, hy2AuthToken, hy2AuthMode, hy2StatsAccess,
   hy2ClientId, authenticateHy2, readHy2OnlineClients } = require('./hy2Auth');
@@ -202,7 +202,9 @@ if (!applySnapshot) try {
 const configMigration = !applySnapshot && runConfigMigrations(cfg);
 const subscriptionTlsAdopted = configLoadedFromDisk &&
   adoptSubscriptionTls(cfg, cfg.caddyBin || CADDY_BIN, cfg.caddyFile || CADDY_FILE);
-if (configLoadedFromDisk && (configMigration.changed || subscriptionTlsAdopted)) {
+const vpnTlsAdopted = configLoadedFromDisk &&
+  adoptVpnTls(cfg, cfg.caddyBin || CADDY_BIN, cfg.caddyFile || CADDY_FILE);
+if (configLoadedFromDisk && (configMigration.changed || subscriptionTlsAdopted || vpnTlsAdopted)) {
   const tmp = PANEL_CONFIG + '.migration-new';
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, PANEL_CONFIG);
@@ -562,6 +564,10 @@ function normalizeUpstream(raw) {
 function buildCaddyfile(config, users) {
   if (!hasPublicVpnHost(config.domain))
     throw new Error('Public VPN address is missing; existing Caddy configuration was kept');
+  if (!Object.hasOwn(config, 'vpnTlsMode') && config.adminEmail === 'internal') {
+    config = { ...config };
+    adoptVpnTls(config, resolvedCaddyBin, resolvedCaddyFile, undefined, true);
+  }
   // Filter to naive-protocol users only
   // Bug 44: skip users without a plaintext password — caddy-forwardproxy-naive
   //         hashes the password internally; we cannot feed it a bcrypt hash.
@@ -618,6 +624,8 @@ function buildCaddyfile(config, users) {
       panelPort:          config.panelPort          || 3000,
       // v1.8.7: subscription sub-domain (public /sub/* → panel; TLS auto).
       subBaseUrl:         config.subBaseUrl          || '',
+      vpnTlsMode:         config.vpnTlsMode,
+      vpnTlsEmail:        config.vpnTlsEmail,
       subTlsMode:         config.subTlsMode,
       subTlsEmail:        config.subTlsEmail,
       xhttpRoute: buildManagedXhttpRoutes(config),
@@ -755,7 +763,7 @@ function buildCaddyfile(config, users) {
 :${config.naivePort || 443}, ${config.domain || 'localhost'} {
   # Bug 83: match the known-good reference server exactly (":<port>, <domain>"
   # listener + explicit tls + no route{} wrapper).
-  tls ${config.adminEmail || ''}
+${renderVpnTls(config)}
 
   forward_proxy {
     # Bug 23: no bare "basic_auth" token; each line IS the credential directive
@@ -2783,7 +2791,8 @@ function changePanelConfig(req, res) {
   // logged and must never block the save (the config is already persisted).
   const subChanged  = (cfg.subBaseUrl  || '') !== prevSubBase;
   const fakeChanged = (cfg.fakeSiteUrl || '') !== prevFake;
-  const subTlsChanged = Object.hasOwn(endpoints, 'subTlsMode') || Object.hasOwn(endpoints, 'subTlsEmail');
+  const subTlsChanged = ['subTlsMode', 'subTlsEmail', 'vpnTlsMode', 'vpnTlsEmail']
+    .some(field => Object.hasOwn(endpoints, field));
 
   // v1.11.1 (SELF-HEAL): the `prev !== new` guards above only rebuild the
   // Caddyfile when a value CHANGES. If config.json and the on-disk Caddyfile

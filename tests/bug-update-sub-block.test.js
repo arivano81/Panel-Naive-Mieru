@@ -116,5 +116,28 @@ ok(!mergeBackupConfig(publicSub, { ...inherited, subBaseUrl: 'https://another.ex
 ok(/subTlsMode:\s*cfg\.subTlsMode[\s\S]*subTlsEmail:\s*cfg\.subTlsEmail/.test(rebuild),
    'updater and repair forward the persisted settings to the renderer');
 
+console.log('\n[5] VPN TLS policy is independent of subscription and global settings');
+const vpnPolicy = endpointChanges({ vpnTlsMode: 'public', vpnTlsEmail: 'vpn-ops@EXAMPLE.COM' }, inherited);
+const bothPublic = { ...publicSub, ...vpnPolicy };
+ok(vpnPolicy.vpnTlsEmail === 'vpn-ops@example.com', 'VPN ACME email is normalized');
+ok(tpl.render(bothPublic, []).includes('email vpn-ops@example.com'), 'main renderer uses the saved VPN contact');
+ok(tpl.renderSubBlock(bothPublic) === tpl.renderSubBlock(publicSub), 'changing the VPN policy leaves the dedicated subscription policy unchanged');
+ok(mergeBackupConfig(bothPublic, publicSub, 'backup').vpnTlsMode === 'public',
+   'an old backup for the same VPN domain preserves its explicit policy');
+ok(!mergeBackupConfig(bothPublic, { ...publicSub, domain: 'other.example.com' }, 'backup').vpnTlsMode,
+   'an old backup for another VPN domain does not inherit the TLS override');
+ok(/RB_LIVE_CADDY_FILE="\$CADDY_FILE"/.test(updateSrc) &&
+   /adoptVpnTls\?\.\(cfg, caddy, LIVE_CADDY_FILE, undefined, true\)/.test(rebuild),
+   'update reads the old live Caddyfile, not the empty candidate, before rebuild');
+const { adoptVpnTls } = require('../panel/server/subscriptionTls');
+const manualMain = { ...publicSub, adminEmail: 'internal' };
+const custom = () => ({ apps: { tls: { automation: { policies: [{
+  subjects: [manualMain.domain], issuers: [{ module: 'acme', ca: 'https://other.example.com/directory', email: 'vpn-ops@example.com' }],
+}] } } } });
+let customRejected = false;
+try { adoptVpnTls(manualMain, '', '', custom, true); } catch { customRejected = true; }
+ok(customRejected && !manualMain.vpnTlsMode,
+   'the rebuild refuses an unrepresentable public issuer rather than replacing it with internal TLS');
+
 console.log(`\n${fail === 0 ? '\u2705' : '\u274c'} bug-update-sub-block: ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

@@ -227,7 +227,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const f = e.target.files && e.target.files[0];
     if (f) backupImportFile(f);
   });
-  for (const id of ['s-sub-base-url', 's-vpn-domain', 's-sub-tls-mode'])
+  for (const id of ['s-sub-base-url', 's-vpn-domain', 's-sub-tls-mode', 's-vpn-tls-mode'])
     el(id).addEventListener('input', syncSubscriptionTlsForm);
   el('backup-restore-mode').addEventListener('change', renderBackupRestorePreview);
   el('backup-unlock-passphrase').addEventListener('input', () => {
@@ -2027,7 +2027,7 @@ async function loadSettings() {
     const subBaseEl = el('s-sub-base-url');
     if (subBaseEl) subBaseEl.value = cfg.subBaseUrl || '';
     el('s-vpn-domain').value = cfg.domain || '';
-    el('s-acme-email').value = cfg.adminEmail || '';
+    el('s-acme-email').value = cfg.adminEmail === 'internal' ? '' : (cfg.adminEmail || '');
     renderSubscriptionTlsForm(cfg);
     const flagEl = el('s-server-flag');
     if (flagEl) flagEl.value = cfg.serverFlag || '';   // v1.9.4
@@ -2498,6 +2498,9 @@ async function applyCaddyTuning() {
 // then use the panel domain). On change the server rebuilds the Caddyfile so
 // Caddy provisions the sub-domain TLS cert + reverse_proxies /sub/* to the panel.
 function syncSubscriptionTlsForm() {
+  const vpnContact = el('s-vpn-tls-mode').value === 'public';
+  el('s-vpn-tls-email-group').classList.toggle('hidden', !vpnContact);
+  el('s-vpn-tls-email').disabled = !vpnContact;
   const sub = el('s-sub-base-url').value.trim().toLowerCase().replace(/^https:\/\//, '').replace(/(?::443)?\/*$/, '');
   const main = el('s-vpn-domain').value.trim().toLowerCase().replace(/\.$/, '');
   const mode = el('s-sub-tls-mode');
@@ -2508,6 +2511,8 @@ function syncSubscriptionTlsForm() {
 }
 
 function renderSubscriptionTlsForm(config) {
+  el('s-vpn-tls-mode').value = config.vpnTlsMode || 'inherit';
+  el('s-vpn-tls-email').value = config.vpnTlsEmail || '';
   el('s-sub-tls-mode').value = config.subTlsMode || 'inherit';
   el('s-sub-tls-email').value = config.subTlsEmail || '';
   syncSubscriptionTlsForm();
@@ -2521,7 +2526,15 @@ async function saveSubBaseUrl() {
   const domainChanged = domain !== (state.config?.domain || '');
   const modeControl = el('s-sub-tls-mode');
   const emailControl = el('s-sub-tls-email');
-  const body = { subBaseUrl: raw, domain, adminEmail };
+  const vpnMode = el('s-vpn-tls-mode').value;
+  const body = { subBaseUrl: raw, domain, vpnTlsMode: vpnMode };
+  if (adminEmail) body.adminEmail = adminEmail;
+  if (vpnMode === 'public') {
+    const email = el('s-vpn-tls-email');
+    if (!email.value.trim() || !email.validity.valid)
+      return showMsg('sub-base-url-msg', t('settings.vpnTlsInvalidEmail'), false);
+    body.vpnTlsEmail = email.value.trim();
+  }
   if (!modeControl.disabled) {
     body.subTlsMode = modeControl.value;
     if (modeControl.value === 'public') {
@@ -2530,8 +2543,9 @@ async function saveSubBaseUrl() {
       body.subTlsEmail = emailControl.value.trim();
     }
   }
-  const tlsChanged = body.subTlsMode !== undefined && (body.subTlsMode !== (state.config?.subTlsMode || 'inherit') ||
-    (body.subTlsEmail !== undefined && body.subTlsEmail !== (state.config?.subTlsEmail || '')));
+  const tlsChanged = ['vpnTlsMode', 'subTlsMode', 'vpnTlsEmail', 'subTlsEmail', 'adminEmail']
+    .some(field => Object.hasOwn(body, field) && body[field] !==
+      (state.config?.[field] ?? (field.endsWith('Mode') ? 'inherit' : '')));
   if (subChanged || domainChanged || tlsChanged) {
     const warnings = [
       t('settings.domainReloadWarning'),
@@ -2547,7 +2561,7 @@ async function saveSubBaseUrl() {
     const config = await api('GET', '/api/config');
     state.config = config;
     el('s-vpn-domain').value = config.domain || '';
-    el('s-acme-email').value = config.adminEmail || '';
+    el('s-acme-email').value = config.adminEmail === 'internal' ? '' : (config.adminEmail || '');
     el('s-sub-base-url').value = config.subBaseUrl || '';
     renderSubscriptionTlsForm(config);
     el('s-certificates').textContent = '';

@@ -1,23 +1,33 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
+const { existsSync } = require('node:fs');
 const path = require('node:path');
-const { dedicatedSubscriptionHost, subscriptionTlsSettings, normalizeAcmeEmail } = require('./publicEndpoints');
+const { dedicatedSubscriptionHost, subscriptionTlsSettings, vpnTlsSettings, normalizeAcmeEmail, dnsHost } = require('./publicEndpoints');
 
 const LETS_ENCRYPT = 'https://acme-v02.api.letsencrypt.org/directory';
 
-function renderSubscriptionTls(config) {
-  const { subTlsMode, subTlsEmail } = subscriptionTlsSettings(config.subTlsMode, config.subTlsEmail);
-  if (subTlsMode === 'inherit') return '  tls ' + String(config.adminEmail || '').trim();
-  if (subTlsMode === 'internal') return '  tls internal';
+function renderTls(mode, email, inherited) {
+  if (mode === 'inherit') return '  tls ' + String(inherited || '').trim();
+  if (mode === 'internal') return '  tls internal';
   return [
     '  tls {',
     '    issuer acme {',
     '      dir ' + LETS_ENCRYPT,
-    '      email ' + subTlsEmail,
+    '      email ' + email,
     '    }',
     '  }',
   ].join('\n');
+}
+
+function renderSubscriptionTls(config) {
+  const { subTlsMode, subTlsEmail } = subscriptionTlsSettings(config.subTlsMode, config.subTlsEmail);
+  return renderTls(subTlsMode, subTlsEmail, config.adminEmail);
+}
+
+function renderVpnTls(config) {
+  const { vpnTlsMode, vpnTlsEmail } = vpnTlsSettings(config.vpnTlsMode, config.vpnTlsEmail);
+  return renderTls(vpnTlsMode, vpnTlsEmail, config.adminEmail);
 }
 
 function adapt(caddy, caddyfile) {
@@ -27,27 +37,54 @@ function adapt(caddy, caddyfile) {
   }));
 }
 
-// Preserve a manually configured Let's Encrypt site on legacy installations
-// that otherwise generate internal TLS for every host. An explicitly saved
-// mode is authoritative, and custom issuer settings require an admin decision.
-function adoptSubscriptionTls(config, caddy, caddyfile, readConfig = adapt) {
-  if (Object.hasOwn(config, 'subTlsMode') || String(config.adminEmail || '').trim() !== 'internal') return false;
-  const host = dedicatedSubscriptionHost(config);
-  if (!host) return false;
-  let live;
-  try { live = readConfig(caddy, caddyfile); }
-  catch { return false; }
-  const policy = live?.apps?.tls?.automation?.policies?.find(candidate =>
-    candidate.subjects?.length === 1 && candidate.subjects[0] === host);
+// Adopt only policies the renderer can represent. Saved choices take precedence.
+function simplePublicEmail(live, policy) {
   const issuer = policy?.issuers?.[0];
   if (live?.storage || policy?.storage || policy?.on_demand || policy?.managers?.length ||
       policy?.issuers?.length !== 1 || issuer?.module !== 'acme' ||
       (issuer.ca && issuer.ca !== LETS_ENCRYPT) ||
-      Object.keys(issuer).some(key => !['module', 'ca', 'email'].includes(key))) return false;
-  const email = normalizeAcmeEmail(issuer.email);
-  if (!email) return false;
-  Object.assign(config, { subTlsMode: 'public', subTlsEmail: email });
+      Object.keys(issuer).some(key => !['module', 'ca', 'email'].includes(key))) return '';
+  return normalizeAcmeEmail(issuer.email);
+}
+
+function adoptSiteTls(config, caddy, caddyfile, site, readConfig, strict = false) {
+  const vpn = site === 'vpn';
+  const prefix = vpn ? 'vpnTls' : 'subTls';
+  const legacyInternal = String(config.adminEmail || '').trim() === 'internal';
+  if (Object.hasOwn(config, prefix + 'Mode') || (!vpn && !legacyInternal)) return false;
+  const host = vpn ? dnsHost(config.domain) : dedicatedSubscriptionHost(config);
+  if (!host) return false;
+  let live;
+  try { live = readConfig(caddy, caddyfile); }
+  catch {
+    if (strict && vpn && existsSync(caddyfile))
+      throw new Error('Could not inspect the active VPN TLS policy; the existing Caddyfile was kept');
+    return false;
+  }
+  const policies = live?.apps?.tls?.automation?.policies || [];
+  const named = policies.find(policy => policy.subjects?.includes(host));
+  // The main site also listens on :443. Caddy can express its issuer as the
+  // default policy in addition to the hostname policy.
+  const policy = named || (vpn && live?.apps?.tls?.certificates?.automate?.includes(host)
+    ? policies.find(candidate => !candidate.subjects?.length) : undefined);
+  if (vpn && !legacyInternal && policy?.issuers?.[0]?.ca !== LETS_ENCRYPT) return false;
+  const email = (!policy?.subjects?.length || policy.subjects.length === 1) && simplePublicEmail(live, policy);
+  if (!email) {
+    if (strict && vpn && policy?.issuers?.some(issuer => issuer.module !== 'internal'))
+      throw new Error('The active VPN TLS policy cannot be preserved automatically; the existing Caddyfile was kept');
+    return false;
+  }
+  config[prefix + 'Mode'] = 'public';
+  config[prefix + 'Email'] = email;
   return true;
 }
 
-module.exports = { LETS_ENCRYPT, renderSubscriptionTls, adoptSubscriptionTls };
+function adoptVpnTls(config, caddy, caddyfile, readConfig = adapt, strict = false) {
+  return adoptSiteTls(config, caddy, caddyfile, 'vpn', readConfig, strict);
+}
+
+function adoptSubscriptionTls(config, caddy, caddyfile, readConfig = adapt) {
+  return adoptSiteTls(config, caddy, caddyfile, 'sub', readConfig);
+}
+
+module.exports = { LETS_ENCRYPT, renderSubscriptionTls, renderVpnTls, adoptSubscriptionTls, adoptVpnTls };

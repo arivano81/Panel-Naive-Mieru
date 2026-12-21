@@ -709,6 +709,19 @@
               </div>
             </div>
             <div class="form-group">
+              <label for="s-vpn-tls-mode" data-i18n="settings.vpnTlsMode">VPN domain TLS</label>
+              <select id="s-vpn-tls-mode" aria-describedby="s-vpn-tls-help">
+                <option value="inherit" data-i18n="settings.subTlsInherit">Use the server setting</option>
+                <option value="public" data-i18n="settings.subTlsPublic">Public certificate from Let's Encrypt</option>
+                <option value="internal" data-i18n="settings.subTlsInternal">Caddy local authority</option>
+              </select>
+              <p class="form-hint" id="s-vpn-tls-help" data-i18n="settings.vpnTlsHelp">Applies to the main VPN domain and subscriptions served on that domain.</p>
+            </div>
+            <div class="form-group hidden" id="s-vpn-tls-email-group">
+              <label for="s-vpn-tls-email" data-i18n="settings.vpnTlsEmail">VPN domain ACME email</label>
+              <input type="email" id="s-vpn-tls-email" maxlength="254" placeholder="admin@example.com" disabled />
+            </div>
+            <div class="form-group">
               <label for="s-sub-base-url" data-i18n="settings.subDomainLabel">Sub base URL</label>
               <input type="text" id="s-sub-base-url" placeholder="https://sub.example.com" />
             </div>

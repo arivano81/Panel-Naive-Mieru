@@ -11,6 +11,7 @@ const { summarizeMieruPorts } = require('./mieruBindings');
 const exec = promisify(execFile);
 const statePath = '/var/lib/vertaflux/cascade-mieru.state';
 const clientPath = '/var/lib/vertaflux/mieru-client-config.json';
+const dockerLocalRule = /^(?:! -d [\d./]+ )?-m addrtype --dst-type LOCAL -j DOCKER$/;
 let clockTicks;
 
 async function command(program, args, timeout = 3000, maxBuffer = 1024 * 1024) {
@@ -37,13 +38,21 @@ function port(text) {
   return value > 0 && value <= 65535 ? value : null;
 }
 
+function parseUnitStatus(text) {
+  const info = properties(text);
+  const pid = integer(info.MainPID);
+  const active = info.LoadState === 'loaded' && ['active', 'reloading', 'refreshing'].includes(info.ActiveState) && pid > 0;
+  const stopped = pid === 0 && ((info.LoadState === 'loaded' && ['inactive', 'failed'].includes(info.ActiveState)) ||
+    (info.LoadState === 'not-found' && info.ActiveState === 'inactive'));
+  if (!active && !stopped) return null;
+  return { active, pid: pid || null,
+    invocation: info.InvocationID, sinceUs: integer(info.ActiveEnterTimestampMonotonic), restarts: integer(info.NRestarts) };
+}
+
 async function getUnit(name) {
   const { stdout } = await command('systemctl', ['show', `${name}.service`, '-p', 'ActiveState', '-p', 'LoadState',
     '-p', 'MainPID', '-p', 'ActiveEnterTimestampMonotonic', '-p', 'InvocationID', '-p', 'NRestarts']);
-  if (stdout === null) return null;
-  const info = properties(stdout);
-  return { active: info.ActiveState === 'active', installed: info.LoadState === 'loaded', pid: integer(info.MainPID) || null,
-    invocation: info.InvocationID, sinceUs: integer(info.ActiveEnterTimestampMonotonic), restarts: integer(info.NRestarts) };
+  return parseUnitStatus(stdout);
 }
 
 async function read(path) {
@@ -54,8 +63,9 @@ function sockets(text) {
   if (text === null) return null;
   return text.trim().split('\n').filter(Boolean).map(line => {
     const [protocol, state, pending, backlog, local] = line.trim().split(/\s+/);
+    const owners = [...line.matchAll(/"([^"\n]+)",pid=(\d+)/g)].map(([, name, pid]) => ({ name, pid: Number(pid) }));
     return { protocol, state, pending: integer(pending), backlog: integer(backlog), local,
-      port: port(/:(\d+)$/.exec(local)?.[1]), pids: [...line.matchAll(/\bpid=(\d+)/g)].map(match => Number(match[1])) };
+      port: port(/:(\d+)$/.exec(local)?.[1]), owners };
   });
 }
 
@@ -67,7 +77,7 @@ function containsAddress(cidr, address) {
   return (number(base) & mask) === (number(address) & mask);
 }
 
-function firewall(text, uid, listener, exit, destination) {
+function firewall(text, uid, listener, exit, destination, outsideLocalTable = false) {
   if (text === null || uid === null || !listener || isIP(exit) !== 4) return { state: 'unchecked', reason: 'firewallUnknown' };
   const rules = text.split('\n').map(line => /^(?:\[(\d+):\d+\] )?-A (\S+) (.*)$/.exec(line)).filter(Boolean);
   const ruleForUser = rules.find(([, , chain, rule]) => chain === 'OUTPUT' &&
@@ -87,6 +97,7 @@ function firewall(text, uid, listener, exit, destination) {
   // or test destination. Unknown custom matches remain ambiguous.
   const earlier = rules.slice(0, rules.indexOf(ruleForUser)).filter(([, , chain]) => chain === 'OUTPUT');
   const mayIntercept = earlier.some(([, , , rule]) => {
+    if (outsideLocalTable && dockerLocalRule.test(rule)) return false;
     const otherOwner = /(?:^| )--uid-owner (\d+)(?: |$)/.exec(rule);
     if (otherOwner && !rule.includes('!') && Number(otherOwner[1]) !== uid) return false;
     const proto = /(?:^| )-p (\w+)(?: |$)/.exec(rule);
@@ -97,6 +108,26 @@ function firewall(text, uid, listener, exit, destination) {
   result.proven = !allowsReturn(destination) && !mayIntercept &&
     exclusions.every(([, , , rule]) => /^-d [\d./]+ -j RETURN$/.test(rule));
   return result;
+}
+
+async function probeFirewall(rules, { uid, listener, exit }, destination) {
+  let outsideLocalTable = false;
+  if (isIP(destination) === 4 && rules?.includes('--dst-type LOCAL -j DOCKER')) {
+    // The unscoped addrtype LOCAL match uses the IPv4 local routing table.
+    // A missing or unreadable table leaves the earlier rule ambiguous.
+    const [local, lookup] = await Promise.all([
+      command('ip', ['-j', '-4', 'route', 'show', 'table', 'local', 'match', `${destination}/32`]),
+      command('ip', ['-j', '-4', 'route', 'get', destination, 'uid', String(uid)]),
+    ]);
+    if (local.stdout !== null && lookup.stdout !== null) try {
+      const routes = JSON.parse(local.stdout);
+      const resolved = JSON.parse(lookup.stdout);
+      outsideLocalTable = Array.isArray(routes) && routes.length === 0 && Array.isArray(resolved) && resolved.length === 1 &&
+        resolved[0].dst === destination && !!resolved[0].dev && resolved[0].dev !== 'lo' &&
+        (!resolved[0].type || resolved[0].type === 'unicast');
+    } catch {}
+  }
+  return firewall(rules, uid, listener, exit.exit_ip, destination, outsideLocalTable);
 }
 
 async function collectLocal(config, previous, now) {
@@ -110,15 +141,16 @@ async function collectLocal(config, previous, now) {
   if (liveConfig) try { socksPort = port(JSON.parse(liveConfig).socks5Port); } catch {}
   const listener = port(/^\s*local_port\s*=\s*(\d+)\s*;/m.exec(relayConfig || '')?.[1]);
   const listening = sockets(bound.stdout);
-  const onPort = (number, unit) => number && unit && listening ? listening.find(row => row.protocol === 'tcp' &&
-    row.local === `127.0.0.1:${number}` && row.pids.includes(unit.pid)) || false : null;
-  const rsListener = onPort(listener, redsocks);
-  const socksListener = onPort(socksPort, mieru);
-  const mitaBound = listening && mita ? new Set(listening.filter(row => row.pids.includes(mita.pid))
+  const ownsSocket = (row, unit, name) => row.owners.some(owner => unit.active ? owner.pid === unit.pid : owner.name === name);
+  const onPort = (number, unit, name) => number && unit && listening ? listening.find(row => row.protocol === 'tcp' &&
+    row.local === `127.0.0.1:${number}` && ownsSocket(row, unit, name)) || false : null;
+  const rsListener = onPort(listener, redsocks, 'redsocks');
+  const socksListener = onPort(socksPort, mieru, 'mieru');
+  const mitaBound = listening && mita ? new Set(listening.filter(row => ownsSocket(row, mita, 'mita'))
     .map(row => `${row.protocol.toUpperCase()}:${row.port}`)) : null;
   const ports = summarizeMieruPorts(config, mitaBound);
   const service = (unit, listenerKnown, field) => {
-    if (!unit) return { state: 'unchecked', reason: 'serviceUnknown' };
+    if (!unit || (!unit.active && listenerKnown)) return { state: 'unchecked', reason: 'serviceUnknown' };
     if (!unit.active) return { state: 'down', reason: 'serviceDown' };
     if (listenerKnown === null) return { state: 'unchecked', reason: 'listenerUnknown' };
     return listenerKnown ? { state: 'ok', ...field } : { state: 'down', reason: 'listenerDown', ...field };
@@ -224,7 +256,7 @@ async function probe(local, settings) {
       new Promise(resolve => { timer = setTimeout(() => resolve(null), settings.timeoutMs); })]); }
     finally { clearTimeout(timer); }
   }
-  const path = firewall(internal.rules, internal.uid, internal.listener, internal.exit.exit_ip, destination);
+  const path = await probeFirewall(internal.rules, internal, destination);
   const missing = { state: 'unchecked', reason: 'routeUnverified' };
   const [exit, socksHttps, transparent] = await Promise.all([
     exitProbe(internal.exit, Math.min(settings.timeoutMs, 3000)),
@@ -234,11 +266,11 @@ async function probe(local, settings) {
   ]);
   if (transparent.state === 'ok') {
     const updated = await command('iptables-save', ['-c', '-t', 'nat']);
-    const confirmed = firewall(updated.stdout, internal.uid, internal.listener, internal.exit.exit_ip, destination);
+    const confirmed = await probeFirewall(updated.stdout, internal, destination);
     if (!confirmed.proven || path.packets == null || confirmed.packets == null || confirmed.packets <= path.packets)
       return { at: Date.now(), exit, socksHttps, transparent: { ...transparent, state: 'unchecked', reason: 'routeUnverified' } };
   }
   return { at: Date.now(), exit, socksHttps, transparent };
 }
 
-module.exports = { collectLocal, probe, command, firewall, properties };
+module.exports = { collectLocal, probe, command, firewall, properties, parseUnitStatus };

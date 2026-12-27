@@ -8,7 +8,8 @@ const scenario = process.argv[2];
 const baseline = Number(process.argv[3] || 0);
 const config = () => ({ cascadeEnabled: true, cascadeMieru: { host: '192.0.2.2' },
   mieruPortBindings: [{ protocol: 'TCP', port: 19160 }], cascadeMonitor: {
-    endpoint: 'https://198.51.100.2:19443/ip', expectedIp: '198.51.100.1', timeoutMs: 2000, ramMiB: 0,
+    endpoint: scenario === 'docker-local' ? 'https://192.0.2.1:19443/ip' : 'https://198.51.100.2:19443/ip',
+    expectedIp: '198.51.100.1', timeoutMs: 2000, ramMiB: 0,
   } });
 
 async function main() {
@@ -27,6 +28,15 @@ async function main() {
     assert.equal(sample.probes.transparent.expectedIpVerified, true);
     assert.equal(sample.probes.socksHttps.state, 'ok');
     assert.equal(sample.checks.user.reason, 'noAuthorizedClient');
+  } else if (scenario === 'docker-local') {
+    assert.equal(sample.checks.firewall.state, 'ok');
+    assert.equal(sample.probes.transparent.state, 'unchecked');
+    assert.equal(sample.probes.transparent.reason, 'routeUnverified');
+  } else if (scenario === 'systemd-gap') {
+    assert.equal(sample.state, 'unchecked');
+    assert.deepEqual(sample.checks.mita, { state: 'unchecked', reason: 'serviceUnknown' });
+    assert.deepEqual(sample.checks.redsocks, { state: 'unchecked', reason: 'serviceUnknown' });
+    assert.equal(sample.probes.socksHttps.state, 'ok');
   } else if (scenario === 'saturation') {
     assert.equal(sample.state, 'degraded');
     assert.equal(sample.events.available, true, 'the second read must succeed from the journal cursor');

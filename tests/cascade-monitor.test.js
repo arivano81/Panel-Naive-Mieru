@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { firewall } = require('../panel/server/cascadeDiagnostics');
+const { firewall, parseUnitStatus } = require('../panel/server/cascadeDiagnostics');
 const { createCascadeMonitor, monitorSettings, eventBatch, recentEvents, health } = require('../panel/server/cascadeMonitor');
 
 const settings = monitorSettings({ ramMiB: 0 });
@@ -59,10 +59,27 @@ test('approves only a transparent destination with an owner match and Exit bypas
   assert.equal(firewall(rules, 1000, 12345, '192.0.2.2', '10.5.0.8').proven, false);
   assert.equal(firewall(rules, 1001, 12345, '192.0.2.2', '198.51.100.2').state, 'down');
   assert.equal(firewall('-A OUTPUT -p tcp -j ACCEPT\n' + rules, 1000, 12345, '192.0.2.2', '198.51.100.2').proven, false);
+  const docker = '-A OUTPUT ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL -j DOCKER\n';
+  assert.equal(firewall(docker + rules, 1000, 12345, '192.0.2.2', '198.51.100.2').proven, false);
+  assert.equal(firewall(docker + rules, 1000, 12345, '192.0.2.2', '198.51.100.2', true).proven, true);
+  assert.equal(firewall(docker.replace('--dst-type LOCAL', '--dst-type LOCAL,UNICAST') + rules,
+    1000, 12345, '192.0.2.2', '198.51.100.2', true).proven, false);
+  assert.equal(firewall(docker + '-A OUTPUT -p tcp -j ACCEPT\n' + rules,
+    1000, 12345, '192.0.2.2', '198.51.100.2', true).proven, false);
   assert.equal(firewall(rules, 1000, 12345, '192.0.2.3', '198.51.100.2').state, 'down');
   assert.throws(() => monitorSettings({ endpoint: 'http://example.test/' }));
   assert.throws(() => monitorSettings({ endpoint: 'https://user:secret@example.test/' }));
   assert.throws(() => monitorSettings({ fd: [85, 70, 95] }));
+});
+
+test('only an explicit and consistent systemd result can confirm a stopped service', () => {
+  for (const state of [null, '', 'MainPID=0\n', 'LoadState=loaded\nActiveState=inactive\n',
+    'LoadState=loaded\nActiveState=activating\nMainPID=0\n', 'LoadState=loaded\nActiveState=inactive\nMainPID=42\n',
+    'LoadState=loaded\nActiveState=active\nMainPID=0\n']) assert.equal(parseUnitStatus(state), null);
+  for (const state of ['inactive', 'failed'])
+    assert.equal(parseUnitStatus(`LoadState=loaded\nActiveState=${state}\nMainPID=0\n`).active, false);
+  assert.equal(parseUnitStatus('LoadState=not-found\nActiveState=inactive\nMainPID=0\n').active, false);
+  assert.equal(parseUnitStatus('LoadState=loaded\nActiveState=active\nMainPID=42\n').pid, 42);
 });
 
 test('collector coalesces requests, expires stale measurements and omits raw network data from history', async () => {

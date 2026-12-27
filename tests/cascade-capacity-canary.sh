@@ -257,6 +257,32 @@ for _ in {1..120}; do
   sleep 0.5
 done
 [[ -f "$work/load-ready" ]]
+# Exercise the exact preceding rule from Docker in the disposable guest.
+iptables -t nat -N DOCKER
+iptables -t nat -I OUTPUT 1 ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL -j DOCKER
+node "$root/tests/cascade-monitor-canary.js" load "$observation_ms"
+node "$root/tests/cascade-monitor-canary.js" docker-local "$observation_ms"
+iptables -t nat -D OUTPUT ! -d 127.0.0.0/8 -m addrtype --dst-type LOCAL -j DOCKER
+iptables -t nat -X DOCKER
+
+# Simulate successful but incomplete systemctl output, then a stale stop
+# result contradicted by the live socket. Only the monitor sees the shim.
+mkdir "$work/shims"
+cat > "$work/shims/systemctl" <<'UNIT_SHIM'
+#!/usr/bin/env bash
+if [[ ${1:-} == show ]]; then
+  case "${2:-}" in
+    mita.service) printf 'LoadState=loaded\nMainPID=0\n'; exit 0 ;;
+    redsocks.service) printf 'LoadState=loaded\nActiveState=inactive\nMainPID=0\n'; exit 0 ;;
+  esac
+fi
+exec /usr/bin/systemctl "$@"
+UNIT_SHIM
+chmod +x "$work/shims/systemctl"
+for unit in mita redsocks; do systemctl is-active --quiet "$unit"; done
+systemctl show mita redsocks -p MainPID -p InvocationID > "$work/systemd-probe-before"
+PATH="$work/shims:$PATH" node "$root/tests/cascade-monitor-canary.js" systemd-gap "$observation_ms"
+systemctl show mita redsocks -p MainPID -p InvocationID | cmp - "$work/systemd-probe-before"
 node "$root/tests/cascade-monitor-canary.js" load "$observation_ms"
 for _ in {1..3}; do
   established=$(ss -H -tn state established 'sport = :12345' | wc -l)

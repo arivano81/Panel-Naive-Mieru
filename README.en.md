@@ -8,7 +8,7 @@ VertaFlux manages a personal or team proxy server. An administrator creates a us
 their protocols and shares a subscription URL or QR code. The panel manages NaiveProxy,
 Mieru, Hysteria2, and VLESS REALITY / XHTTP. OpenFlux is enabled separately.
 
-[Install](#install) · [Update](#update) · [Troubleshooting](docs/troubleshooting.md#english)
+[Install](#install) · [Update](#update) · [Cascade monitoring](#cascade-monitoring) · [Troubleshooting](docs/troubleshooting.md#english)
 
 ## How it works
 
@@ -51,7 +51,7 @@ OpenFlux profiles before updating OpenFlux.
 | Command | Use |
 | --- | --- |
 | `sudo bash update.sh` | Interactive update. Services may restart. |
-| `sudo bash update.sh --panel-only -y` | Update the web panel while VPN clients are connected. |
+| `sudo bash update.sh --panel-only -y` | Back up and update the web panel without restarting VPN services or changing their configuration. |
 | `sudo bash update.sh --dry-run` | Preview planned changes. |
 | `sudo bash update.sh --status` / `--doctor` | Inspect the installation and run diagnostics. |
 | `sudo bash update.sh --rollback [ID]` | Restore a backup and restart services. Use `--status` to find the ID. |
@@ -60,6 +60,15 @@ OpenFlux profiles before updating OpenFlux.
 | `bash update.sh --help` | See all operations, including `--force`. |
 
 For Caddy, see [connection-preserving updates](docs/caddy-handover.md).
+
+The updater saves its result and the backup path in `/root/vertaflux-update-report.txt`.
+A panel-only update installs the new pages and features. Update the running cascade watchdog separately.
+
+## Cascade monitoring
+
+**Monitoring → Mieru cascade** shows checks for MITA, Redsocks, the local SOCKS5 listener, and the Exit server. It also shows descriptor usage, errors, and up to seven days of resource history. **Unverified** means the panel lacks enough data to assess a check. Additional firewall rules, for example, can prevent it from confirming that the probe followed the MITA redirect.
+
+Use **Settings → Cascade → Redsocks resources** to import manual limits. Saving a profile leaves the service running. Applying changed limits restarts only Redsocks and may interrupt active TCP connections through the cascade. [Configure limits and diagnostics](docs/admin-guide.en.md#redsocks-limits)
 
 ## Documentation
 

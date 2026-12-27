@@ -11,6 +11,7 @@ const saved = '/etc/vertaflux/redsocks-resources.json';
 const dropin = '/etc/systemd/system/redsocks.service.d/zz-vertaflux-resources.conf';
 const backup = '/etc/vertaflux/backups/redsocks-last-good.json';
 const unit = 'redsocks.service';
+const maxManagedDescriptors = 1048576;
 const [action, listener = '12345', upstream = '1080'] = process.argv.slice(2);
 
 function read(file) {
@@ -143,6 +144,7 @@ function getStatus() {
   const kernelLimit = number(fs.readFileSync('/proc/sys/fs/nr_open', 'utf8').trim());
   const memAvailable = fs.readFileSync('/proc/meminfo', 'utf8').match(/^MemAvailable:\s+(\d+) kB$/m);
   return { activeCascade, generated, live, profile, needsReload, pending, revision, kernelLimit,
+    descriptorCeiling: kernelLimit ? Math.min(kernelLimit, maxManagedDescriptors) : null,
     recovery,
     lowMemory: !!memAvailable && Number(memAvailable[1]) < 128 * 1024,
     legacy: generated?.connections === 128 || live?.connections === 128 };
@@ -152,8 +154,9 @@ function validate(connections, descriptors, kernelLimit) {
   if (!Number.isInteger(connections) || connections < 1 || connections > 8192)
     throw new Error('Connection limit must be an integer from 1 to 8192');
   const needed = Math.max(connections * 8, connections * 6 + 128);
-  if (!Number.isInteger(descriptors) || !kernelLimit || descriptors < needed || descriptors > kernelLimit)
-    throw new Error(`Descriptor limit must be between ${needed} and the kernel limit (${kernelLimit ?? 'unknown'})`);
+  const maximum = kernelLimit ? Math.min(kernelLimit, maxManagedDescriptors) : null;
+  if (!Number.isInteger(descriptors) || !maximum || descriptors < needed || descriptors > maximum)
+    throw new Error(`Descriptor limit must be between ${needed} and ${maximum ?? 'the available system limit'}`);
 }
 
 function systemdConfig(profile) {
@@ -194,6 +197,7 @@ function apply(status) {
   if (!target || !running || !running.connections || !running.soft || !running.hard || status.needsReload)
     throw new Error('The saved profile and running limits must be verifiable before applying');
   if (!status.pending) return { restarted: false };
+  requireCommand('systemctl', ['is-active', '--quiet', 'mieru.service'], 'The Mieru client must be running before changing redsocks');
   const source = status.generated;
   if ((source.connections !== null && source.connections !== running.connections) ||
       (source.rlimit ?? source.soft) !== running.soft || (source.rlimit ?? source.hard) !== running.hard)

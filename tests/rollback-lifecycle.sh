@@ -47,6 +47,15 @@ fi
 rm "$valid/panel-files.tar.gz"
 validate_rollback_backup "$valid"
 
+printf '%s\n' '{"schema":1,"profile":{"connections":1024,"rlimit":16384,"soft":16384,"hard":524288}}' > "$valid/redsocks-resources.json"
+validate_rollback_backup "$valid"
+printf '%s\n' '{"schema":1,"profile":{"connections":1024,"rlimit":16384,"soft":16384,"hard":-1}}' > "$valid/redsocks-resources.json"
+if validate_rollback_backup "$valid" >/dev/null 2>&1; then
+  echo "invalid Redsocks profile was accepted" >&2
+  exit 1
+fi
+rm "$valid/redsocks-resources.json"
+
 before=$(sha256sum "$valid/config.json" "$valid/db.sqlite")
 YES=true DRY_RUN=true ROLLBACK_TARGET=2026-09-26-010101 do_rollback >/dev/null
 after=$(sha256sum "$valid/config.json" "$valid/db.sqlite")

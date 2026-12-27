@@ -160,7 +160,7 @@ import_profile() {
   jq -nc --arg revision "$current" '{$revision}' | resource import
 }
 unit_identity() { systemctl show "$1" -p MainPID -p InvocationID; }
-firewall_rules() { iptables-save | sed '/^#/d'; }
+firewall_rules() { iptables-save | sed -E '/^#/d; s/\[[0-9]+:[0-9]+\]$/[0:0]/'; }
 probe_redirect() {
   [[ $(runuser -u mita -- curl -fsS --noproxy '*' --max-time 10 "$mark") == 'exit=198.51.100.1' ]]
 }

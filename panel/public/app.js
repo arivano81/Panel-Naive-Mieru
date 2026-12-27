@@ -3795,7 +3795,7 @@ function renderRedsocksResources(result) {
   connections.disabled = descriptors.disabled = !canEdit;
   connections.value = (profile?.connections ?? generated?.connections ?? 1024);
   descriptors.value = (profile?.rlimit ?? profile?.soft ?? generated?.rlimit ?? 16384);
-  if (result.kernelLimit) descriptors.max = result.kernelLimit;
+  if (result.descriptorCeiling) descriptors.max = result.descriptorCeiling;
   document.querySelector('[data-action="redsocks-save"]').disabled = !canEdit;
   document.querySelector('[data-action="redsocks-import"]').disabled = !canEdit || !generated?.connections;
   document.querySelector('[data-action="redsocks-apply"]').disabled = !canEdit || !pending || !live?.connections;

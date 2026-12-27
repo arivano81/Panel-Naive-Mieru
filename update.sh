@@ -563,6 +563,7 @@ auto_backup() (
   backup_file "$MITA_STATE_FILE" mita-state.json || return 1
   backup_file "$VERSION_FILE" version || return 1
   backup_file "$COMPONENT_REGISTRY" components.json || return 1
+  backup_file /etc/vertaflux/redsocks-resources.json redsocks-resources.json || return 1
   backup_file /etc/hysteria/config.yaml hysteria-config.yaml || return 1
   backup_file /etc/xray/config.json xray-config.json || return 1
   backup_file /etc/xray/reality-public.json xray-reality-public.json || return 1
@@ -2218,6 +2219,14 @@ validate_rollback_backup() {
   fi
   [[ ! -f "$dir/mita-state.json" ]] || jq empty "$dir/mita-state.json" >/dev/null 2>&1 || {
     log_error "Backup Mieru state is invalid"; return 1; }
+  if [[ -f "$dir/redsocks-resources.json" ]] && ! jq -e '
+    def positive: type == "number" and . > 0 and floor == .;
+    .schema == 1 and (.profile | (.connections | positive) and
+      (.rlimit == null or (.rlimit | positive)) and (.soft | positive) and
+      (.hard == "infinity" or (.hard | positive)))
+  ' "$dir/redsocks-resources.json" >/dev/null 2>&1; then
+    log_error "Backup redsocks profile is invalid"; return 1
+  fi
   if [[ -f "$dir/xray-config.json" ]]; then
     /usr/local/bin/xray run -test -config "$dir/xray-config.json" >/dev/null 2>&1 || {
       log_error "Backup Xray configuration does not validate"; return 1; }
@@ -2266,6 +2275,12 @@ restore_backup_files() {
   [[ ! -f "$dir/version" ]] || restore_file "$dir/version" "$VERSION_FILE" 644 || return 1
   [[ ! -f "$dir/components.json" ]] || restore_file "$dir/components.json" "$COMPONENT_REGISTRY" 644 || return 1
   [[ "$scope" != panel ]] || return 0
+
+  # Restore the draft separately; the running limits still require an explicit apply.
+  if [[ -f "$dir/redsocks-resources.json" ]]; then
+    ( flock -n 8 && restore_file "$dir/redsocks-resources.json" /etc/vertaflux/redsocks-resources.json 600 ) \
+      8>/run/lock/vertaflux-cascade.lock || return 1
+  fi
 
   [[ ! -f "$dir/Caddyfile" ]] || restore_file "$dir/Caddyfile" "$CADDY_FILE" 640 || return 1
   [[ ! -f "$dir/mita-state.json" ]] || restore_file "$dir/mita-state.json" "$MITA_STATE_FILE" 600 || return 1

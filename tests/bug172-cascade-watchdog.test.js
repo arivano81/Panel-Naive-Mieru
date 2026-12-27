@@ -99,7 +99,7 @@ console.log('\n[5] BUG-172: observability + preventive recycle');
      'watchdog logs its healing actions to /var/log/cascade-watchdog.log');
   ok(/\*\/5 \* \* \* \* root/.test(cron),
      'cron runs the full-chain watchdog every 5 minutes');
-  ok(/0 4 \* \* \* root systemctl restart redsocks/.test(cron),
+  ok(/0 4 \* \* \* root flock -n \$CASCADE_LOCK systemctl restart redsocks/.test(cron),
      'nightly (04:00) preventive redsocks recycle to pre-empt event-loop wedges');
 }
 
@@ -111,7 +111,8 @@ console.log('\n[6] BUG-172 LIVE: drive the generated watchdog with mocked comman
   const os = require('os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd172live-'));
   const wdFile = path.join(dir, 'mieru-watchdog.sh');
-  fs.writeFileSync(wdFile, wd); fs.chmodSync(wdFile, 0o755);
+  fs.writeFileSync(wdFile, wd.replace('/run/lock/vertaflux-cascade.lock', '"$WD_LOCK"'));
+  fs.chmodSync(wdFile, 0o755);
 
   // scenario knobs are read from env by the shims:
   //   CHAIN=ok|fail  SOCKS=ok|fail   → the shims exit 0/1 accordingly
@@ -126,15 +127,18 @@ console.log('\n[6] BUG-172 LIVE: drive the generated watchdog with mocked comman
   shim('curl', '[ "$SOCKS" = ok ] && exit 0 || exit 1');
   shim('systemctl', 'echo "systemctl $*" >> "$ACTLOG"');
   shim('sleep', 'exit 0');           // don't actually wait through the retries
+  shim('flock', '[ "${LOCKED:-no}" = no ]');
   shim('date', 'echo 2026-01-01 00:00:00');
 
-  function run(chain, socks) {
+  function run(chain, socks, locked = 'no') {
     const actlog = path.join(dir, `act-${chain}-${socks}.log`);
     fs.writeFileSync(actlog, '');
+    const shellPath = file => file.replace(/\\/g, '/');
     const r = cp.spawnSync('bash', [wdFile], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: dir + ':' + process.env.PATH,
-             CHAIN: chain, SOCKS: socks, ACTLOG: actlog, LOG: path.join(dir, 'ignore.log') },
+      env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH,
+             CHAIN: chain, SOCKS: socks, LOCKED: locked, WD_LOCK: shellPath(path.join(dir, 'lock')),
+             ACTLOG: shellPath(actlog), LOG: shellPath(path.join(dir, 'ignore.log')) },
     });
     return { code: r.status, acts: fs.readFileSync(actlog, 'utf8') };
   }
@@ -145,6 +149,8 @@ console.log('\n[6] BUG-172 LIVE: drive the generated watchdog with mocked comman
   const healthy = run('ok', 'ok');
   ok(healthy.code === 0 && healthy.acts.trim() === '',
      'healthy chain → exit 0, NOTHING restarted');
+  const locked = run('fail', 'fail', 'yes');
+  ok(locked.code === 0 && !locked.acts.trim(), 'watchdog skips an active cascade operation');
 
   const deadlock = run('fail', 'ok');
   ok(/restart redsocks/.test(deadlock.acts) && !/restart mieru/.test(deadlock.acts),

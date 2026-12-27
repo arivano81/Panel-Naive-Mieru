@@ -45,13 +45,15 @@ REDSOCKS_CONF="/etc/redsocks.conf"
 WATCHDOG_BIN="/usr/local/bin/mieru-watchdog.sh"
 CRON_FILE="/etc/cron.d/mieru-cascade-watchdog"
 STATE_FILE="/var/lib/vertaflux/cascade-mieru.state"
+REDSOCKS_DROPIN="/etc/systemd/system/redsocks.service.d/cascade.conf"
+REDSOCKS_RESOURCES="$(dirname "${BASH_SOURCE[0]}")/redsocks_resources.js"
+CASCADE_LOCK="/run/lock/vertaflux-cascade.lock"
 
 SOCKS5_PORT=1080          # mieru-client local SOCKS5 listener (127.0.0.1 only)
 REDSOCKS_PORT=12345       # redsocks transparent redirector (127.0.0.1 only)
 RPC_PORT=8964             # mieru-client RPC port
-# With splice, redsocks can use six FDs per connection. Reserve 25% of the
-# service's descriptor budget for the listener, logging and other overhead.
-REDSOCKS_MAX_CONNECTIONS=2048
+# Defaults for a new cascade. Existing configurations retain their limits.
+REDSOCKS_MAX_CONNECTIONS=1024
 REDSOCKS_NOFILE=16384
 
 MIERU_VERSION="3.40.0"
@@ -287,6 +289,15 @@ base {
     daemon = on;
     redirector = iptables;
     redsocks_conn_max = ${REDSOCKS_MAX_CONNECTIONS};
+    rlimit_nofile = ${REDSOCKS_NOFILE};
+}
+
+check_redsocks_conf() {
+  local result
+  if ! result=$(node "$REDSOCKS_RESOURCES" check "$REDSOCKS_PORT" "$SOCKS5_PORT"); then
+    die "$(jq -r '.error' <<< "$result")"
+  fi
+  redsocks -t -c "$REDSOCKS_CONF" || die "existing redsocks configuration failed validation"
 }
 
 redsocks {
@@ -440,6 +451,10 @@ write_watchdog() {
 LOG=/var/log/cascade-watchdog.log
 PROBE_URL="https://api.ipify.org"
 
+# Skip during operator changes rather than rebooting either leg mid-transaction.
+exec 8>/run/lock/vertaflux-cascade.lock
+flock -n 8 || exit 0
+
 # One end-to-end probe through iptables → redsocks → mieru, run AS mita.
 chain_ok() {
   sudo -u mita curl -s --connect-timeout 5 --max-time 10 "$PROBE_URL" >/dev/null 2>&1
@@ -479,7 +494,7 @@ WDEOF
 # Preventive daily redsocks recycle at 04:00 — redsocks is historically prone to
 # slow FD/memory leaks and event-loop wedges over 24/7 uptime; a nightly restart
 # keeps the event-loop fresh (mieru session survives; brief <1s cascade blip).
-0 4 * * * root systemctl restart redsocks >/dev/null 2>&1
+0 4 * * * root flock -n $CASCADE_LOCK systemctl restart redsocks >/dev/null 2>&1
 CRONEOF
   log "watchdog + cron installed ✓ (full-chain probe + nightly redsocks recycle)"
 }
@@ -498,8 +513,15 @@ remove_watchdog() {
 # prefers to start after mieru but does not hard-block on it. The mieru
 # ExecStartPost is also made non-blocking (see write_mieru_service).
 write_redsocks_dropin() {
-  mkdir -p /etc/systemd/system/redsocks.service.d
-  cat > /etc/systemd/system/redsocks.service.d/cascade.conf <<DROPEOF
+  mkdir -p "$(dirname "$REDSOCKS_DROPIN")"
+  local hard
+  hard=$(systemctl show redsocks -p LimitNOFILE --value 2>/dev/null || true)
+  case "$hard" in
+    infinity|18446744073709551615) hard=infinity ;;
+    ''|*[!0-9]*) die "unable to read the redsocks systemd hard limit" ;;
+    *) if (( hard < REDSOCKS_NOFILE )); then hard=$REDSOCKS_NOFILE; fi ;;
+  esac
+  cat > "$REDSOCKS_DROPIN" <<DROPEOF
 [Unit]
 # Soft dependency only — order without a hard Requires (Bug 94: no restart loop).
 After=mieru.service
@@ -508,13 +530,13 @@ Wants=mieru.service
 [Service]
 Restart=on-failure
 RestartSec=5s
-LimitNOFILE=${REDSOCKS_NOFILE}
+LimitNOFILE=${REDSOCKS_NOFILE}:${hard}
 DROPEOF
 }
 
-remove_redsocks_dropin() {
-  rm -f /etc/systemd/system/redsocks.service.d/cascade.conf
-  rmdir /etc/systemd/system/redsocks.service.d 2>/dev/null || true
+lock_cascade() {
+  exec 8>"$CASCADE_LOCK"
+  flock -n 8
 }
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -539,11 +561,25 @@ do_setup() {
     log "⚠ NTP not yet synced on this (entry) node — make sure the EXIT node is also NTP-synced, else the handshake will fail (NewSessionDecrypted stays 0)."
   fi
 
+  local reuse_redsocks=false
+  if [[ -f "$REDSOCKS_DROPIN" || -f "$STATE_FILE" && -f "$REDSOCKS_CONF" ]]; then
+    reuse_redsocks=true
+    check_redsocks_conf
+    if [[ -f "$REDSOCKS_DROPIN" ]] && grep -Eq '^Requires=.*\bmieru(\.service)?\b' "$REDSOCKS_DROPIN"; then
+      die "remove the obsolete hard dependency on Mieru before reapplying (Bug 94)"
+    fi
+  elif [[ -e "$REDSOCKS_CONF" ]]; then
+    local packaged current
+    packaged=$(dpkg-query -W -f='${Conffiles}' redsocks 2>/dev/null | awk '$1 == "/etc/redsocks.conf" {print $2}' || true)
+    current=$(md5sum "$REDSOCKS_CONF" | cut -d' ' -f1)
+    [[ -n "$packaged" && "$packaged" == "$current" ]] || die "unmanaged redsocks configuration exists; review it before enabling Mieru cascade"
+  fi
+
   ensure_packages
-  write_redsocks_conf
+  if ! $reuse_redsocks; then write_redsocks_conf; fi
   write_mieru_client_config
   write_mieru_service
-  write_redsocks_dropin
+  if [[ ! -f "$REDSOCKS_DROPIN" ]]; then write_redsocks_dropin; fi
   write_watchdog
 
   systemctl daemon-reload
@@ -585,6 +621,10 @@ STEOF
 # Safe to run repeatedly (every step tolerates "already gone").
 do_teardown() {
   log "tearing down cascade (full)…"
+  if [[ ! -f "$REDSOCKS_DROPIN" && ! -f "$MIERU_SERVICE" && ! -f "$STATE_FILE" ]]; then
+    log "cascade was not installed"
+    return 0
+  fi
 
   # 1) NETWORK: drop the iptables REDSOCKS chain + the OUTPUT jump first, so no
   #    traffic is redirected the moment we stop the relay.
@@ -602,14 +642,11 @@ do_teardown() {
   systemctl reset-failed mieru 2>/dev/null || true
   rm -f "$MIERU_SERVICE"
 
-  # 4) REDSOCKS: remove the drop-in, stop, disable, reset-failed, AND delete the
-  #    config file on disk (Bug 150a: redsocks.conf used to linger after
-  #    disable — clean it so nothing references the dead relay).
-  remove_redsocks_dropin
+  # 4) REDSOCKS: stop and disable the relay. Keep its configuration and drop-ins
+  #    so re-enabling does not erase the operator's limits or other directives.
   systemctl stop redsocks         2>/dev/null || true
   systemctl disable redsocks      2>/dev/null || true
   systemctl reset-failed redsocks 2>/dev/null || true
-  rm -f "$REDSOCKS_CONF"
 
   systemctl daemon-reload
 
@@ -721,8 +758,14 @@ PYEOF
 }
 
 case "$ACTION" in
-  setup)    do_setup ;;
-  teardown) do_teardown ;;
+  setup)    lock_cascade || die "cascade operation in progress"; do_setup ;;
+  teardown) lock_cascade || die "cascade operation in progress"; do_teardown ;;
   status)   do_status ;;
+  resources-*)
+    if ! lock_cascade; then
+      printf '%s\n' '{"ok":false,"code":"busy","error":"Cascade operation in progress"}'
+      exit 1
+    fi
+    node "$REDSOCKS_RESOURCES" "${ACTION#resources-}" "$REDSOCKS_PORT" "$SOCKS5_PORT" ;;
   *) die "usage: cascade_mieru.sh {setup|teardown|status} [--exit-pass-stdin --exit-host H --exit-port-start P --exit-port-end P --exit-user U]" ;;
 esac

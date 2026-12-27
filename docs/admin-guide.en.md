@@ -434,10 +434,12 @@ Entry: hysteria-server ── iptables ──▶ redsocks ──▶ mieru-client
    - **Mieru Exit user / password** — credentials of a user created on the Exit panel
 4. Press **Apply cascade**. The panel updates the Naive upstream and starts or stops the transparent Mieru relay.
 
-The panel configures redsocks for **2,048 concurrent TCP connections** and gives the service
-**16,384 file descriptors**. **Check status** shows the configured connection cap and the running
-process's descriptor limit. On an existing Entry, after a `--panel-only` update, schedule
-**Apply cascade** for a maintenance window. It restarts the relay and can interrupt connections.
 5. Use **Check status** to verify the relay units, iptables chain, and current egress IP.
+
+#### Redsocks limits
+
+New transparent cascades start with **1,024 concurrent TCP connections and 16,384 file descriptors**. Existing Redsocks files survive reconfiguration and disabling and re-enabling the cascade. Open **Settings → Cascade → Redsocks resources** to compare saved, on-disk, and running limits. **Use values from disk** imports a manual profile. **Save profile** prepares edited limits. Both actions leave the service running.
+
+**Apply limits** previews the change and asks for confirmation. A changed profile restarts only Redsocks and may interrupt TCP connections through the cascade. A failed startup or verification restores the previous files. Use **Restore previous limits** after an interrupted operation. The `update.sh` backups include the saved profile and restoring it leaves it available for explicit application.
 
 > 💡 You can toggle cascade on/off without erasing settings — just untick the checkbox and press **Apply**.

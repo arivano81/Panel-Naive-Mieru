@@ -4730,7 +4730,40 @@ app.get('/api/settings/cascade/status', requireAuth, (req, res) => {
   });
 });
 
+let redsocksChange = false;
+
+function runRedsocksResources(action, input) {
+  return new Promise(resolve => {
+    const child = execFile('bash', [CASCADE_SCRIPT, `resources-${action}`], { maxBuffer: 128 * 1024 },
+      (error, stdout) => {
+        try { resolve(JSON.parse(stdout)); }
+        catch { resolve({ ok: false, code: 'unavailable', error: 'Could not read the redsocks helper result' }); }
+      });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify(input || {}));
+  });
+}
+
+app.get('/api/settings/cascade/redsocks', requireAuth, async (req, res) => {
+  const result = await runRedsocksResources('status');
+  res.status(result.ok ? 200 : 409).json(result);
+});
+
+app.post('/api/settings/cascade/redsocks/:action', requireAuth, async (req, res) => {
+  const { action } = req.params;
+  if (!['import', 'save', 'apply', 'recover'].includes(action)) return res.sendStatus(404);
+  if (redsocksChange) return res.status(409).json({ error: 'A redsocks operation is running', code: 'busy' });
+  if (action === 'recover' && req.body?.confirm !== true)
+    return res.status(400).json({ error: 'Explicit confirmation is required' });
+  redsocksChange = true;
+  try {
+    const result = await runRedsocksResources(action, req.body);
+    return res.status(result.ok ? 200 : result.code === 'rollbackFailed' ? 503 : 409).json(result);
+  } finally { redsocksChange = false; }
+});
+
 app.post('/api/settings/cascade', requireAuth, (req, res) => {
+  if (redsocksChange) return res.status(409).json({ error: 'A redsocks operation is running', code: 'busy' });
   const { cascadeEnabled, cascadeNaiveUpstream, cascadeMieru } = req.body;
   const enabled = !!cascadeEnabled;
 
@@ -4825,6 +4858,7 @@ app.post('/api/settings/cascade', requireAuth, (req, res) => {
 //                        reset-failed + (re)started, or left idle if no keys
 // Running it twice is safe (every step tolerates "already clean").
 app.post('/api/settings/cascade/reset', requireAuth, (req, res) => {
+  if (redsocksChange) return res.status(409).json({ error: 'A redsocks operation is running', code: 'busy' });
   try {
     // 1) Wipe cascade state from config so nothing re-applies it on next boot.
     cfg.cascadeEnabled       = false;
@@ -4910,6 +4944,8 @@ app.get('/api/settings/warp/status', requireAuth, (req, res) => {
 // Toggle WARP egress on/off.
 app.post('/api/settings/warp', requireAuth, (req, res) => {
   const enabled = !!(req.body && req.body.warpEnabled);
+  if (enabled && cfg.cascadeEnabled && redsocksChange)
+    return res.status(409).json({ error: 'A redsocks operation is running', code: 'busy' });
 
   // MUTUAL EXCLUSION: enabling WARP must first fully disable + tear down the
   // Mieru cascade (BUG-150 lesson: a clean teardown, no leftover routes).

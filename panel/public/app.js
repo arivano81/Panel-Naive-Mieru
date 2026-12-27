@@ -396,6 +396,11 @@ function handleDelegatedClick(e) {
     case 'change-cascade':       changeCascade(); break;
     case 'cascade-status':       checkCascadeStatus(); break;
     case 'reset-cascade':        resetCascade(); break;
+    case 'redsocks-refresh':     updateRedsocksResources('refresh'); break;
+    case 'redsocks-import':      updateRedsocksResources('import'); break;
+    case 'redsocks-save':        updateRedsocksResources('save'); break;
+    case 'redsocks-apply':       updateRedsocksResources('apply'); break;
+    case 'redsocks-recover':     updateRedsocksResources('recover'); break;
     case 'apply-warp':           applyWarp(); break;
     case 'warp-status':          checkWarpStatus(); break;
     case 'reset-warp':           resetWarp(); break;
@@ -3761,6 +3766,81 @@ async function checkCascadeStatus() {
   } finally {
     setBtnBusy(btn, false);
   }
+}
+
+let redsocksResources;
+let redsocksRequest = false;
+document.addEventListener('toggle', event => {
+  if (event.target.id === 'redsocks-resources' && event.target.open) updateRedsocksResources('refresh');
+}, true);
+
+function renderRedsocksResources(result) {
+  redsocksResources = result;
+  const { activeCascade, generated, live, profile, needsReload, legacy, lowMemory, recovery, pending } = result;
+  const value = input => input ?? '—';
+  const format = item => item ? `${value(item.connections)} · ${value(item.rlimit)} · ${value(item.soft)}/${value(item.hard)}` : '—';
+  const lines = activeCascade ? [t('settings.redsocksColumns'),
+    `${t('settings.redsocksSaved')}: ${format(profile)}`,
+    `${t('settings.redsocksDisk')}: ${format(generated)}`,
+    `${t('settings.redsocksRunning')}: ${format(live)}`] : [t('settings.redsocksInactive')];
+  if (legacy) lines.push(t('settings.redsocksLegacy'));
+  if (needsReload) lines.push(t('settings.redsocksReload'));
+  if (pending) lines.push(t('settings.redsocksPending'));
+  if (lowMemory && activeCascade) lines.push(t('settings.redsocksLowMemory'));
+  if (recovery) lines.push(t('settings.redsocksRecoveryPending'));
+  el('redsocks-status').textContent = lines.join('\n');
+  const connections = el('redsocks-connections');
+  const descriptors = el('redsocks-descriptors');
+  const canEdit = !!generated && !needsReload && !recovery;
+  connections.disabled = descriptors.disabled = !canEdit;
+  connections.value = (profile?.connections ?? generated?.connections ?? 1024);
+  descriptors.value = (profile?.rlimit ?? profile?.soft ?? generated?.rlimit ?? 16384);
+  if (result.kernelLimit) descriptors.max = result.kernelLimit;
+  document.querySelector('[data-action="redsocks-save"]').disabled = !canEdit;
+  document.querySelector('[data-action="redsocks-import"]').disabled = !canEdit || !generated?.connections;
+  document.querySelector('[data-action="redsocks-apply"]').disabled = !canEdit || !pending || !live?.connections;
+  document.querySelector('[data-action="redsocks-recover"]').classList.toggle('hidden', !recovery);
+}
+
+async function updateRedsocksResources(action) {
+  if (redsocksRequest) return;
+  const status = redsocksResources;
+  const payload = { revision: status?.revision };
+  if (action === 'apply') {
+    const { generated, profile } = status;
+    if (!confirm(t('settings.redsocksApplyConfirm', {
+      from: `${generated.connections ?? '—'} / ${generated.rlimit ?? generated.soft} (${generated.soft}/${generated.hard})`,
+      to: `${profile.connections} / ${profile.rlimit ?? profile.soft} (${profile.soft}/${profile.hard})`,
+    }))) return;
+    payload.confirm = true;
+  }
+  if (action === 'recover') {
+    if (!confirm(t('settings.redsocksRecoverConfirm'))) return;
+    payload.confirm = true;
+  }
+  if (action === 'save') {
+    payload.connections = el('redsocks-connections').valueAsNumber;
+    payload.descriptors = el('redsocks-descriptors').valueAsNumber;
+  }
+  const route = '/api/settings/cascade/redsocks';
+  const button = document.querySelector(`[data-action="redsocks-${action}"]`);
+  redsocksRequest = true;
+  setBtnBusy(button, true);
+  try {
+    const result = await (action === 'refresh' ? api('GET', route) : api('POST', `${route}/${action}`, payload));
+    if (action !== 'refresh') showMsg('redsocks-msg', t('settings.redsocksDone'), true);
+    else el('redsocks-msg').classList.add('hidden');
+    setBtnBusy(button, false);
+    renderRedsocksResources(result);
+  } catch (error) {
+    setBtnBusy(button, false);
+    if (['stale', 'rolledBack', 'rollbackFailed'].includes(error.code)) {
+      try { renderRedsocksResources(await api('GET', route)); } catch {}
+    }
+    const prefix = error.code === 'rolledBack' ? t('settings.redsocksRolledBack')
+      : error.code === 'rollbackFailed' ? t('settings.redsocksRollbackFailed') : '';
+    showMsg('redsocks-msg', [prefix, error.message].filter(Boolean).join(' '), false);
+  } finally { redsocksRequest = false; }
 }
 
 // Доработка 1: explicit "Сбросить каскад" — full atomic teardown of every layer

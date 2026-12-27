@@ -1135,6 +1135,29 @@
               <pre id="cascade-status" style="padding:10px;background:var(--bg-2,#111);border-radius:8px;overflow:auto;font-size:12px;white-space:pre-wrap"></pre>
             </details>
             <div id="cascade-msg" class="msg-inline hidden"></div>
+            <details id="redsocks-resources" class="mt-2">
+              <summary data-i18n="settings.redsocksTitle">Ресурсы Redsocks</summary>
+              <p class="card-desc mt-2" data-i18n="settings.redsocksHint">Профиль относится к каскаду Mieru на этом сервере.</p>
+              <pre id="redsocks-status" style="white-space:pre-wrap"></pre>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="redsocks-connections" data-i18n="settings.redsocksConnections">Одновременные TCP-соединения</label>
+                  <input id="redsocks-connections" type="number" min="1" max="8192" step="1" disabled />
+                </div>
+                <div class="form-group">
+                  <label for="redsocks-descriptors" data-i18n="settings.redsocksDescriptors">Лимит файловых дескрипторов</label>
+                  <input id="redsocks-descriptors" type="number" min="1" step="1" disabled />
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-secondary" data-action="redsocks-refresh" data-i18n="settings.redsocksRefresh">Обновить состояние</button>
+                <button class="btn btn-secondary" data-action="redsocks-import" data-i18n="settings.redsocksImport" disabled>Взять значения с диска</button>
+                <button class="btn btn-secondary" data-action="redsocks-save" data-i18n="settings.redsocksSave" disabled>Сохранить профиль</button>
+                <button class="btn btn-primary" data-action="redsocks-apply" data-i18n="settings.redsocksApply" disabled>Применить лимиты</button>
+                <button class="btn btn-danger hidden" data-action="redsocks-recover" data-i18n="settings.redsocksRecover">Восстановить предыдущие лимиты</button>
+              </div>
+              <div id="redsocks-msg" class="msg-inline hidden"></div>
+            </details>
           </div>
         </div>
 

@@ -2,9 +2,21 @@
 set -Eeuo pipefail
 
 [[ ${VERTAFLUX_DISPOSABLE_GUEST:-} == 1 && $EUID == 0 && $(ps -p 1 -o comm=) == systemd ]]
-[[ ! -e /etc/systemd/system/mieru.service && ! -e /var/lib/vertaflux/cascade-mieru.state ]]
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cascade="$root/panel/scripts/cascade_mieru.sh"
+if [[ ${1:-} == verify-boot ]]; then
+  for _ in {1..20}; do
+    if result=$(bash "$cascade" resources-status) && jq -e \
+      '.profile.connections == 2048 and .live.connections == 2048 and .live.soft == 16384 and (.pending | not)' \
+      <<< "$result"; then
+      echo 'Verified persisted profile and running limits after a real reboot'
+      exit 0
+    fi
+    sleep 1
+  done
+  exit 1
+fi
+[[ ! -e /etc/systemd/system/mieru.service && ! -e /var/lib/vertaflux/cascade-mieru.state ]]
 work=$(mktemp -d)
 dropin=/etc/systemd/system/redsocks.service.d/cascade.conf
 exit_ns=vf-cascade-exit
@@ -29,7 +41,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'printf "Cascade capacity canary failed at line %s\n" "$LINENO" >&2' ERR
 
-apt-get install -y --no-install-recommends redsocks iptables openssl wget
+apt-get install -y --no-install-recommends redsocks iptables openssl wget nodejs
 id mita >/dev/null 2>&1 || useradd --system --user-group mita
 install -d -o mita -g mita /var/lib/mita "$work/entry" "$work/exit"
 chmod 0755 "$work"
@@ -95,16 +107,10 @@ apply_cascade() (
   # Exercise the API's setup implementation without its public IP probe.
   source <(sed '/^case "\$ACTION" in/,$d' "$cascade") setup \
     --exit-host 192.0.2.2 --exit-port-start 19161 --exit-port-end 19161 --exit-user exit --exit-pass-stdin <<< "$pass"
+  REDSOCKS_RESOURCES="$root/panel/scripts/redsocks_resources.js"
   do_status() { :; }
   do_setup
 )
-apply_cascade
-rm -f /etc/cron.d/mieru-cascade-watchdog
-sha256sum /etc/redsocks.conf "$dropin" > "$work/expected-config"
-sed -i '/redsocks_conn_max[[:space:]]*=/d' /etc/redsocks.conf
-sed -i 's/^LimitNOFILE=.*/LimitNOFILE=1024/' "$dropin"
-systemctl daemon-reload
-systemctl restart redsocks
 assert_redsocks_startup() {
   local capacity="$1" descriptors="$2" pid
   pid=$(systemctl show redsocks -p MainPID --value)
@@ -118,11 +124,72 @@ assert_redsocks_startup() {
   done
   return 1
 }
-assert_redsocks_startup 128 1024
 apply_cascade
 rm -f /etc/cron.d/mieru-cascade-watchdog
-sha256sum --check "$work/expected-config"
+assert_redsocks_startup 1024 16384
+sed -i '/^[[:space:]]*\(redsocks_conn_max\|rlimit_nofile\)[[:space:]]*=/d' /etc/redsocks.conf
+sed -i 's/^LimitNOFILE=.*/LimitNOFILE=1024/' "$dropin"
+systemctl daemon-reload
+systemctl restart redsocks
+assert_redsocks_startup 128 1024
+resource() { bash "$cascade" "resources-$1"; }
+profile=/etc/vertaflux/redsocks-resources.json
+managed=/etc/systemd/system/redsocks.service.d/zz-vertaflux-resources.conf
+operator=/etc/systemd/system/redsocks.service.d/limits.conf
+revision() { resource status | jq -er .revision; }
+set_profile() {
+  jq -nc --arg revision "$(revision)" --argjson connections "$1" --argjson descriptors "$2" \
+    '{$revision,$connections,$descriptors}' | resource save
+}
+apply_profile() { jq -nc --arg revision "$(revision)" '{$revision,confirm:true}' | resource apply; }
+unit_identity() { systemctl show "$1" -p MainPID -p InvocationID; }
+resource status | jq -e '.legacy and .live.connections == 128' >/dev/null
+sed -i '/redirector = iptables;/a\    redsocks_conn_max = 1024;\n    rlimit_nofile = 16384;\n    // Keep this operator comment' /etc/redsocks.conf
+printf '[Service]\nLimitNOFILE=16384:524288\n' > "$operator"
+systemctl daemon-reload
+systemctl restart redsocks
+assert_redsocks_startup 1024 16384
+sha256sum /etc/redsocks.conf "$dropin" "$operator" > "$work/manual-config"
+unit_identity redsocks > "$work/redsocks-before"
+unit_identity mieru > "$work/mieru-before"
+jq -nc --arg revision "$(revision)" '{$revision}' | resource import | jq -e '.profile.connections == 1024 and .profile.hard == 524288 and (.pending | not)'
+unit_identity redsocks | cmp - "$work/redsocks-before"
+unit_identity mieru | cmp - "$work/mieru-before"
+
+apply_cascade
+rm -f /etc/cron.d/mieru-cascade-watchdog
+sha256sum --check "$work/manual-config"
+assert_redsocks_startup 1024 16384
+unit_identity mieru > "$work/mieru-before"
+iptables-save > "$work/firewall-before"
+if set_profile 2048 1024; then exit 1; fi
+set_profile 2048 16384 | jq -e '.pending and .live.connections == 1024'
+apply_profile | jq -e '.restarted and (.pending | not)'
 assert_redsocks_startup 2048 16384
+unit_identity mieru | cmp - "$work/mieru-before"
+iptables-save | cmp - "$work/firewall-before"
+unit_identity redsocks > "$work/redsocks-after"
+apply_profile | jq -e '(.restarted | not)'
+unit_identity redsocks | cmp - "$work/redsocks-after"
+sha256sum /etc/redsocks.conf "$managed" "$dropin" "$operator" > "$work/applied-config"
+
+# Fail the candidate's actual start after syntactic validation. The last good
+# config, systemd settings, and permissions must survive the rollback.
+printf '[Service]\nExecStartPre=/bin/sh -c '\''! grep -q "redsocks_conn_max = 1536;" /etc/redsocks.conf'\''\n' \
+  > /etc/systemd/system/redsocks.service.d/fixture-failure.conf
+systemctl daemon-reload
+set_profile 1536 16384 | jq -e '.pending'
+if apply_profile > "$work/rollback.json"; then exit 1; fi
+jq -e '.code == "rolledBack"' "$work/rollback.json"
+sha256sum --check "$work/applied-config"
+assert_redsocks_startup 2048 16384
+unit_identity mieru | cmp - "$work/mieru-before"
+iptables-save | cmp - "$work/firewall-before"
+resource status | jq -e '.profile.connections == 1536 and .live.connections == 2048 and .pending'
+rm -f /etc/systemd/system/redsocks.service.d/fixture-failure.conf
+systemctl daemon-reload
+jq -nc --arg revision "$(revision)" '{$revision}' | resource import | jq -e '(.pending | not)'
+printf '%s\n' 'Imported the operator profile, preserved it on reapply, and rolled back a failed redsocks start with Mieru unchanged'
 
 # Test the generated watchdog against the fixture, using its real probes and
 # recovery logic. The scheduled job is disabled only inside this disposable VM.
@@ -172,3 +239,10 @@ if grep -Ei 'reached redsocks_conn_max|too many open files|accept.*backoff' "$wo
   exit 1
 fi
 echo "Observation: $observation_start to $(date -u '+%F %T UTC'); 256 verified HTTPS sessions, three watchdog probes, zero saturation events or restarts"
+
+bash "$cascade" teardown
+sha256sum --check "$work/applied-config"
+jq -e '.profile.connections == 2048' "$profile"
+apply_cascade
+sha256sum --check "$work/applied-config"
+assert_redsocks_startup 2048 16384

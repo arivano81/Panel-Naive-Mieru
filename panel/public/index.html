@@ -1520,6 +1520,47 @@
       </div>
       <p class="monitoring-check" role="status"><span data-i18n="monitoring.lastCheck">Last service check</span> <time id="m-checked">—</time> <span class="badge badge-yellow" id="m-stale" data-i18n="monitoring.stale" hidden>Service check unavailable</span></p>
 
+      <div class="card mt-4" id="cascade-monitor-card">
+        <div class="card-header"><span data-i18n="cascadeMonitor.title">Каскад Mieru</span> <span id="cascade-monitor-state" class="badge badge-gray">—</span></div>
+        <div class="card-body">
+          <p id="cascade-monitor-summary" class="card-desc" role="status">—</p>
+          <div class="table-wrap" id="cascade-monitor-checks" hidden>
+            <table class="data-table"><tbody id="cascade-monitor-rows"></tbody></table>
+          </div>
+          <details class="mt-2" id="cascade-monitor-history">
+            <summary data-i18n="cascadeMonitor.history">История нагрузки</summary>
+            <div class="form-row mt-2">
+              <div class="form-group">
+                <label for="cascade-monitor-range" data-i18n="cascadeMonitor.range">Период</label>
+                <select id="cascade-monitor-range"><option value="1h" data-i18n="cascadeMonitor.hour">1 час</option><option value="24h" data-i18n="cascadeMonitor.day">24 часа</option><option value="7d" data-i18n="cascadeMonitor.week">7 дней</option></select>
+              </div>
+              <div class="form-group">
+                <label for="cascade-monitor-metric" data-i18n="cascadeMonitor.metric">Показатель</label>
+                <select id="cascade-monitor-metric"><option value="fd" data-i18n="cascadeMonitor.fd">Дескрипторы</option><option value="connections" data-i18n="cascadeMonitor.connections">TCP ESTABLISHED (прибл.)</option><option value="memoryMiB" data-i18n="cascadeMonitor.memoryMiB">RSS, МиБ</option><option value="rttMs" data-i18n="cascadeMonitor.rttMs">HTTPS, мс</option><option value="events" data-i18n="cascadeMonitor.events">Ошибки за 5 минут</option></select>
+              </div>
+            </div>
+            <canvas id="cascade-monitor-chart" width="720" height="120" style="width:100%;height:auto" role="img" aria-describedby="cascade-monitor-peak"></canvas>
+            <p class="card-desc" id="cascade-monitor-peak" role="status"></p>
+          </details>
+          <details class="mt-2" id="cascade-monitor-config">
+            <summary data-i18n="cascadeMonitor.config">Настройки диагностики</summary>
+            <div class="form-row mt-2">
+              <div class="form-group"><label for="cascade-probe-url" data-i18n="cascadeMonitor.endpoint">HTTPS-адрес проверки</label><input id="cascade-probe-url" type="url" /></div>
+              <div class="form-group"><label for="cascade-probe-ip" data-i18n="cascadeMonitor.expectedIp">Ожидаемый выходной IPv4 (необязательно)</label><input id="cascade-probe-ip" type="text" /></div>
+            </div>
+            <div class="form-row">
+              <div class="form-group"><label for="cascade-probe-timeout" data-i18n="cascadeMonitor.timeout">Таймаут, с</label><input id="cascade-probe-timeout" type="number" min="1" max="10" step="0.5" /></div>
+              <div class="form-group"><label for="cascade-probe-interval" data-i18n="cascadeMonitor.interval">Интервал, с</label><input id="cascade-probe-interval" type="number" min="60" max="120" step="30" /></div>
+              <div class="form-group"><label for="cascade-probe-fd" data-i18n="cascadeMonitor.thresholds">Три порога FD, %</label><input id="cascade-probe-fd" type="text" placeholder="70, 85, 95" /></div>
+              <div class="form-group"><label for="cascade-probe-ram" data-i18n="cascadeMonitor.ram">Порог доступной RAM, МиБ</label><input id="cascade-probe-ram" type="number" min="0" max="65536" /></div>
+            </div>
+            <small class="card-desc" data-i18n="cascadeMonitor.configHint">Для сверки адреса HTTPS-сервер должен вернуть IPv4 в теле ответа. Порог RAM 0 отключает предупреждение.</small>
+            <button class="btn btn-secondary mt-2" data-action="save-cascade-monitor" data-i18n="cascadeMonitor.save">Сохранить</button>
+            <p id="cascade-monitor-message" class="msg-inline hidden" role="status"></p>
+          </details>
+        </div>
+      </div>
+
       <div class="card mt-4">
         <div class="card-header" data-i18n="monitoring.trafficTitle">User Traffic &amp; Quota</div>
         <div class="table-wrap">

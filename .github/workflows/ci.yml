@@ -29,6 +29,7 @@ jobs:
       - run: node ../tests/multi-file-transaction.test.js
       - name: Verify monitoring status and recovery
         run: |
+          node --test ../tests/cascade-monitor.test.js
           node ../tests/monitoring-status.test.js
           node ../tests/panel-connection.test.js
           node ../tests/hy2-live-auth.test.js

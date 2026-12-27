@@ -128,16 +128,17 @@ console.log('\n[6] BUG-172 LIVE: drive the generated watchdog with mocked comman
   shim('systemctl', 'echo "systemctl $*" >> "$ACTLOG"');
   shim('sleep', 'exit 0');           // don't actually wait through the retries
   shim('flock', '[ "${LOCKED:-no}" = no ]');
+  shim('journalctl', '[ "${SATURATED:-no}" = yes ] && echo "reached redsocks_conn_max limit"');
   shim('date', 'echo 2026-01-01 00:00:00');
 
-  function run(chain, socks, locked = 'no') {
+  function run(chain, socks, locked = 'no', saturated = 'no') {
     const actlog = path.join(dir, `act-${chain}-${socks}.log`);
     fs.writeFileSync(actlog, '');
     const shellPath = file => file.replace(/\\/g, '/').replace(/^([A-Za-z]):(?=\/)/, '/$1');
     const r = cp.spawnSync('bash', ['-c', 'export PATH="$WD_SHIMS:$PATH"; exec bash "$1"', 'bash', shellPath(wdFile)], {
       encoding: 'utf8',
       env: { ...process.env, WD_SHIMS: shellPath(dir), CHAIN: chain, SOCKS: socks,
-             LOCKED: locked, WD_LOCK: shellPath(path.join(dir, 'lock')),
+             LOCKED: locked, SATURATED: saturated, WD_LOCK: shellPath(path.join(dir, 'lock')),
              ACTLOG: shellPath(actlog), LOG: shellPath(path.join(dir, 'ignore.log')) },
     });
     return { code: r.status, acts: fs.readFileSync(actlog, 'utf8') };
@@ -151,6 +152,8 @@ console.log('\n[6] BUG-172 LIVE: drive the generated watchdog with mocked comman
      'healthy chain → exit 0, NOTHING restarted');
   const locked = run('fail', 'fail', 'yes');
   ok(locked.code === 0 && !locked.acts.trim(), 'watchdog skips an active cascade operation');
+  const capacity = run('fail', 'ok', 'no', 'yes');
+  ok(capacity.code === 0 && !capacity.acts.trim(), 'watchdog leaves sessions in place during known redsocks saturation');
 
   const deadlock = run('fail', 'ok');
   ok(/restart redsocks/.test(deadlock.acts) && !/restart mieru/.test(deadlock.acts),

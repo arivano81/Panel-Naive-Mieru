@@ -54,6 +54,7 @@ const { writeUserExport, XLSX_TYPE } = require('./userExport');
 const { UPLOAD_LIMIT, ImportError, readImport, inspectImport, commitImportRows, publicRow,
   writeImportTemplate, writeImportReport } = require('./userImport');
 const { createOperationBackup, operationBackupMiddleware } = require('./operationBackup');
+const { createCascadeMonitor, monitorSettings } = require('./cascadeMonitor');
 const { checkDnsTls, diagnosticTargets } = require('./networkDiagnostics');
 const { readAcmeDiagnostics } = require('./acmeDiagnostics');
 const { renewManagedTls } = require('./tlsRenewal');
@@ -4708,6 +4709,32 @@ app.get('/api/settings/cascade', requireAuth, (req, res) => {
 });
 
 // Live cascade status — Bug 93: diagnose BOTH legs (Naive + Mieru).
+let cascadeMonitor;
+try { cascadeMonitor = createCascadeMonitor({ config: () => cfg, db }); }
+catch { cascadeMonitor = createCascadeMonitor({ config: () => cfg }); }
+
+app.get('/api/settings/cascade/monitor', requireAuth, (req, res) => {
+  res.json({ sample: cascadeMonitor.status(), history: req.query.range ? cascadeMonitor.series(req.query.range) : undefined });
+});
+
+app.get('/api/settings/cascade/monitor/config', requireAuth, (req, res) => {
+  try { res.json(monitorSettings(cfg.cascadeMonitor)); }
+  catch { res.status(409).json({ error: 'Invalid saved cascade monitoring settings' }); }
+});
+
+app.post('/api/settings/cascade/monitor/config', requireAuth, (req, res) => {
+  let settings;
+  try { settings = monitorSettings(req.body); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+  const previous = cfg.cascadeMonitor;
+  cfg.cascadeMonitor = settings;
+  if (!saveConfig()) {
+    cfg.cascadeMonitor = previous;
+    return res.status(503).json({ error: 'Could not save cascade monitoring settings' });
+  }
+  res.json({ ok: true, settings });
+});
+
 app.get('/api/settings/cascade/status', requireAuth, (req, res) => {
   let naiveOut = '';
   try { naiveOut = naiveCascadeStatusText(); }
@@ -4720,13 +4747,15 @@ app.get('/api/settings/cascade/status', requireAuth, (req, res) => {
     (xrayEgress.ip || (xrayEgress.available ? xrayEgress.error : 'not installed'));
 
   const output = naiveOut + '\n\n' + mieruOut + '\n\n' + xrayOut;
+  const health = cascadeMonitor.status();
   res.json({
-    ok: m.ok,
+    ok: m.ok && (health.state === 'off' || health.state === 'ok'),
     enabled: !!cfg.cascadeEnabled,
     naiveConfigured: !!(cfg.cascadeEnabled && cfg.cascadeNaiveUpstream),
     mieruConfigured: !!(cfg.cascadeEnabled && cfg.cascadeMieru?.host),
     output,
-    xrayEgress
+    xrayEgress,
+    health
   });
 });
 
@@ -7478,6 +7507,10 @@ function reconcileAccessPolicies(retryHy2 = false) {
   applyAllConfigsAsync();
 }
 cron.schedule('*/5 * * * *', () => reconcileAccessPolicies(true));
+
+cron.schedule('*/30 * * * * *', () => {
+  if (!panelUpdater.busy() && !redsocksChange && !exclusiveConfigOperation) void cascadeMonitor.tick();
+});
 
 // ── Traffic snapshot cron — every 60 s ───────────────────────────────────────
 cron.schedule('* * * * *', async () => {

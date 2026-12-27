@@ -457,12 +457,17 @@ flock -n 8 || exit 0
 
 # One end-to-end probe through iptables → redsocks → mieru, run AS mita.
 chain_ok() {
-  sudo -u mita curl -s --connect-timeout 5 --max-time 10 "$PROBE_URL" >/dev/null 2>&1
+  sudo -u mita curl -fs --noproxy '*' --connect-timeout 5 --max-time 10 "$PROBE_URL" >/dev/null 2>&1
 }
 # Raw mieru-client SOCKS5 probe (bypasses iptables+redsocks) — used ONLY to tell
 # a redsocks deadlock apart from a dead mieru tunnel.
 socks_ok() {
-  curl -s --socks5 127.0.0.1:1080 --connect-timeout 5 --max-time 10 "$PROBE_URL" >/dev/null 2>&1
+  curl -fs --noproxy '' --socks5-hostname 127.0.0.1:1080 --connect-timeout 5 --max-time 10 "$PROBE_URL" >/dev/null 2>&1
+}
+
+recent_capacity_error() {
+  journalctl -u redsocks.service --since '5 min ago' --no-pager -n 1 --case-sensitive=no \
+    -g 'reached redsocks_conn_max limit|accept: backing off|too many open files' -o cat 2>/dev/null | grep -iqE 'conn_max|backing off|open files'
 }
 
 FAILS=0
@@ -474,6 +479,12 @@ done
 
 # 3 consecutive end-to-end failures → the cascade data-plane is down. Heal it.
 if socks_ok; then
+  # A saturated listener can fail all probes even though its event loop works.
+  # Retain active sessions and let existing connections drain.
+  if recent_capacity_error; then
+    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [WARN] cascade watchdog: recent redsocks capacity errors; skipped restart" >> "$LOG"
+    exit 0
+  fi
   # mieru tunnel is alive but the full chain is broken → redsocks is wedged
   # (the classic libevent deadlock). Restarting redsocks alone clears it.
   systemctl restart redsocks

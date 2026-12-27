@@ -401,6 +401,7 @@ function handleDelegatedClick(e) {
     case 'redsocks-save':        updateRedsocksResources('save'); break;
     case 'redsocks-apply':       updateRedsocksResources('apply'); break;
     case 'redsocks-recover':     updateRedsocksResources('recover'); break;
+    case 'save-cascade-monitor': saveCascadeMonitoring(); break;
     case 'apply-warp':           applyWarp(); break;
     case 'warp-status':          checkWarpStatus(); break;
     case 'reset-warp':           resetWarp(); break;
@@ -4009,11 +4010,148 @@ async function changeLanguage() {
 let monitoringTimer;
 let monitoringRequest;
 let monitoringCheckedAt;
+let cascadeMonitorRequest;
+let cascadeHistory;
+
+const cascadeMonitorUrl = '/api/settings/cascade/monitor';
+
+function renderCascadeMonitor(sample) {
+  const badge = el('cascade-monitor-state');
+  const color = { ok: 'green', degraded: 'yellow', down: 'red' }[sample.state] || 'gray';
+  badge.className = `badge badge-${color}`;
+  badge.textContent = t(`cascadeMonitor.state.${sample.state}`);
+  const checkedAt = sample.at ? new Date(sample.at).toLocaleString() : '';
+  el('cascade-monitor-summary').textContent = [checkedAt, sample.component && sample.component !== 'cascade'
+    ? t(`cascadeMonitor.part.${sample.component}`) : '', t(`cascadeMonitor.reason.${sample.reason || 'notSampled'}`)].filter(Boolean).join(' · ');
+  el('cascade-monitor-checks').hidden = !sample.checks;
+  if (!sample.checks) return;
+  const display = value => value == null ? '—' : value;
+  const stamp = time => time ? new Date(time).toLocaleTimeString() : '—';
+  const status = check => check ? [t(`cascadeMonitor.state.${check.state}`),
+    check.reason ? t(`cascadeMonitor.reason.${check.reason}`) : '',
+    check.totalMs != null ? `HTTP ${display(check.http)} · TLS ${display(check.tlsMs)} ms · TTFB ${display(check.ttfbMs)} ms · ${check.totalMs} ms` : '',
+    check.tcpMs != null ? `TCP ${check.tcpMs} ms · :${check.port}` : '',
+    check.expectedIpVerified ? t('cascadeMonitor.egressVerified') : '',
+    check.packets != null ? t('cascadeMonitor.packets', { value: check.packets }) : '',
+    check.ports ? check.ports.map(port => `${port.protocol} ${port.port ?? port.portRange}`).join(', ') : ''].filter(Boolean).join(' · ') : '—';
+  const rows = [
+    ...['mita', 'firewall', 'redsocks', 'socks'].map(key => [key, status(sample.checks[key])]),
+    ...['exit', 'socksHttps', 'transparent'].map(key => [key, [status(sample.probes?.[key]), stamp(sample.probes?.at)].join(' · ')]),
+    ['user', status(sample.checks.user)],
+  ];
+  const proc = sample.proc || {};
+  const fdPercent = proc.soft && proc.fd != null ? ` (${(100 * proc.fd / proc.soft).toFixed(1)}%)` : '';
+  rows.push(['process', `PID ${display(proc.pid)} · CPU ${display(proc.cpu)}% · RSS ${proc.rssKiB == null ? '—' : (proc.rssKiB / 1024).toFixed(1)} MiB · ${t('cascadeMonitor.uptime')} ${proc.uptime == null ? '—' : fmtUptime(proc.uptime)} · NRestarts ${display(proc.restarts)}`]);
+  rows.push(['capacity', `conn_max ${display(proc.connMax)} (${t('cascadeMonitor.configured')} ${display(proc.connMaxConfigured)}) · FD ${display(proc.fd)}/${display(proc.soft)}${fdPercent} · ${t('cascadeMonitor.hard')} ${display(proc.hard)}`]);
+  rows.push(['connections', [sample.tcp ? Object.entries(sample.tcp).map(([key, value]) => `${key} ${value}`).join(' · ') : '—',
+    `Recv-Q ${display(sample.queue?.pending)} / Send-Q ${display(sample.queue?.backlog)}`].join(' · ')]);
+  rows.push(['node', `RAM ${display(sample.ramMiB)} MiB · Load ${sample.load?.join(' / ') ?? '—'}`]);
+  if (sample.events) {
+    const eventTypes = Object.keys(sample.events.counts).map(key => `${t(`cascadeMonitor.event.${key}`)} ${display(sample.events.counts[key])}`);
+    rows.push(['events', [...eventTypes, `${t('cascadeMonitor.latest')} ${stamp(sample.events.latest)}`,
+      `max backoff ${display(sample.events.maxBackoffMs)} ms`, `${stamp(sample.events.since)}–${stamp(sample.events.until)}`].join(' · ')]);
+  }
+  el('cascade-monitor-rows').replaceChildren(...rows.map(([key, text]) => {
+    const row = document.createElement('tr');
+    const name = document.createElement('th');
+    const cell = document.createElement('td');
+    name.scope = 'row';
+    name.textContent = t(`cascadeMonitor.part.${key}`);
+    cell.textContent = text;
+    row.append(name, cell);
+    return row;
+  }));
+}
+
+function drawCascadeHistory() {
+  const canvas = el('cascade-monitor-chart');
+  const context = canvas.getContext('2d');
+  const metric = el('cascade-monitor-metric').value;
+  const points = cascadeHistory?.points || [];
+  const measured = points.filter(point => point[metric] != null);
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  canvas.setAttribute('aria-label', t(`cascadeMonitor.${metric}`));
+  if (!measured.length) {
+    el('cascade-monitor-peak').textContent = t('cascadeMonitor.noHistory');
+    return;
+  }
+  const peak = Math.max(...measured.map(point => point[metric]));
+  const scale = peak || 1;
+  const from = points[0].at;
+  const span = Math.max(cascadeHistory.bucket, points.at(-1).at - from);
+  context.strokeStyle = context.fillStyle = '#16aecc';
+  context.lineWidth = 2;
+  let last;
+  for (const point of measured) {
+    const x = 5 + (canvas.width - 10) * (point.at - from) / span;
+    const y = canvas.height - 5 - (canvas.height - 10) * point[metric] / scale;
+    if (last && point.at - last.at === cascadeHistory.bucket) {
+      context.beginPath(); context.moveTo(last.x, last.y); context.lineTo(x, y); context.stroke();
+    }
+    context.fillRect(x - 1, y - 1, 3, 3);
+    last = { at: point.at, x, y };
+  }
+  el('cascade-monitor-peak').textContent = t('cascadeMonitor.peak', { value: Number(peak.toFixed(1)), samples: measured.length }) +
+    (cascadeHistory.persisted ? '' : ` · ${t('cascadeMonitor.memoryOnly')}`);
+}
+
+async function loadCascadeHistory() {
+  try {
+    const range = el('cascade-monitor-range').value;
+    const result = await api('GET', `${cascadeMonitorUrl}?range=${encodeURIComponent(range)}`);
+    if (range !== el('cascade-monitor-range').value) return;
+    cascadeHistory = result.history;
+  } catch { cascadeHistory = null; }
+  drawCascadeHistory();
+}
+
+function refreshCascadeMonitor() {
+  if (cascadeMonitorRequest) return cascadeMonitorRequest;
+  cascadeMonitorRequest = api('GET', cascadeMonitorUrl, undefined, { silent: true, signal: AbortSignal.timeout(6000) })
+    .then(({ sample }) => { if (state.currentPage === 'monitoring') renderCascadeMonitor(sample); })
+    .catch(() => { if (state.currentPage === 'monitoring') renderCascadeMonitor({ state: 'unchecked', reason: 'stale' }); })
+    .finally(() => { cascadeMonitorRequest = null; });
+  return cascadeMonitorRequest;
+}
+
+const cascadeMonitorInputs = { endpoint: 'url', expectedIp: 'ip', timeoutMs: 'timeout', interval: 'interval', fd: 'fd', ramMiB: 'ram' };
+function showCascadeSettings(settings) {
+  for (const [key, input] of Object.entries(cascadeMonitorInputs))
+    el(`cascade-probe-${input}`).value = key === 'timeoutMs' ? settings[key] / 1000 : key === 'fd' ? settings[key].join(', ') : settings[key];
+}
+
+async function saveCascadeMonitoring() {
+  const button = document.querySelector('[data-action="save-cascade-monitor"]');
+  const values = Object.fromEntries(Object.entries(cascadeMonitorInputs).map(([key, input]) => [key, el(`cascade-probe-${input}`).value.trim()]));
+  setBtnBusy(button, true);
+  try {
+    const { settings } = await api('POST', `${cascadeMonitorUrl}/config`, { ...values,
+      timeoutMs: Number(values.timeoutMs) * 1000, interval: Number(values.interval),
+      ramMiB: Number(values.ramMiB), fd: values.fd.split(',').map(value => Number(value.trim())) });
+    showCascadeSettings(settings);
+    showMsg('cascade-monitor-message', t('cascadeMonitor.saved'), true);
+  } catch (error) { showMsg('cascade-monitor-message', error.message, false); }
+  finally { setBtnBusy(button, false); }
+}
+
+document.addEventListener('toggle', event => {
+  if (!event.target.open) return;
+  if (event.target.id === 'cascade-monitor-history') void loadCascadeHistory();
+  if (event.target.id === 'cascade-monitor-config') api('GET', `${cascadeMonitorUrl}/config`).then(showCascadeSettings)
+    .catch(error => showMsg('cascade-monitor-message', error.message, false));
+}, true);
+document.addEventListener('change', event => {
+  if (event.target.id === 'cascade-monitor-range') void loadCascadeHistory();
+  if (event.target.id === 'cascade-monitor-metric') drawCascadeHistory();
+});
 
 async function loadMonitoring() {
   clearInterval(monitoringTimer);
   monitoringTimer = setInterval(() => {
-    if (state.authenticated && state.currentPage === 'monitoring' && !document.hidden) refreshMonitoringStatus();
+    if (state.authenticated && state.currentPage === 'monitoring' && !document.hidden) {
+      refreshMonitoringStatus();
+      refreshCascadeMonitor();
+    }
   }, 10000);
   await refreshStats();
 }
@@ -4021,6 +4159,8 @@ async function loadMonitoring() {
 async function refreshStats() {
   await Promise.all([
     refreshMonitoringStatus(true),
+    refreshCascadeMonitor(),
+    el('cascade-monitor-history').open ? loadCascadeHistory() : Promise.resolve(),
     api('GET', '/api/stats/users').then(renderTrafficTable).catch(err => console.error('Traffic error:', err)),
   ]);
 }

@@ -442,4 +442,12 @@ New transparent cascades start with **1,024 concurrent TCP connections and 16,38
 
 **Apply limits** previews the change and asks for confirmation. A changed profile restarts only Redsocks and may interrupt TCP connections through the cascade. A failed startup or verification restores the previous files. Use **Restore previous limits** after an interrupted operation. The `update.sh` backups include the saved profile and restoring it leaves it available for explicit application.
 
+#### Cascade diagnostics
+
+**Monitoring → Mieru cascade** shows MITA and its listeners, the IPv4 TCP redirect, Redsocks resources, local SOCKS5, the Exit TCP check, and separate HTTPS probes through SOCKS5 and the MITA UID. The panel reports the user-authenticated route as unverified. These checks cover transparent IPv4 TCP. UDP and IPv6 require separate checks.
+
+The panel samples locally every 30 seconds and keeps up to seven days of history in SQLite. Incoming established sockets approximate the workload. History omits destination addresses and raw journal messages. A missing measurement leaves a gap. Diagnostic settings control the HTTPS URL, timeout, cadence, expected egress IPv4, and resource thresholds. For egress verification, use a probe endpoint that returns the observed IPv4 address in the response body.
+
+Recent saturation, backoff and resource errors can mark the cascade degraded while services remain active. Recovery requires three successful probes after the error window clears. When SOCKS5 still works and recent Redsocks saturation is confirmed, the watchdog preserves existing connections and skips the automatic restart. The nightly recycle and `Restart=on-failure` remain in effect.
+
 > 💡 You can toggle cascade on/off without erasing settings — just untick the checkbox and press **Apply**.

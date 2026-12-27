@@ -18,10 +18,10 @@ REQUEST = b"GET / HTTP/1.1\r\nHost: 198.51.100.2\r\n\r\n"
 
 async def respond(reader, writer):
     peer = writer.get_extra_info("peername")[0]
-    body = f"exit={peer}\n".encode()
-    headers = f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode()
     try:
-        while await reader.readuntil(b"\r\n\r\n"):
+        while request := await reader.readuntil(b"\r\n\r\n"):
+            body = f"{peer}\n".encode() if request.startswith(b"GET /ip ") else f"exit={peer}\n".encode()
+            headers = f"HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\n\r\n".encode()
             writer.write(headers + body)
             await writer.drain()
     except (asyncio.IncompleteReadError, ConnectionError):

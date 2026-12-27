@@ -1279,7 +1279,8 @@ migrate_cascade_watchdog() {
   enabled=$(jq -r '.cascadeEnabled // false' "$PANEL_CONFIG" 2>/dev/null || echo false)
   [[ "$enabled" != "true" ]] && return 0
   $DRY_RUN && { log_dry "Would refresh the Mieru-cascade watchdog (BUG-172: full-chain probe + nightly recycle)"; return 0; }
-  local cs="${PANEL_DIR:-/opt/panel-naive-mieru}/panel/scripts/cascade_mieru.sh"
+  local cs="${PANEL_DIR:-/opt/panel-naive-mieru}/scripts/cascade_mieru.sh"
+  [[ -f "$cs" ]] || cs="${PANEL_DIR:-/opt/panel-naive-mieru}/panel/scripts/cascade_mieru.sh"
   [[ -f "$cs" ]] || cs="$(dirname "$0")/panel/scripts/cascade_mieru.sh"
   [[ -f "$cs" ]] || { log_warn "cascade script not found — skip watchdog refresh"; return 0; }
   # Load ONLY the function definitions (strip the trailing `case "$ACTION"`

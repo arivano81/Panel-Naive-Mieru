@@ -32,7 +32,7 @@ cleanup() {
   fi
   if (( ${#processes[@]} )); then kill "${processes[@]}" 2>/dev/null || true; fi
   rm -f /etc/cron.d/mieru-cascade-watchdog
-  systemctl stop mieru redsocks 2>/dev/null || true
+  systemctl stop mieru redsocks mita 2>/dev/null || true
   ip netns del "$origin_ns" 2>/dev/null || true
   ip netns del "$exit_ns" 2>/dev/null || true
   wait || true
@@ -91,8 +91,19 @@ start_mita() {
   local label="$1" port="$2" ready=false
   jq -nc --arg user "$label" --arg password "$pass" --argjson port "$port" \
     '{portBindings:[{protocol:"TCP",$port}],users:[{name:$user,$password,allowPrivateIP:true}],mtu:1400}' > "$work/$label/server.json"
-  run_mita "$label" run > "$work/$label.log" 2>&1 &
-  processes+=("$!")
+  if [[ "$label" == entry ]]; then
+    cat > /run/systemd/system/mita.service <<UNIT
+[Service]
+User=mita
+Environment=MITA_CONFIG_FILE=$work/entry/config.pb MITA_UDS_PATH=$work/entry/mita.sock
+ExecStart=$mita run
+UNIT
+    systemctl daemon-reload
+    systemctl start mita
+  else
+    run_mita "$label" run > "$work/$label.log" 2>&1 &
+    processes+=("$!")
+  fi
   for _ in {1..30}; do
     if run_mita "$label" status >/dev/null 2>&1; then ready=true; break; fi
     sleep 0.3
@@ -236,6 +247,7 @@ for _ in {1..30}; do
 done
 python3 "$root/tests/cascade-https-load.py" load "$cert" 1
 observation_start=$(date -u '+%F %T UTC')
+observation_ms=$(date +%s%3N)
 python3 "$root/tests/cascade-https-load.py" load "$cert" 256 "$work" > "$work/https-load.log" 2>&1 &
 load_pid=$!
 processes+=("$load_pid")
@@ -245,6 +257,7 @@ for _ in {1..120}; do
   sleep 0.5
 done
 [[ -f "$work/load-ready" ]]
+node "$root/tests/cascade-monitor-canary.js" load "$observation_ms"
 for _ in {1..3}; do
   established=$(ss -H -tn state established 'sport = :12345' | wc -l)
   [[ "$established" -ge 256 ]]
@@ -262,6 +275,49 @@ if grep -Ei 'reached redsocks_conn_max|too many open files|accept.*backoff' "$wo
   exit 1
 fi
 echo "Observation: $observation_start to $(date -u '+%F %T UTC'); 256 verified HTTPS sessions, three watchdog probes, zero saturation events or restarts"
+
+# Exercise actual conn_max saturation while the 16 accepted sessions stay open.
+set_profile 16 16384 | jq -e '.pending'
+apply_profile | jq -e '.restarted'
+unit_ids > "$work/saturated-units"
+mkdir "$work/saturation"
+saturation_ms=$(date +%s%3N)
+python3 "$root/tests/cascade-https-load.py" load "$cert" 16 "$work/saturation" > "$work/saturation.log" 2>&1 &
+saturated_pid=$!
+processes+=("$saturated_pid")
+for _ in {1..120}; do
+  [[ -f "$work/saturation/load-ready" ]] && break
+  kill -0 "$saturated_pid"
+  sleep 0.25
+done
+[[ -f "$work/saturation/load-ready" ]]
+if runuser -u mita -- curl -fsS --noproxy '*' --max-time 2 "$mark" >/dev/null 2>&1; then
+  echo 'The saturated relay unexpectedly accepted a seventeenth connection' >&2
+  exit 1
+fi
+node "$root/tests/cascade-monitor-canary.js" saturation "$saturation_ms"
+bash "$work/watchdog"
+unit_ids | cmp - "$work/saturated-units"
+grep -q 'capacity errors; skipped restart' "$work/watchdog.log"
+touch "$work/saturation/load-release"
+wait "$saturated_pid"
+set_profile 2048 16384 | jq -e '.pending'
+apply_profile | jq -e '.restarted'
+
+# Stop and restore individual sections only in the isolated guest.
+mita_uid=$(id -u mita)
+iptables -t nat -D OUTPUT -p tcp -m owner --uid-owner "$mita_uid" -j REDSOCKS
+node "$root/tests/cascade-monitor-canary.js" firewall
+iptables -t nat -A OUTPUT -p tcp -m owner --uid-owner "$mita_uid" -j REDSOCKS
+systemctl stop redsocks
+node "$root/tests/cascade-monitor-canary.js" redsocks
+systemctl start redsocks
+iptables -I OUTPUT -p tcp -d 127.0.0.1 --dport 1080 -j REJECT
+node "$root/tests/cascade-monitor-canary.js" socks
+iptables -D OUTPUT -p tcp -d 127.0.0.1 --dport 1080 -j REJECT
+iptables -I OUTPUT -p tcp -d 192.0.2.2 --dport 19161 -j REJECT
+node "$root/tests/cascade-monitor-canary.js" exit
+iptables -D OUTPUT -p tcp -d 192.0.2.2 --dport 19161 -j REJECT
 
 bash "$cascade" teardown
 sha256sum --check "$work/applied-config"

@@ -132,17 +132,35 @@ sed -i 's/^LimitNOFILE=.*/LimitNOFILE=1024/' "$dropin"
 systemctl daemon-reload
 systemctl restart redsocks
 assert_redsocks_startup 128 1024
-resource() { bash "$cascade" "resources-$1"; }
+resource() {
+  local result rc=0
+  result=$(bash "$cascade" "resources-$1") || rc=$?
+  if (( rc )); then printf '%s\n' "$result" >&2; fi
+  printf '%s\n' "$result"
+  return "$rc"
+}
 profile=/etc/vertaflux/redsocks-resources.json
 managed=/etc/systemd/system/redsocks.service.d/zz-vertaflux-resources.conf
 operator=/etc/systemd/system/redsocks.service.d/limits.conf
 revision() { resource status | jq -er .revision; }
 set_profile() {
-  jq -nc --arg revision "$(revision)" --argjson connections "$1" --argjson descriptors "$2" \
+  local current
+  current=$(revision)
+  jq -nc --arg revision "$current" --argjson connections "$1" --argjson descriptors "$2" \
     '{$revision,$connections,$descriptors}' | resource save
 }
-apply_profile() { jq -nc --arg revision "$(revision)" '{$revision,confirm:true}' | resource apply; }
+apply_profile() {
+  local current
+  current=$(revision)
+  jq -nc --arg revision "$current" '{$revision,confirm:true}' | resource apply
+}
+import_profile() {
+  local current
+  current=$(revision)
+  jq -nc --arg revision "$current" '{$revision}' | resource import
+}
 unit_identity() { systemctl show "$1" -p MainPID -p InvocationID; }
+firewall_rules() { iptables-save | sed '/^#/d'; }
 probe_redirect() {
   [[ $(runuser -u mita -- curl -fsS --noproxy '*' --max-time 10 "$mark") == 'exit=198.51.100.1' ]]
 }
@@ -155,7 +173,7 @@ assert_redsocks_startup 1024 16384
 sha256sum /etc/redsocks.conf "$dropin" "$operator" > "$work/manual-config"
 unit_identity redsocks > "$work/redsocks-before"
 unit_identity mieru > "$work/mieru-before"
-jq -nc --arg revision "$(revision)" '{$revision}' | resource import | jq -e '.profile.connections == 1024 and .profile.hard == 524288 and (.pending | not)'
+import_profile | jq -e '.profile.connections == 1024 and .profile.hard == 524288 and (.pending | not)'
 unit_identity redsocks | cmp - "$work/redsocks-before"
 unit_identity mieru | cmp - "$work/mieru-before"
 
@@ -164,13 +182,13 @@ rm -f /etc/cron.d/mieru-cascade-watchdog
 sha256sum --check "$work/manual-config"
 assert_redsocks_startup 1024 16384
 unit_identity mieru > "$work/mieru-before"
-iptables-save > "$work/firewall-before"
+firewall_rules > "$work/firewall-before"
 if set_profile 2048 1024; then exit 1; fi
 set_profile 2048 16384 | jq -e '.pending and .live.connections == 1024'
 apply_profile | jq -e '.restarted and (.pending | not)'
 assert_redsocks_startup 2048 16384
 unit_identity mieru | cmp - "$work/mieru-before"
-iptables-save | cmp - "$work/firewall-before"
+firewall_rules | cmp - "$work/firewall-before"
 probe_redirect
 unit_identity redsocks > "$work/redsocks-after"
 apply_profile | jq -e '(.restarted | not)'
@@ -188,12 +206,12 @@ jq -e '.code == "rolledBack"' "$work/rollback.json"
 sha256sum --check "$work/applied-config"
 assert_redsocks_startup 2048 16384
 unit_identity mieru | cmp - "$work/mieru-before"
-iptables-save | cmp - "$work/firewall-before"
+firewall_rules | cmp - "$work/firewall-before"
 probe_redirect
 resource status | jq -e '.profile.connections == 1536 and .live.connections == 2048 and .pending'
 rm -f /etc/systemd/system/redsocks.service.d/fixture-failure.conf
 systemctl daemon-reload
-jq -nc --arg revision "$(revision)" '{$revision}' | resource import | jq -e '(.pending | not)'
+import_profile | jq -e '(.pending | not)'
 printf '%s\n' 'Imported the operator profile, preserved it on reapply, and rolled back a failed redsocks start with Mieru unchanged'
 
 # Test the generated watchdog against the fixture, using its real probes and

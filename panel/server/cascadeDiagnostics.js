@@ -232,6 +232,12 @@ async function probe(local, settings) {
     path.proven && checks.mita.state === 'ok' && checks.redsocks.state === 'ok' ? httpsProbe(settings,
       ['--noproxy', '*', '--resolve', `${host}:${target.port || '443'}:${destination}`], true) : missing,
   ]);
+  if (transparent.state === 'ok') {
+    const updated = await command('iptables-save', ['-c', '-t', 'nat']);
+    const confirmed = firewall(updated.stdout, internal.uid, internal.listener, internal.exit.exit_ip, destination);
+    if (!confirmed.proven || path.packets == null || confirmed.packets == null || confirmed.packets <= path.packets)
+      return { at: Date.now(), exit, socksHttps, transparent: { ...transparent, state: 'unchecked', reason: 'routeUnverified' } };
+  }
   return { at: Date.now(), exit, socksHttps, transparent };
 }
 

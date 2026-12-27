@@ -123,7 +123,7 @@ function health(sample, previous = {}, newProbe = false, settings = defaults) {
   if (settings.ramMiB && ramMiB !== null && ramMiB < settings.ramMiB + (previous.reason === 'lowRam' ? 16 : 0))
     return issue('degraded', 'lowRam', 'node');
   if (checks.mita?.partial) return issue('degraded', 'partialBindings', 'mita');
-  if (probes?.exit?.state === 'down' && transparent?.state === 'ok') return issue('degraded', 'probeFailure', 'exit');
+  if (probes?.exit?.state === 'down') return issue('degraded', 'probeFailure', 'exit');
   if (transparent?.state === 'down' || probes?.socksHttps?.state === 'down')
     return issue('degraded', 'probeFailure', probes.socksHttps?.state === 'ok' ? 'transparent' : 'cascade');
   const unknown = ['mita', 'redsocks', 'socks', 'firewall'].find(name => checks[name]?.state !== 'ok');
@@ -146,6 +146,7 @@ function createCascadeMonitor({ db, config, clock = Date.now, source = diagnosti
   let journalState;
   let events = [];
   let history = [];
+  let prunedAt = null;
   if (db) {
     db.exec(`CREATE TABLE IF NOT EXISTS cascade_samples (at INTEGER PRIMARY KEY, snapshot TEXT NOT NULL);
       DELETE FROM cascade_samples WHERE at < ${Math.trunc(clock() - retention)};`);
@@ -155,11 +156,18 @@ function createCascadeMonitor({ db, config, clock = Date.now, source = diagnosti
     events = journalState?.events || [];
   }
 
+  function prune(now) {
+    if (db && (prunedAt === null || Math.abs(now - prunedAt) >= 3600000)) {
+      db.prepare('DELETE FROM cascade_samples WHERE at < ?').run(now - retention);
+      prunedAt = now;
+    }
+  }
+
   async function collect() {
     const current = config();
     const now = clock();
     if (!(current.cascadeEnabled && current.cascadeMieru?.host)) {
-      if (db && latest?.state !== 'off') db.prepare('DELETE FROM cascade_samples WHERE at < ?').run(now - retention);
+      prune(now);
       latest = { state: 'off', reason: 'disabled', at: now };
       probes = lastProc = signature = null;
       return latest;
@@ -199,7 +207,7 @@ function createCascadeMonitor({ db, config, clock = Date.now, source = diagnosti
     if (db) {
       db.transaction(() => {
         db.prepare('INSERT OR REPLACE INTO cascade_samples (at, snapshot) VALUES (?, ?)').run(now, JSON.stringify(sample));
-        db.prepare('DELETE FROM cascade_samples WHERE at < ?').run(now - retention);
+        prune(now);
         if (batch) db.prepare("INSERT OR REPLACE INTO panel_settings (key,value) VALUES ('cascade-journal',?)").run(JSON.stringify(journalState));
       })();
     } else {

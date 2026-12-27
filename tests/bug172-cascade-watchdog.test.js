@@ -133,11 +133,11 @@ console.log('\n[6] BUG-172 LIVE: drive the generated watchdog with mocked comman
   function run(chain, socks, locked = 'no') {
     const actlog = path.join(dir, `act-${chain}-${socks}.log`);
     fs.writeFileSync(actlog, '');
-    const shellPath = file => file.replace(/\\/g, '/');
-    const r = cp.spawnSync('bash', [wdFile], {
+    const shellPath = file => file.replace(/\\/g, '/').replace(/^([A-Za-z]):(?=\/)/, '/$1');
+    const r = cp.spawnSync('bash', ['-c', 'export PATH="$WD_SHIMS:$PATH"; exec bash "$1"', 'bash', shellPath(wdFile)], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH,
-             CHAIN: chain, SOCKS: socks, LOCKED: locked, WD_LOCK: shellPath(path.join(dir, 'lock')),
+      env: { ...process.env, WD_SHIMS: shellPath(dir), CHAIN: chain, SOCKS: socks,
+             LOCKED: locked, WD_LOCK: shellPath(path.join(dir, 'lock')),
              ACTLOG: shellPath(actlog), LOG: shellPath(path.join(dir, 'ignore.log')) },
     });
     return { code: r.status, acts: fs.readFileSync(actlog, 'utf8') };

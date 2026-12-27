@@ -143,6 +143,9 @@ set_profile() {
 }
 apply_profile() { jq -nc --arg revision "$(revision)" '{$revision,confirm:true}' | resource apply; }
 unit_identity() { systemctl show "$1" -p MainPID -p InvocationID; }
+probe_redirect() {
+  [[ $(runuser -u mita -- curl -fsS --noproxy '*' --max-time 10 "$mark") == 'exit=198.51.100.1' ]]
+}
 resource status | jq -e '.legacy and .live.connections == 128' >/dev/null
 sed -i '/redirector = iptables;/a\    redsocks_conn_max = 1024;\n    rlimit_nofile = 16384;\n    // Keep this operator comment' /etc/redsocks.conf
 printf '[Service]\nLimitNOFILE=16384:524288\n' > "$operator"
@@ -168,6 +171,7 @@ apply_profile | jq -e '.restarted and (.pending | not)'
 assert_redsocks_startup 2048 16384
 unit_identity mieru | cmp - "$work/mieru-before"
 iptables-save | cmp - "$work/firewall-before"
+probe_redirect
 unit_identity redsocks > "$work/redsocks-after"
 apply_profile | jq -e '(.restarted | not)'
 unit_identity redsocks | cmp - "$work/redsocks-after"
@@ -185,6 +189,7 @@ sha256sum --check "$work/applied-config"
 assert_redsocks_startup 2048 16384
 unit_identity mieru | cmp - "$work/mieru-before"
 iptables-save | cmp - "$work/firewall-before"
+probe_redirect
 resource status | jq -e '.profile.connections == 1536 and .live.connections == 2048 and .pending'
 rm -f /etc/systemd/system/redsocks.service.d/fixture-failure.conf
 systemctl daemon-reload

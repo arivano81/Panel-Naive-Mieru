@@ -292,14 +292,6 @@ base {
     rlimit_nofile = ${REDSOCKS_NOFILE};
 }
 
-check_redsocks_conf() {
-  local result
-  if ! result=$(node "$REDSOCKS_RESOURCES" check "$REDSOCKS_PORT" "$SOCKS5_PORT"); then
-    die "$(jq -r '.error' <<< "$result")"
-  fi
-  redsocks -t -c "$REDSOCKS_CONF" || die "existing redsocks configuration failed validation"
-}
-
 redsocks {
     local_ip = 127.0.0.1;
     local_port = ${REDSOCKS_PORT};
@@ -317,6 +309,14 @@ RSEOF
     die "could not validate or install redsocks configuration"
   fi
   log "redsocks.conf written ✓"
+}
+
+check_redsocks_conf() {
+  local result
+  if ! result=$(node "$REDSOCKS_RESOURCES" check "$REDSOCKS_PORT" "$SOCKS5_PORT"); then
+    die "$(jq -r '.error' <<< "$result")"
+  fi
+  redsocks -t -c "$REDSOCKS_CONF" || die "existing redsocks configuration failed validation"
 }
 
 # ── iptables REDSOCKS chain (idempotent) ──────────────────────────────────────

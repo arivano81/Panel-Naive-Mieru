@@ -11,8 +11,10 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(publicDir, 'app.js'), 'utf8');
 const server = fs.readFileSync(path.join(__dirname, '../panel/server/index.js'), 'utf8');
 const section = html.match(/<section id="page-monitoring"[\s\S]*?<\/section>/)[0];
-const nodes = Object.fromEntries([...section.matchAll(/\bid="(m-[^"]+)"/g)]
-  .map(([, id]) => [id, { textContent: '', innerHTML: '', hidden: false }]));
+const fakeNode = () => ({ textContent: '', innerHTML: '', hidden: false, children: [],
+  append(...children) { this.children.push(...children); }, replaceChildren(...children) { this.children = children; } });
+const nodes = Object.fromEntries([...section.matchAll(/\bid="((?:m-|cascade-monitor-)[^"]+)"/g)]
+  .map(([, id]) => [id, fakeNode()]));
 const unitOutput = [
   ['caddy-naive.service', 'loaded', 'active'], ['mita.service', 'loaded', 'inactive'],
   ['hysteria-server.service', 'loaded', 'failed'], ['xray.service', 'loaded', 'active'],
@@ -32,8 +34,12 @@ let response = sample;
 let statusRequests = 0;
 let trafficRenders = 0;
 const sandbox = vm.createContext({ el: id => nodes[id], t: key => key, badge: Boolean,
+  document: { addEventListener() {}, createElement: fakeNode },
   fmtMB: String, fmtUptime: String, api: async (_method, endpoint) => {
     if (endpoint === '/api/stats/users') return [];
+    if (endpoint === '/api/settings/cascade/monitor') return { sample: { state: 'degraded', reason: 'event-limit',
+      at: Date.parse('2026-12-09T08:00:00Z'), component: 'redsocks', checks: { redsocks: { state: 'ok' } },
+      proc: { pid: 7, fd: 41, soft: 64 }, tcp: { ESTAB: 3 } } };
     statusRequests++;
     if (response instanceof Error) throw response;
     return response;
@@ -83,6 +89,9 @@ async function checkUnknownTraffic() {
   assert.equal(nodes['m-vless-apply'].hidden, false, 'running service can have an apply failure');
   assert.equal(nodes['m-naive-apply'].hidden, true);
   assert.equal(trafficRenders, 1);
+  assert.equal(nodes['cascade-monitor-state'].textContent, 'cascadeMonitor.state.degraded');
+  assert.match(nodes['cascade-monitor-summary'].textContent, /event-limit/);
+  assert.ok(nodes['cascade-monitor-rows'].children.some(row => /41\/64/.test(row.children[1].textContent)));
   const last = nodes['m-checked'].textContent;
   assert.notEqual(last, '—');
   response = new Error('network offline');

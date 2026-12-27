@@ -48,6 +48,7 @@ function eventBatch(stdout, cursor, since, until) {
   const events = [];
   const seen = new Set();
   let next = cursor;
+  let cursorAt = null;
   for (const row of rows) {
     const entry = JSON.parse(row);
     const id = entry.__CURSOR;
@@ -55,18 +56,19 @@ function eventBatch(stdout, cursor, since, until) {
     seen.add(id);
     next = id;
     const at = Number(entry.__REALTIME_TIMESTAMP) / 1000;
+    if (Number.isFinite(at)) cursorAt = at;
     const message = typeof entry.MESSAGE === 'string' ? entry.MESSAGE : '';
     const kind = classify(message);
     if (kind && at >= since && at <= until) events.push([Math.round(at), kind, kind === 'backoff' ? backoffMs(message) : null]);
   }
-  return { cursor: next, partial: rows.length >= 4096, events };
+  return { cursor: next, cursorAt, partial: rows.length >= 4096, events };
 }
 
 async function journal(cursor, since, until) {
   const args = ['-u', 'redsocks.service', '--no-pager', '-o', 'json', '--output-fields=MESSAGE',
     '--case-sensitive=no', '--grep', pattern, '-n', '4096', '--until', '@' + (until / 1000).toFixed(3)];
-  const result = await diagnostics.command('journalctl', [...args,
-    ...(cursor ? ['--after-cursor', cursor] : ['--since', '@' + (since / 1000).toFixed(3)])], 4500, 4 * 1024 * 1024);
+  const result = await diagnostics.command('journalctl', [...args, '--since', '@' + (since / 1000).toFixed(3),
+    ...(cursor ? ['--after-cursor', cursor] : [])], 4500, 4 * 1024 * 1024);
   if (/permission|not seeing|no journal files/i.test(result.stderr)) return null;
   const empty = result.error === 1 && !result.stderr.trim() && /^(?:-- No entries --)?\s*$/.test(result.failedOutput);
   if (result.stdout === null && !empty) return null;
@@ -165,8 +167,11 @@ function createCascadeMonitor({ db, config, clock = Date.now, source = diagnosti
     const settings = monitorSettings(current.cascadeMonitor);
     const previous = latest;
     const checkpoint = journalState?.at > now - journalWindow && journalState?.at <= now ? journalState : null;
+    // Switch to the timestamp when the newest matching error cursor is old.
+    // Re-seeking an old error on a quiet service would repeatedly scan logs.
+    const cursor = checkpoint?.cursorAt >= now - 2 * sampleMs ? checkpoint.cursor : null;
     const [local, batch] = await Promise.all([source.collectLocal(current, lastProc, now),
-      journalSource(checkpoint?.cursor || null, checkpoint?.at ?? now - journalWindow, now)]);
+      journalSource(cursor, checkpoint?.at ?? now - journalWindow, now)]);
     const { internal, ...sample } = local;
     if (sample.proc) {
       const sameProcess = lastProc?.pid === internal.previous?.pid && lastProc?.start === internal.previous?.start &&
@@ -186,7 +191,8 @@ function createCascadeMonitor({ db, config, clock = Date.now, source = diagnosti
     if (batch) {
       events = [...(checkpoint ? events : []), ...batch.events].filter(item => item[0] >= now - journalWindow).slice(-4096);
       const partialUntil = batch.partial || events.length >= 4096 ? now + journalWindow : checkpoint?.partialUntil || 0;
-      journalState = { cursor: batch.cursor, at: now, events, partialUntil };
+      journalState = { cursor: batch.cursor, cursorAt: batch.cursorAt ?? (batch.cursor ? checkpoint?.cursorAt : null),
+        at: now, events, partialUntil };
     }
     const summary = recentEvents(events, now, !!batch, (journalState?.partialUntil || 0) > now);
     Object.assign(sample, { probes, events: summary, ...health({ ...sample, probes, events: summary }, previous, newProbe, settings) });
@@ -225,8 +231,20 @@ function createCascadeMonitor({ db, config, clock = Date.now, source = diagnosti
   function series(range) {
     const [span, bucket] = Object.hasOwn(historyRanges, range) ? historyRanges[range] : historyRanges['1h'];
     const from = clock() - span;
-    const rows = db ? db.prepare('SELECT snapshot FROM cascade_samples WHERE at >= ? ORDER BY at').all(from).map(row => JSON.parse(row.snapshot))
-      : history.filter(sample => sample.at >= from);
+    if (db) {
+      // Aggregate in SQLite so a week of history does not deserialize thousands
+      // of full snapshots on the panel's HTTP thread.
+      const faults = ['limit', 'backoff', 'fd', 'oom', 'crash'].map(kind => `json_extract(snapshot, '$.events.counts.${kind}')`);
+      const points = db.prepare(`SELECT (at / CAST(@bucket AS INTEGER)) * @bucket AS bucket_at,
+        MAX(json_extract(snapshot, '$.proc.fd')) AS fd,
+        MAX(json_extract(snapshot, '$.tcp.ESTAB')) AS connections,
+        MAX(json_extract(snapshot, '$.proc.rssKiB') / 1024.0) AS memoryMiB,
+        MAX(CASE WHEN at = json_extract(snapshot, '$.probes.at') THEN json_extract(snapshot, '$.probes.transparent.totalMs') END) AS rttMs,
+        MAX(CASE WHEN coalesce(${faults.join(', ')}) IS NOT NULL THEN ${faults.map(field => `coalesce(${field},0)`).join(' + ')} END) AS events
+        FROM cascade_samples WHERE at >= @from GROUP BY bucket_at ORDER BY bucket_at`).all({ bucket, from });
+      return { bucket, persisted: true, points: points.map(({ bucket_at, ...values }) => ({ at: bucket_at, ...values })) };
+    }
+    const rows = history.filter(sample => sample.at >= from);
     const points = new Map();
     const max = (old, value) => value == null ? old : old == null ? value : Math.max(old, value);
     let lastProbeAt;
@@ -247,7 +265,7 @@ function createCascadeMonitor({ db, config, clock = Date.now, source = diagnosti
       }
       points.set(time, point);
     }
-    return { bucket, persisted: !!db, points: [...points.values()] };
+    return { bucket, persisted: false, points: [...points.values()] };
   }
   return { tick, status, series };
 }

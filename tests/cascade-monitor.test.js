@@ -84,3 +84,24 @@ test('collector coalesces requests, expires stale measurements and omits raw net
   cfg.cascadeEnabled = false;
   assert.equal(monitor.status().state, 'off');
 });
+
+test('SQLite history aggregates peak values, retains measured zeros and purges old samples', () => {
+  const Database = require('../panel/node_modules/better-sqlite3');
+  const db = new Database(':memory:');
+  db.exec('CREATE TABLE panel_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  const now = 10 * 86400000;
+  const options = { db, config: () => ({}), clock: () => now };
+  assert.deepEqual(createCascadeMonitor(options).series('7d').points, []);
+  const save = db.prepare('INSERT INTO cascade_samples (at,snapshot) VALUES (?,?)');
+  save.run(now - 8 * 86400000, '{}');
+  save.run(now - 30000, JSON.stringify({ proc: { fd: 140, rssKiB: 2048 }, tcp: { ESTAB: 0 },
+    probes: { at: now - 30000, transparent: { totalMs: 42 } }, events: { counts: { limit: 0, fd: 0 } } }));
+  save.run(now - 20000, JSON.stringify({ proc: { fd: 100 }, events: { counts: { limit: 2, fd: 1 } } }));
+  save.run(now, '{}');
+  const monitor = createCascadeMonitor(options);
+  const { points } = monitor.series('7d');
+  assert.deepEqual(points[0], { at: now - 3600000, fd: 140, connections: 0, memoryMiB: 2, rttMs: 42, events: 3 });
+  assert.deepEqual(points[1], { at: now, fd: null, connections: null, memoryMiB: null, rttMs: null, events: null });
+  assert.equal(db.prepare('SELECT count(*) AS count FROM cascade_samples').get().count, 3);
+  db.close();
+});

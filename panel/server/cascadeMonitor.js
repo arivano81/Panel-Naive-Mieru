@@ -67,8 +67,10 @@ function eventBatch(stdout, cursor, since, until) {
 async function journal(cursor, since, until) {
   const args = ['-u', 'redsocks.service', '--no-pager', '-o', 'json', '--output-fields=MESSAGE',
     '--case-sensitive=no', '--grep', pattern, '-n', '4096', '--until', '@' + (until / 1000).toFixed(3)];
-  const result = await diagnostics.command('journalctl', [...args, '--since', '@' + (since / 1000).toFixed(3),
-    ...(cursor ? ['--after-cursor', cursor] : [])], 4500, 4 * 1024 * 1024);
+  // journalctl accepts only one start position. The parser also filters by
+  // sample time when following a recent cursor.
+  const start = cursor ? ['--after-cursor', cursor] : ['--since', '@' + (since / 1000).toFixed(3)];
+  const result = await diagnostics.command('journalctl', [...args, ...start], 4500, 4 * 1024 * 1024);
   if (/permission|not seeing|no journal files/i.test(result.stderr)) return null;
   const empty = result.error === 1 && !result.stderr.trim() && /^(?:-- No entries --)?\s*$/.test(result.failedOutput);
   if (result.stdout === null && !empty) return null;

@@ -29,6 +29,7 @@ async function main() {
     assert.equal(sample.checks.user.reason, 'noAuthorizedClient');
   } else if (scenario === 'saturation') {
     assert.equal(sample.state, 'degraded');
+    assert.equal(sample.events.available, true, 'the second read must succeed from the journal cursor');
     assert.ok(sample.events.counts.limit > 0 || sample.events.counts.backoff > 0);
     assert.equal(sample.checks.redsocks.state, 'ok');
   } else if (scenario === 'firewall') {
